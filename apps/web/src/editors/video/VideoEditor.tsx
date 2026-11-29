@@ -289,29 +289,6 @@ function trimBoundsOf(segments: readonly VideoSegment[]): TrimBounds | null {
 
 type WorkspaceProps = EditorCommonProps & { readonly probe: VideoProbe };
 
-type Commands = {
-  readonly togglePlay: () => void;
-  readonly shuttle: (key: ShuttleKey) => void;
-  readonly step: (direction: 1 | -1) => void;
-  readonly split: () => void;
-  readonly cut: () => void;
-  readonly toggleSegment: (id: string) => void;
-  readonly inPoint: () => void;
-  readonly outPoint: () => void;
-  readonly resetTrim: () => void;
-  readonly toggleTool: (tool: Exclude<VideoTool, "none">) => void;
-  readonly closeTool: () => void;
-  readonly toggleMute: () => void;
-  readonly rotate: () => void;
-  readonly flip: () => void;
-  readonly setAspect: (aspect: VideoCropAspect) => void;
-  readonly setFormat: (format: VideoExportFormat) => void;
-  readonly setCrop: (rect: NormalizedRect) => void;
-  readonly removeCrop: () => void;
-  readonly setSpeed: (speed: number) => void;
-  readonly setFade: (edge: "in" | "out", seconds: number) => void;
-};
-
 function VideoWorkspace({
   file,
   meta,
@@ -584,7 +561,7 @@ function VideoWorkspace({
   }, [shuttle, duration, fps, playhead, onStatus]);
 
   // --- commands -------------------------------------------------------------------------------
-  const commands = useMemo<Commands>(() => {
+  const commands = useMemo(() => {
     const cropFrame = (s: VideoDocumentState) => orientedFrameSize(frame, s.rotation);
     const setSegments = (next: readonly VideoSegment[]) =>
       commit((s) => (videoSegmentsEqual(s.segments, next) ? s : { ...s, segments: next }));
@@ -597,11 +574,11 @@ function VideoWorkspace({
             : SHUTTLE_PAUSED,
         );
       },
-      shuttle: (key) => {
+      shuttle: (key: ShuttleKey) => {
         if (key !== "k") wakeAudio();
         setShuttle((s) => nextShuttle(s, key));
       },
-      step: (direction) => {
+      step: (direction: 1 | -1) => {
         setShuttle(SHUTTLE_PAUSED);
         seek(stepFrame({ time: playhead.get(), fps, direction, duration }));
       },
@@ -620,7 +597,8 @@ function VideoWorkspace({
         if (target === undefined) return;
         setSegments(toggleDeleteVideoSegment(docRef.current.segments, target.id));
       },
-      toggleSegment: (id) => setSegments(toggleDeleteVideoSegment(docRef.current.segments, id)),
+      toggleSegment: (id: string) =>
+        setSegments(toggleDeleteVideoSegment(docRef.current.segments, id)),
       inPoint: () => {
         const time = snapToFrame(playhead.get(), fps);
         const { segments } = docRef.current;
@@ -653,7 +631,7 @@ function VideoWorkspace({
         setSegments(next);
       },
       resetTrim: () => setSegments(restoreAllVideoSegments(docRef.current.segments)),
-      toggleTool: (tool) => {
+      toggleTool: (tool: Exclude<VideoTool, "none">) => {
         trackEvent("tool_used", { kind: "video", tool });
         if (tool !== "crop") {
           commit((s) => toggleVideoTool(s, tool));
@@ -676,13 +654,15 @@ function VideoWorkspace({
       rotate: () => commit(rotateVideoCw),
       flip: () => commit(flipVideoX),
       removeCrop: () => commit((s) => ({ ...s, crop: FULL_RECT, cropAspect: "free" })),
-      setAspect: (next) =>
+      setAspect: (next: VideoCropAspect) =>
         commit((s) => setVideoCropAspect({ state: s, aspect: next, frame: cropFrame(s) })),
-      setFormat: (format) =>
+      setFormat: (format: VideoExportFormat) =>
         commit((s) => (s.exportFormat === format ? s : { ...s, exportFormat: format })),
-      setCrop: (rect) => commit((s) => ({ ...s, crop: rect })),
-      setSpeed: (speed) => commit((s) => setSegmentSpeed(s, adjustTargetRef.current, speed)),
-      setFade: (edge, seconds) => commit((s) => setVideoFade(s, edge, seconds)),
+      setCrop: (rect: NormalizedRect) => commit((s) => ({ ...s, crop: rect })),
+      setSpeed: (speed: number) =>
+        commit((s) => setSegmentSpeed(s, adjustTargetRef.current, speed)),
+      setFade: (edge: "in" | "out", seconds: number) =>
+        commit((s) => setVideoFade(s, edge, seconds)),
     };
   }, [commit, seek, playhead, fps, duration, frame, onStatus, wakeAudio]);
 
