@@ -139,9 +139,15 @@ const visit = (rand: () => number): Record<string, unknown> => ({
   dismissed: rand() < 0.5,
 });
 
+/** A decoder's result as an Option, whether it returns one or the value or null. */
+function asOption(result: unknown): Option.Option<unknown> {
+  if (Option.isOption(result)) return result;
+  return result === null ? Option.none() : Option.some(result);
+}
+
 function agree(
   make: (rand: () => number) => Record<string, unknown>,
-  current: (input: unknown) => Option.Option<unknown>,
+  decode: (input: unknown) => unknown,
   old: (input: unknown) => Option.Option<unknown>,
   seed: number,
 ) {
@@ -151,7 +157,7 @@ function agree(
   for (let i = 0; i < 20000; i += 1) {
     const input = i % 10 === 0 ? make(rand) : mutate(make(rand), rand);
     const want = old(input);
-    const got = current(input);
+    const got = asOption(decode(input));
     if (Option.isSome(want)) accepted += 1;
     const a = Option.isSome(got) ? canonical(got.value) : "none";
     const b = Option.isSome(want) ? canonical(want.value) : "none";
