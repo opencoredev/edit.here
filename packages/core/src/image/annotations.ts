@@ -836,8 +836,11 @@ export function annotationChangeRegion(args: {
   }
   if (rect === null) return { kind: "none" };
   if (args.redacted) {
-    for (const annotation of after.slice(above)) {
-      if (isImageLayer(annotation)) rect = unionPixelRects(rect, footprint(annotation)) ?? rect;
+    for (let index = above; index < after.length; index += 1) {
+      const annotation = after[index];
+      if (annotation !== undefined && isImageLayer(annotation)) {
+        rect = unionPixelRects(rect, footprint(annotation)) ?? rect;
+      }
     }
   }
   return { kind: "region", rect };
@@ -883,7 +886,7 @@ function sameSelectionControls(a: ImageAnnotation, b: ImageAnnotation): boolean 
  */
 export function sameAnnotationControls(a: ImageDocumentState, b: ImageDocumentState): boolean {
   if (a === b) return true;
-  if (!SAME_FIELDS.every((same) => same(a, b))) return false;
+  for (const same of SAME_FIELDS) if (!same(a, b)) return false;
   if (a.annotations.length !== b.annotations.length) return false;
   for (let index = 0; index < a.annotations.length; index += 1) {
     const x = a.annotations[index];
