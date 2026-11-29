@@ -9,6 +9,9 @@
 // timed reps only, with V8 in --predictable mode. Counts, not clocks: evo-1 is shared and wall
 // time drifts 20% between runs, while these counts repeat to within 0.001%.
 // Each workload's output checksum must match the baseline, so a step that changes results fails.
+// Every failure exits non-zero: a failed or timed-out build or workload, a missing chunk, a zero
+// or non-finite count, or a score that is not a finite positive number. No pipes, so no exit
+// code is lost.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -19,7 +22,11 @@ const print = (line) => process.stdout.write(`${line}\n`);
 const root = path.resolve(import.meta.dirname, "..");
 const baselinePath = path.join(root, "bench/baseline.json");
 const writeBaseline = process.argv.includes("--write-baseline");
-const quiet = { stdio: ["ignore", "ignore", "inherit"], cwd: root };
+const quiet = { stdio: ["ignore", "ignore", "inherit"], cwd: root, timeout: 300_000 };
+const fail = (message) => {
+  console.error(message);
+  process.exit(1);
+};
 
 execFileSync("pnpm", ["-C", "apps/web", "build"], quiet);
 const dist = path.join(root, "apps/web/dist");
@@ -28,11 +35,12 @@ const refs = [
   ...html.matchAll(/<script[^>]*type="module"[^>]*src="([^"]+)"/g),
   ...html.matchAll(/<link[^>]*rel="(?:modulepreload|stylesheet)"[^>]*href="([^"]+)"/g),
 ].map((m) => m[1]);
-if (refs.length < 2) throw new Error(`expected the entry script and its preloads, found ${refs}`);
+if (refs.length < 2) fail(`expected the entry script and its preloads, found ${refs}`);
 const files = Object.fromEntries(
   refs.map((ref) => [ref, gzipSync(readFileSync(path.join(dist, ref)), { level: 9 }).length]),
 );
 const bytes = Object.values(files).reduce((a, b) => a + b, 0);
+if (Object.values(files).some((b) => !(b > 0))) fail(`an initial file is empty: ${JSON.stringify(files)}`);
 
 const tmp = mkdtempSync(path.join(process.env.TMPDIR ?? path.join(root, ".."), "bench."));
 const count = (script, name, index) =>
@@ -48,14 +56,19 @@ const count = (script, name, index) =>
         "node", "--predictable", script, name],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`workload ${name} timed out after 300s`));
+    }, 300_000);
     let out = "";
     let err = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
     child.on("close", (code) => {
+      clearTimeout(timer);
       const instructions = /^(\d+),,instructions:u/m.exec(err)?.[1];
       const checksum = /^checksum \S+ (\d+)$/m.exec(out)?.[1];
-      if (code !== 0 || instructions === undefined || checksum === undefined) {
+      if (code !== 0 || !(Number(instructions) > 0) || checksum === undefined) {
         reject(new Error(`workload ${name} failed (exit ${code}):\n${out}\n${err}`));
       } else resolve({ instructions: Number(instructions), checksum: Number(checksum) });
     });
@@ -69,7 +82,11 @@ try {
     env: { ...process.env, BENCH_DIR: out },
   });
   const script = path.join(out, "core.bench.mjs");
-  const names = execFileSync("node", [script, "--list"], { encoding: "utf8" }).trim().split("\n");
+  const names = execFileSync("node", [script, "--list"], { encoding: "utf8", timeout: 60_000 })
+    .trim()
+    .split("\n")
+    .filter((n) => n !== "");
+  if (names.length === 0) fail("the bench lists no workloads");
   const results = {};
   const queue = [...names];
   await Promise.all(
@@ -85,7 +102,7 @@ try {
   }
   const base = JSON.parse(readFileSync(baselinePath, "utf8"));
   const baseNames = Object.keys(base.results);
-  if (baseNames.join() !== names.join()) throw new Error(`workloads changed: ${names} vs ${baseNames}`);
+  if (baseNames.join() !== names.join()) fail(`workloads changed: ${names} vs ${baseNames}`);
   let logSum = 0;
   for (const n of names) {
     const now = results[n];
@@ -101,7 +118,11 @@ try {
   const geo = Math.exp(logSum / names.length);
   for (const [f, b] of Object.entries(files)) print(`${f.padEnd(48)} ${b} B gzip`);
   print(`initial ${bytes} B gzip (base ${base.bytes}), bench geomean ratio ${geo.toFixed(4)}`);
-  print((50 * (bytes / base.bytes) + 50 * geo).toFixed(3));
+  const score = 50 * (bytes / base.bytes) + 50 * geo;
+  if (!Number.isFinite(score) || score <= 0) fail(`score ${score} is not a finite positive number`);
+  print(score.toFixed(3));
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
