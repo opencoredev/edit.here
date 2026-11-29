@@ -279,10 +279,15 @@ function requestValue(request: IDBRequest): Promise<unknown> {
 }
 
 /**
- * Settles when `tx` commits or fails. Already handled, so a transaction that fails while the
- * caller is still awaiting one of its requests doesn't also report an unhandled rejection.
+ * A readwrite transaction on `stores` and `done`, which settles when it commits or fails.
+ * `done` is already handled, so a transaction that fails while the caller is still awaiting one
+ * of its requests doesn't also report an unhandled rejection.
  */
-function transactionDone(tx: IDBTransaction): Promise<void> {
+function writeTransaction(
+  db: IDBDatabase,
+  stores: string | string[] = [PROJECTS, BLOBS, POINTERS],
+): { readonly tx: IDBTransaction; readonly done: Promise<void> } {
+  const tx = db.transaction(stores, "readwrite");
   const done = new Promise<void>((resolve, reject) => {
     tx.addEventListener("complete", () => resolve());
     tx.addEventListener("error", () =>
@@ -293,7 +298,7 @@ function transactionDone(tx: IDBTransaction): Promise<void> {
     );
   });
   done.catch(() => undefined);
-  return done;
+  return { tx, done };
 }
 
 function isQuotaError(cause: unknown): boolean {
@@ -476,8 +481,7 @@ async function readProject(db: IDBDatabase, id: string): Promise<RestoredWorkspa
   // its blob) never opens a gap between reading and writing. Already-stamped records do no writes.
   let result: ReadProjectResult | null;
   try {
-    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-    const done = transactionDone(tx);
+    const { tx, done } = writeTransaction(db);
     result = await readProjectInTx(tx, id, true);
     await done;
   } catch {
@@ -566,8 +570,7 @@ function deleteInTransaction(tx: IDBTransaction, id: string, pointer: unknown): 
 async function deleteProjects(db: IDBDatabase, ids: readonly string[]): Promise<boolean> {
   if (ids.length === 0) return true;
   try {
-    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-    const done = transactionDone(tx);
+    const { tx, done } = writeTransaction(db);
     const pointer = await requestValue(tx.objectStore(POINTERS).get(ACTIVE_POINTER));
     for (const id of ids) deleteInTransaction(tx, id, pointer);
     await done;
@@ -587,8 +590,7 @@ async function deleteProjects(db: IDBDatabase, ids: readonly string[]): Promise<
  */
 async function forgetOwnProject(db: IDBDatabase, id: string): Promise<void> {
   try {
-    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-    const done = transactionDone(tx);
+    const { tx, done } = writeTransaction(db);
     const pointers = tx.objectStore(POINTERS);
     const existing = decodeHeader(await requestValue(tx.objectStore(PROJECTS).get(id)));
     const epoch = await readCounter(pointers, CLEAR_EPOCH);
@@ -632,8 +634,7 @@ type Eviction =
 /** Reads project `id` as stored and deletes it in one transaction. */
 async function evictProject(db: IDBDatabase, id: string): Promise<Eviction> {
   try {
-    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-    const done = transactionDone(tx);
+    const { tx, done } = writeTransaction(db);
     const projects = tx.objectStore(PROJECTS);
     const exists = (await requestValue(projects.getKey(id))) !== undefined;
     const header = exists ? await requestValue(projects.get(id)) : undefined;
@@ -677,8 +678,7 @@ async function evictProject(db: IDBDatabase, id: string): Promise<Eviction> {
 async function restoreEvicted(db: IDBDatabase, evicted: readonly EvictedProject[]): Promise<void> {
   for (const project of evicted) {
     try {
-      const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-      const done = transactionDone(tx);
+      const { tx, done } = writeTransaction(db);
       const projects = tx.objectStore(PROJECTS);
       const pointers = tx.objectStore(POINTERS);
       const epoch = await readCounter(pointers, CLEAR_EPOCH);
@@ -711,8 +711,7 @@ async function writeProject(
   thumbnail: string | null,
   activate: boolean,
 ): Promise<WriteResult> {
-  const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-  const done = transactionDone(tx);
+  const { tx, done } = writeTransaction(db);
   const projects = tx.objectStore(PROJECTS);
   const blobs = tx.objectStore(BLOBS);
   const pointers = tx.objectStore(POINTERS);
@@ -882,8 +881,7 @@ export function saveWorkspaceThumbnail(id: string, thumbnail: Promise<string | n
     const url = await withTimeout(thumbnail, THUMBNAIL_WAIT_MS, null);
     const db = await openDatabase();
     if (db === null || url === null) return;
-    const tx = db.transaction(PROJECTS, "readwrite");
-    const done = transactionDone(tx);
+    const { tx, done } = writeTransaction(db, PROJECTS);
     const projects = tx.objectStore(PROJECTS);
     const header = decodeHeader(await requestValue(projects.get(id)));
     if (Option.isSome(header)) projects.put({ ...header.value, thumbnail: url }, id);
@@ -895,8 +893,7 @@ export function saveWorkspaceThumbnail(id: string, thumbnail: Promise<string | n
 function writeActivePointer(id: string | null): Promise<void> {
   writeTabPointer(id);
   return enqueueOnDb(async (db) => {
-    const tx = db.transaction(POINTERS, "readwrite");
-    const done = transactionDone(tx);
+    const { tx, done } = writeTransaction(db, POINTERS);
     if (id === null) tx.objectStore(POINTERS).delete(ACTIVE_POINTER);
     else tx.objectStore(POINTERS).put(id, ACTIVE_POINTER);
     await done;
@@ -914,8 +911,7 @@ export function deleteWorkspaceById(id: string): Promise<void> {
   deleteGeneration += 1;
   return enqueueOnDb(async (db) => {
     try {
-      const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-      const done = transactionDone(tx);
+      const { tx, done } = writeTransaction(db);
       const pointers = tx.objectStore(POINTERS);
       const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
       const marker = await readCounter(pointers, deleteMarkerKey(id));
@@ -934,8 +930,7 @@ export function clearAllWorkspaces(): Promise<void> {
   writeTabPointer(null);
   deleteGeneration += 1;
   return enqueueOnDb(async (db) => {
-    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-    const done = transactionDone(tx);
+    const { tx, done } = writeTransaction(db);
     const pointers = tx.objectStore(POINTERS);
     // A tab still editing a cleared project sees the epoch move on and stops saving it.
     const epoch = await readCounter(pointers, CLEAR_EPOCH);
