@@ -5,8 +5,8 @@
  *
  *   node apps/web/bench/metadata-leak.mjs [--json out.json]
  *
- * Paths: image export in the worker and on the page as PNG, JPEG and WebP, image copy to the
- * clipboard, video trim (packet copy and re-encode), crop, cut plus speed, MP4 to WebM (and the
+ * Paths: image export in the worker (over its own protocol) and on the page as PNG, JPEG and
+ * WebP, image copy to the clipboard (the PNG written and the PNG read back), video trim (packet copy and re-encode), crop, cut plus speed, MP4 to WebM (and the
  * MP4-to-WebM audio fallback where this browser can't encode AAC), and the video Copy frame.
  * Each output is scanned byte by byte (raw and inflated, Latin-1 and UTF-16) and, for videos,
  * read back with ffprobe when it is installed.
@@ -22,7 +22,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createServer } from "vite";
-import { findLeaks, iccDescriptions } from "./canaries.mjs";
+import { findLeaks, iccDescriptions, iccPayloads } from "./canaries.mjs";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const webRoot = path.resolve(here, "..");
@@ -30,8 +30,20 @@ const CASE_TIMEOUT_MS = 60_000;
 const TOTAL_TIMEOUT_MS = 15 * 60_000;
 
 const IMAGES = ["canary.png", "canary.jpg", "canary.webp"];
-const VIDEOS = ["canary.mp4", "canary-iphone.mov", "canary.webm"];
+const VIDEOS = ["canary.mp4", "canary-iphone.mov", "canary.webm", "canary-vorbis.webm"];
 const VIDEO_EDITS = ["trim-copy", "trim-reencode", "crop", "cut-speed", "webm"];
+
+/**
+ * What each video case must report having done, so a case that quietly took another path fails
+ * instead of passing. A trim from 1 s lands on a keyframe and copies the video packets (and the
+ * AAC audio, so the MP4 scrub of both is exercised); everything else re-encodes the video.
+ */
+const TRIM_COPY = {
+  "canary.mp4": /^video copy audio copy mp4,/,
+  "canary-iphone.mov": /^video copy audio copy mp4,/,
+  "canary.webm": /^video copy audio \S+ webm/,
+  "canary-vorbis.webm": /^video copy audio reencode webm/,
+};
 
 const cases = [
   ...IMAGES.flatMap((name) => [
@@ -41,6 +53,7 @@ const cases = [
         kind: "image",
         call: "runImage",
         args: { name, path: p, format },
+        expect: new RegExp("^" + p + " " + format),
       })),
     ),
     {
@@ -48,6 +61,7 @@ const cases = [
       kind: "image",
       call: "runImage",
       args: { name, path: "clipboard", format: "image/png" },
+      expect: /^clipboard read back/,
     },
   ]),
   ...VIDEOS.flatMap((name) => [
@@ -56,8 +70,20 @@ const cases = [
       kind: "video",
       call: "runVideo",
       args: { name, edit },
+      expect:
+        edit === "trim-copy"
+          ? TRIM_COPY[name]
+          : edit === "webm"
+            ? /^video reencode .* webm,/
+            : /^video reencode/,
     })),
-    { id: name + " copy-frame", kind: "image", call: "runFrame", args: { name } },
+    {
+      id: name + " copy-frame",
+      kind: "image",
+      call: "runFrame",
+      args: { name },
+      expect: /^clipboard read back/,
+    },
   ]),
 ];
 const EXPECTED_CASES = IMAGES.length * 7 + VIDEOS.length * (VIDEO_EDITS.length + 1);
@@ -233,6 +259,11 @@ async function main() {
   );
   await browser.send("Page.bringToFront", {}, sessionId);
 
+  // Profiles this browser writes into any canvas encode; anything else in an output is a leak.
+  const allowedIcc = (await evaluate("window.bench.referenceProfiles()")).flatMap((reference) =>
+    iccPayloads(Buffer.from(reference.base64, "base64")),
+  );
+
   const rows = [];
   for (const c of cases) {
     const row = { id: c.id, status: "ok", detail: "", bytes: 0, leaks: [] };
@@ -242,19 +273,28 @@ async function main() {
         CASE_TIMEOUT_MS,
         c.id,
       );
-      const bytes = Buffer.from(result.base64, "base64");
-      if (bytes.length === 0) throw new Error("empty output");
-      const icc = iccDescriptions(bytes);
+      if (!c.expect.test(result.detail)) {
+        throw new Error("took another path: " + result.detail + " (expected " + c.expect + ")");
+      }
+      const icc = [];
+      for (const out of result.outputs) {
+        const bytes = Buffer.from(out.base64, "base64");
+        if (bytes.length === 0) throw new Error("empty output: " + out.label);
+        const prefix = result.outputs.length > 1 ? out.label + ":" : "";
+        row.bytes += bytes.length;
+        icc.push(...iccDescriptions(bytes));
+        row.leaks.push(...findLeaks(bytes, { allowedIcc }).map((leak) => prefix + leak));
+        if (c.kind === "video" && ffprobe) {
+          const file = path.join(scratch, "out-" + rows.length);
+          writeFileSync(file, bytes);
+          row.leaks.push(...ffprobeLeaks(file).map((leak) => prefix + leak));
+        }
+      }
       row.detail =
         result.detail +
-        (icc.length > 0 ? ", ICC " + icc.map((d) => JSON.stringify(d)).join(" ") : "");
-      row.bytes = bytes.length;
-      row.leaks = findLeaks(bytes);
-      if (c.kind === "video" && ffprobe) {
-        const file = path.join(scratch, "out-" + rows.length);
-        writeFileSync(file, bytes);
-        row.leaks.push(...ffprobeLeaks(file));
-      }
+        (icc.length > 0
+          ? ", ICC " + [...new Set(icc)].map((d) => JSON.stringify(d)).join(" ")
+          : "");
     } catch (cause) {
       row.status = "failed";
       row.detail = cause instanceof Error ? cause.message.split("\n")[0] : String(cause);
@@ -268,6 +308,17 @@ async function main() {
         "]" +
         (row.leaks.length ? "  " + row.leaks.join(" ") : ""),
     );
+  }
+  // The MP4-to-WebM audio fallback only runs where the browser can't encode AAC (Chromium can't).
+  if (!rows.some((r) => r.status === "ok" && r.detail.includes("fell back from mp4"))) {
+    rows.push({
+      id: "mp4-to-webm fallback",
+      status: "failed",
+      detail: "no case exercised it",
+      bytes: 0,
+      leaks: [],
+    });
+    console.warn("FAIL  mp4-to-webm fallback  [no case exercised it; this browser encodes AAC]");
   }
 
   const failed = rows.filter((r) => r.status !== "ok");

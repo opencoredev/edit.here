@@ -438,6 +438,22 @@ const h264 = [
   "0",
   "-bf",
   "0",
+  // A camera-style SEI user-data message beside x264's own settings string.
+  "-bsf:v",
+  "h264_metadata=sei_user_data=086f3693-b7b3-4f2c-9653-21492feee5b8+" + CANARY.sei,
+];
+
+const vp9 = [
+  "-c:v",
+  "libvpx-vp9",
+  "-g",
+  "15",
+  "-keyint_min",
+  "15",
+  "-b:v",
+  "200k",
+  "-deadline",
+  "realtime",
 ];
 
 const fixtures = {
@@ -470,24 +486,11 @@ const fixtures = {
     ],
     true,
   ),
-  "canary.webm": makeVideo(
-    "canary.webm",
-    [
-      "-c:v",
-      "libvpx-vp9",
-      "-g",
-      "15",
-      "-keyint_min",
-      "15",
-      "-b:v",
-      "200k",
-      "-deadline",
-      "realtime",
-      "-c:a",
-      "libopus",
-      "-c:s",
-      "webvtt",
-    ],
+  "canary.webm": makeVideo("canary.webm", [...vp9, "-c:a", "libopus", "-c:s", "webvtt"], false),
+  // Vorbis keeps a comment header (vendor and tags) in its codec setup.
+  "canary-vorbis.webm": makeVideo(
+    "canary-vorbis.webm",
+    [...vp9, "-c:a", "libvorbis", "-c:s", "webvtt"],
     false,
   ),
 };

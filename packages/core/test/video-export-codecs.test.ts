@@ -134,7 +134,7 @@ describe("chooseAudioExport", () => {
     expect(audioEncodeUnsupportedMessage({ format: "webm", keyHints: false })).not.toContain("(M)");
   });
 
-  it("copies Opus or Vorbis into WebM and encodes Opus otherwise", () => {
+  it("copies Opus into WebM and encodes Opus otherwise, Vorbis included", () => {
     const base = { format: "webm", muted: false, encodable: opusOnly } as const;
     expect(choose({ adjust: untouched, ...base, source: opus, contiguous: true })).toEqual({
       kind: "copy",
@@ -146,7 +146,7 @@ describe("chooseAudioExport", () => {
         source: { codec: "vorbis", decodable: true },
         contiguous: true,
       }),
-    ).toEqual({ kind: "copy" });
+    ).toEqual({ kind: "encode", codec: "opus" });
     expect(choose({ adjust: untouched, ...base, source: aac, contiguous: true })).toEqual({
       kind: "encode",
       codec: "opus",

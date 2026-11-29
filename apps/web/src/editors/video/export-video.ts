@@ -17,10 +17,12 @@ import {
   isCopyExact,
   mapIntervalToRanges,
   resolveVideoExportFormat,
+  scrubMp4EncodedMetadata,
   softClipSample,
   timeScaleChannel,
   videoEncodeCandidates,
   type AudioExportChoice,
+  type EncodedMetadataScrub,
   type ExportAudioCodec,
   type ExportRange,
   type ExportVideoCodec,
@@ -270,14 +272,18 @@ function audioOptions(args: {
 
 type Converted = {
   readonly buffer: ArrayBuffer;
+  /** Whether source data inside the copied packets is gone; an unscrubbable copy must re-encode. */
+  readonly encodedMetadata: EncodedMetadataScrub;
   readonly mimeType: string;
   readonly warnings: string[];
 };
 
 /**
- * Writes the converted file with none of the source's descriptive metadata: mediabunny copies the
- * input's tags (title, comment, artist, date, location, cover art, raw atoms) and each track's
- * name unless told otherwise, and an export must not carry them out of the editor.
+ * Writes the converted file with none of the source's metadata: mediabunny copies the input's tags
+ * (title, comment, artist, date, location, cover art, raw atoms) and each track's name, language
+ * and disposition unless told otherwise, and copied packets keep the encoder and camera data
+ * inside them (scrubbed from MP4 here; WebM's copyable codecs carry none). An export must not
+ * carry any of it out of the editor.
  */
 async function convert(args: {
   readonly input: Input;
@@ -305,7 +311,11 @@ async function convert(args: {
     tags: {},
     showWarnings: false,
   });
-  for (const track of output.tracks) delete track.metadata.name;
+  for (const track of output.tracks) {
+    delete track.metadata.name;
+    delete track.metadata.languageCode;
+    delete track.metadata.disposition;
+  }
   const videoDiscarded = conversion.discardedTracks.find((d) => d.track.isVideoTrack());
   if (!conversion.isValid || videoDiscarded !== undefined) {
     const reason = videoDiscarded?.reason ?? conversion.discardedTracks[0]?.reason ?? "unknown";
@@ -326,6 +336,10 @@ async function convert(args: {
   if (buffer === null) throw new Error("The encoder produced no data.");
   return {
     buffer,
+    encodedMetadata:
+      args.format === "mp4"
+        ? scrubMp4EncodedMetadata(new Uint8Array(buffer))
+        : { kind: "clean", scrubbed: 0 },
     mimeType: await output.getMimeType(),
     warnings: audioDiscards.map((d) => describeDiscard(d.reason, "audio")),
   };
@@ -363,6 +377,7 @@ async function tryCopyTrim(args: {
     keyHints: exportArgs.keyHints,
     onProgress: exportArgs.onProgress,
   });
+  if (copied.encodedMetadata.kind === "unscrubbable") return null;
   const span = await videoSpan(copied.buffer);
   const exact =
     span !== null &&
@@ -394,7 +409,7 @@ async function reencode(args: {
   });
   if (encoder.kind === "unsupported") throw new Error(encoder.message);
   const { retime } = args;
-  return convert({
+  const converted = await convert({
     input: args.input,
     format: plan.format,
     trim: args.trim,
@@ -413,6 +428,12 @@ async function reencode(args: {
     keyHints: args.exportArgs.keyHints,
     onProgress: args.exportArgs.onProgress,
   });
+  if (converted.encodedMetadata.kind === "unscrubbable") {
+    throw new Error(
+      `Couldn't remove the source's encoder data from the export (${converted.encodedMetadata.reason}).`,
+    );
+  }
+  return converted;
 }
 
 export async function exportVideo(selected: ExportArgs): Promise<ExportResult> {

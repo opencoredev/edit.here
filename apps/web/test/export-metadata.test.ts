@@ -66,5 +66,16 @@ describe("video export metadata", () => {
     });
     expect(result.format).toBe(format);
     expect(findLeaks(new Uint8Array(await result.blob.arrayBuffer()))).toEqual([]);
+    const written = new Input({ source: new BlobSource(result.blob), formats: ALL_FORMATS });
+    for (const out of await written.getTracks()) {
+      expect(await out.getName()).toBeNull();
+      expect(await out.getLanguageCode()).toBe("und");
+      expect(await out.getDisposition()).toMatchObject({ default: true, commentary: false });
+    }
+    // The muxer stamps the export's own time; nothing else is written.
+    const { creationTime, ...tags } = await written.getMetadataTags();
+    expect(tags).toEqual({});
+    expect(creationTime?.getUTCFullYear()).not.toBe(1987);
+    written.dispose();
   });
 });

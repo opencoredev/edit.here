@@ -1,6 +1,8 @@
 /**
  * Browser half of the metadata-leak bench (`metadata-leak.mjs` drives it over CDP). Each case runs
- * one real export path on a fixture and hands back the bytes a user would get.
+ * one real export path on a fixture and hands back every file a user could get from it, with a
+ * detail line saying which path actually ran, so the bench can refuse a case that silently took
+ * another one.
  */
 import {
   createImageDocument,
@@ -9,9 +11,19 @@ import {
   type ImageExportFormat,
   type VideoDocumentState,
 } from "@edit-here/core";
+import {
+  ALL_FORMATS,
+  AudioSampleSink,
+  BlobSource,
+  EncodedPacketSink,
+  Input,
+  VideoSampleSink,
+} from "mediabunny";
 import { exportImage } from "../src/editors/image/export-client";
+import type { ExportRequest, ExportResponse } from "../src/editors/image/export-protocol";
 import { exportImageBlob } from "../src/editors/image/render";
 import { decodeImage } from "../src/editors/image/use-image-source";
+import { encodeFramePng, writeFrameToClipboard } from "../src/editors/video/copy-frame";
 import { exportVideo } from "../src/editors/video/export-video";
 import { probeVideo } from "../src/editors/video/probe";
 
@@ -19,9 +31,11 @@ export type ImagePath = "worker" | "page" | "clipboard";
 
 export type VideoEdit = "trim-copy" | "trim-reencode" | "crop" | "cut-speed" | "webm";
 
+export type CaseOutput = { readonly label: string; readonly base64: string };
+
 export type CaseResult = {
-  readonly base64: string;
-  /** What was produced, for the report: a container or an image type, and how it got there. */
+  readonly outputs: readonly CaseOutput[];
+  /** Which path produced the outputs, for the report and the bench's expectations. */
   readonly detail: string;
 };
 
@@ -40,30 +54,58 @@ async function toBase64(blob: Blob): Promise<string> {
   return btoa(text);
 }
 
+async function output(label: string, blob: Blob): Promise<CaseOutput> {
+  return { label, base64: await toBase64(blob) };
+}
+
 /** The center pixel of an encoded image, as the browser decodes it. */
-async function centerPixel(blob: Blob): Promise<readonly number[]> {
+async function centerPixel(blob: Blob): Promise<string> {
   const bitmap = await createImageBitmap(blob);
   const canvas = new OffscreenCanvas(1, 1);
   const ctx = canvas.getContext("2d");
   if (ctx === null) throw new Error("No 2D context.");
   ctx.drawImage(bitmap, -Math.floor(bitmap.width / 2), -Math.floor(bitmap.height / 2));
   bitmap.close();
-  return Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3));
+  return `rgb(${Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)).join(", ")})`;
 }
 
-/** What a paste would get: the clipboard's PNG after the image editor's copy wrote it. */
-async function throughClipboard(png: Promise<Blob>): Promise<{ blob: Blob; detail: string }> {
+/** What a paste gets after a copy wrote `png`: the clipboard's own PNG, read back. */
+async function readClipboardPng(): Promise<Blob> {
+  const [item] = await navigator.clipboard.read();
+  if (item === undefined) throw new Error("The clipboard is empty after the copy.");
+  return item.getType("image/png");
+}
+
+/** The image editor's worker, driven over its own protocol so a page fallback can't stand in. */
+async function exportInWorker(request: Omit<ExportRequest, "id">): Promise<Blob> {
+  const worker = new Worker(new URL("../src/editors/image/export-worker.ts", import.meta.url), {
+    type: "module",
+    name: "image-export",
+  });
   try {
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
-    const [item] = await navigator.clipboard.read();
-    if (item === undefined) throw new Error("empty clipboard");
-    return { blob: await item.getType("image/png"), detail: "read back from the clipboard" };
-  } catch (cause) {
-    const reason = cause instanceof Error ? cause.message : String(cause);
-    return {
-      blob: await png,
-      detail: `clipboard unavailable (${reason}); scored the PNG handed to it`,
-    };
+    const response = await new Promise<ExportResponse>((resolve, reject) => {
+      worker.addEventListener("message", (event: MessageEvent<ExportResponse>) =>
+        resolve(event.data),
+      );
+      worker.addEventListener("error", () =>
+        reject(new Error("The export worker failed to start.")),
+      );
+      worker.postMessage({ ...request, id: 1 } satisfies ExportRequest, [request.source]);
+    });
+    switch (response.kind) {
+      case "done":
+        return response.blob;
+      case "unsupported":
+        throw new Error("The export worker can't render in this browser.");
+      case "failed":
+        throw new Error(`The export worker failed: ${response.message}`);
+      default: {
+        const _exhaustive: never = response;
+        return _exhaustive;
+      }
+    }
+  } finally {
+    worker.terminate();
   }
 }
 
@@ -77,33 +119,43 @@ async function runImage(args: {
     source: image.full,
     sourceSize: image.size,
     state: createImageDocument(image.size),
-    layers: new Map(),
+    layers: new Map<string, ImageBitmap>(),
     format: args.format,
   };
-  let blob: Blob;
-  let detail: string;
   switch (args.path) {
-    case "worker":
-      blob = await exportImage(request);
-      detail = blob.type;
-      break;
-    case "page":
-      blob = await exportImageBlob(request);
-      detail = blob.type;
-      break;
-    case "clipboard":
-      ({ blob, detail } = await throughClipboard(exportImage({ ...request, format: "image/png" })));
-      break;
+    case "worker": {
+      const blob = await exportInWorker({
+        ...request,
+        source: await createImageBitmap(image.full),
+        layers: [],
+      });
+      return {
+        outputs: [await output("file", blob)],
+        detail: `worker ${blob.type}, center ${await centerPixel(blob)}`,
+      };
+    }
+    case "page": {
+      const blob = await exportImageBlob(request);
+      return {
+        outputs: [await output("file", blob)],
+        detail: `page ${blob.type}, center ${await centerPixel(blob)}`,
+      };
+    }
+    case "clipboard": {
+      // The image editor's Copy: the export as PNG, handed to the clipboard as a promise.
+      const png = exportImage({ ...request, format: "image/png" });
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      const pasted = await readClipboardPng();
+      return {
+        outputs: [await output("written", await png), await output("read back", pasted)],
+        detail: `clipboard read back, center ${await centerPixel(pasted)}`,
+      };
+    }
     default: {
       const _exhaustive: never = args.path;
       return _exhaustive;
     }
   }
-  const pixel = await centerPixel(blob);
-  return {
-    base64: await toBase64(blob),
-    detail: `${detail}, center pixel rgb(${pixel.join(", ")})`,
-  };
 }
 
 function keep(start: number, end: number): VideoDocumentState["segments"] {
@@ -138,6 +190,68 @@ function editState(edit: VideoEdit, duration: number): VideoDocumentState {
   }
 }
 
+type TrackKind = "video" | "audio";
+
+/** SHA-256 of every packet of a file's primary video or audio track; empty without that track. */
+async function packetHashes(blob: Blob, kind: TrackKind): Promise<string[]> {
+  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  try {
+    const track =
+      kind === "video" ? await input.getPrimaryVideoTrack() : await input.getPrimaryAudioTrack();
+    if (track === null) return [];
+    const hashes: string[] = [];
+    for await (const packet of new EncodedPacketSink(track).packets()) {
+      const digest = await crypto.subtle.digest("SHA-256", packet.data.slice());
+      hashes.push(
+        Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
+      );
+    }
+    return hashes;
+  } finally {
+    input.dispose();
+  }
+}
+
+/**
+ * Copied when most of the output's packets are byte for byte the source's (a copy can differ in
+ * the packets the export scrubs), re-encoded when none are.
+ */
+async function strategy(source: Blob, out: Blob, kind: TrackKind): Promise<string> {
+  const [before, after] = await Promise.all([packetHashes(source, kind), packetHashes(out, kind)]);
+  if (after.length === 0) return "none";
+  const known = new Set(before);
+  const shared = after.filter((hash) => known.has(hash)).length;
+  if (shared === 0) return "reencode";
+  return shared >= after.length / 2 ? "copy" : `mixed (${shared}/${after.length} copied)`;
+}
+
+/** Decodes every frame and audio sample of an export, so a scrub that broke the stream fails. */
+async function decodeAll(blob: Blob): Promise<string> {
+  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  try {
+    const video = await input.getPrimaryVideoTrack();
+    if (video === null) throw new Error("The export has no video track.");
+    let frames = 0;
+    for await (const sample of new VideoSampleSink(video).samples()) {
+      frames += 1;
+      sample.close();
+    }
+    if (frames === 0) throw new Error("No video frame decodes.");
+    const audio = await input.getPrimaryAudioTrack();
+    let chunks = 0;
+    if (audio !== null) {
+      for await (const sample of new AudioSampleSink(audio).samples()) {
+        chunks += 1;
+        sample.close();
+      }
+      if (chunks === 0) throw new Error("No audio decodes.");
+    }
+    return `${frames} frames, ${chunks} audio chunks`;
+  } finally {
+    input.dispose();
+  }
+}
+
 async function runVideo(args: {
   readonly name: string;
   readonly edit: VideoEdit;
@@ -147,8 +261,7 @@ async function runVideo(args: {
   if (probed.kind !== "ready") throw new Error(probed.message);
   const { probe } = probed;
   const frame = { width: probe.width, height: probe.height };
-  const state = editState(args.edit, probe.duration);
-  const plan = planVideoExport({ state, frame });
+  const plan = planVideoExport({ state: editState(args.edit, probe.duration), frame });
   probe.input.dispose();
   if (plan.kind === "empty") throw new Error("Empty plan.");
   const result = await exportVideo({
@@ -162,40 +275,73 @@ async function runVideo(args: {
     keyHints: false,
     onProgress: () => undefined,
   });
+  const [video, audio, decoded] = await Promise.all([
+    strategy(file, result.blob, "video"),
+    strategy(file, result.blob, "audio"),
+    decodeAll(result.blob),
+  ]);
   const fallback = result.format === plan.format ? "" : ` (fell back from ${plan.format})`;
   return {
-    base64: await toBase64(result.blob),
-    detail: `${plan.kind} ${result.format}${fallback}`,
+    outputs: [await output("file", result.blob)],
+    detail: `video ${video} audio ${audio} ${result.format}${fallback}, decoded ${decoded}`,
   };
 }
 
-/** The video editor's Copy frame: the current frame drawn on a canvas and encoded as PNG. */
+/** The video editor's Copy frame, through its own encoder and clipboard writer. */
 async function runFrame(args: { readonly name: string }): Promise<CaseResult> {
   const video = document.createElement("video");
   video.muted = true;
-  video.src = URL.createObjectURL(await fixture(args.name));
-  await new Promise<void>((resolve, reject) => {
-    video.addEventListener("loadeddata", () => resolve(), { once: true });
-    video.addEventListener("error", () => reject(new Error("The video didn't load.")), {
-      once: true,
+  const url = URL.createObjectURL(await fixture(args.name));
+  video.src = url;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      video.addEventListener("loadeddata", () => resolve(), { once: true });
+      video.addEventListener("error", () => reject(new Error("The video didn't load.")), {
+        once: true,
+      });
     });
-  });
-  const canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
-  canvas.getContext("2d")?.drawImage(video, 0, 0);
-  URL.revokeObjectURL(video.src);
-  const png = new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob === null ? reject(new Error("PNG encoding failed.")) : resolve(blob)),
-      "image/png",
-    );
-  });
-  const { blob, detail } = await throughClipboard(png);
-  return { base64: await toBase64(blob), detail };
+    const png = encodeFramePng(video, createInitialVideoState(video.duration));
+    if (png === null) throw new Error("No 2D canvas.");
+    await writeFrameToClipboard({
+      png,
+      clipboard: navigator.clipboard,
+      toItem: (data) => new ClipboardItem({ "image/png": data }),
+      onStatus: () => undefined,
+    });
+    const pasted = await readClipboardPng();
+    return {
+      outputs: [await output("written", await png), await output("read back", pasted)],
+      detail: "clipboard read back",
+    };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
-const bench = { runImage, runVideo, runFrame };
+/** The color profiles this browser writes into a blank canvas's JPEG and WebP, page and worker. */
+async function referenceProfiles(): Promise<readonly CaseOutput[]> {
+  const formats = ["image/jpeg", "image/webp", "image/png"] as const;
+  const page = document.createElement("canvas");
+  page.width = 8;
+  page.height = 8;
+  page.getContext("2d")?.fillRect(0, 0, 8, 8);
+  const offscreen = new OffscreenCanvas(8, 8);
+  offscreen.getContext("2d")?.fillRect(0, 0, 8, 8);
+  const blobs = await Promise.all(
+    formats.flatMap((type) => [
+      new Promise<Blob>((resolve, reject) =>
+        page.toBlob(
+          (blob) => (blob === null ? reject(new Error(`No ${type}.`)) : resolve(blob)),
+          type,
+        ),
+      ),
+      offscreen.convertToBlob({ type }),
+    ]),
+  );
+  return Promise.all(blobs.map((blob, index) => output(`reference ${index}`, blob)));
+}
+
+const bench = { runImage, runVideo, runFrame, referenceProfiles };
 
 declare global {
   interface Window {

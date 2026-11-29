@@ -18,11 +18,13 @@ export const CANARY = {
   icc: "LEAKCANARY-icc",
   trackName: "LEAKCANARY-track",
   subtitle: "LEAKCANARY-subtitle",
+  sei: "LEAKCANARY-sei",
 };
 
 /**
  * Text that gives a value away on its own: every canary string, the seeded date in the forms
- * containers write it, and the seeded GPS position.
+ * containers write it, the seeded GPS position, and the idents the fixtures' encoders (x264,
+ * ffmpeg's AAC and Vorbis) write inside the encoded stream.
  */
 const NEEDLES = [
   ...Object.entries(CANARY).map(([name, value]) => [name, value]),
@@ -31,6 +33,8 @@ const NEEDLES = [
   ["gps", "12.3456"],
   ["gps", "078.9012"],
   ["gps", "12,20.736"],
+  ["encoder", "x264 - core"],
+  ["encoder", "Lavc"],
 ];
 
 function encodings(text) {
@@ -96,11 +100,44 @@ export function imageMetadataBlocks(bytes) {
   return blocks;
 }
 
-/**
- * Color-profile blocks. Not counted on their own: the browser writes its own sRGB profile into
- * JPEG and WebP. A profile carried over from the source still counts, through its canary
- * description (searched raw and inflated like everything else).
- */
+/** Each ICC profile embedded in a PNG, JPEG or WebP, as bytes. */
+export function iccPayloads(input) {
+  const bytes = Buffer.from(input);
+  const profiles = [];
+  if (bytes[0] === 0x89 && bytes.toString("latin1", 1, 4) === "PNG") {
+    for (let at = 8; at + 8 <= bytes.length;) {
+      const length = bytes.readUInt32BE(at);
+      if (bytes.toString("latin1", at + 4, at + 8) === "iCCP") {
+        const data = bytes.subarray(at + 8, at + 8 + length);
+        profiles.push(inflateSync(data.subarray(data.indexOf(0) + 2)));
+      }
+      at += 12 + length;
+    }
+  } else if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+    const chunks = [];
+    for (let at = 2; at + 4 <= bytes.length && bytes[at] === 0xff;) {
+      const marker = bytes[at + 1];
+      if (marker === 0xda) break;
+      const length = bytes.readUInt16BE(at + 2);
+      if (marker === 0xe2 && bytes.toString("latin1", at + 4, at + 15) === "ICC_PROFILE")
+        chunks.push(bytes.subarray(at + 4 + 14, at + 2 + length));
+      at += 2 + length;
+    }
+    if (chunks.length > 0) profiles.push(Buffer.concat(chunks));
+  } else if (
+    bytes.toString("latin1", 0, 4) === "RIFF" &&
+    bytes.toString("latin1", 8, 12) === "WEBP"
+  ) {
+    for (let at = 12; at + 8 <= bytes.length;) {
+      const length = bytes.readUInt32LE(at + 4);
+      if (bytes.toString("latin1", at, at + 4) === "ICCP")
+        profiles.push(bytes.subarray(at + 8, at + 8 + length));
+      at += 8 + length + (length % 2);
+    }
+  }
+  return profiles;
+}
+
 const ICC_BLOCKS = new Set(["png:iCCP", "jpeg:icc", "webp:ICCP"]);
 
 /** The description of each embedded ICC profile, for the report. */
@@ -181,8 +218,10 @@ function matroskaDates(bytes) {
 /**
  * What of the seeded metadata survives in \`bytes\`: each needle found in the raw bytes or inside
  * any zlib stream, in Latin-1, UTF-16LE or UTF-16BE, plus every image metadata block present.
+ * An ICC profile counts unless it is byte for byte one of \`allowedIcc\`: the profiles the same
+ * browser writes when it encodes a blank canvas.
  */
-export function findLeaks(input) {
+export function findLeaks(input, { allowedIcc = [] } = {}) {
   const bytes = Buffer.from(input);
   const haystacks = [bytes, ...inflatedStreams(bytes)];
   const leaks = new Set();
@@ -193,6 +232,10 @@ export function findLeaks(input) {
   }
   for (const block of imageMetadataBlocks(bytes)) {
     if (!ICC_BLOCKS.has(block)) leaks.add("block:" + block);
+  }
+  for (const profile of iccPayloads(bytes)) {
+    if (!allowedIcc.some((allowed) => Buffer.compare(Buffer.from(allowed), profile) === 0))
+      leaks.add("block:icc-profile");
   }
   for (const date of [...isoBmffDates(bytes), ...matroskaDates(bytes)]) leaks.add(date);
   return [...leaks];

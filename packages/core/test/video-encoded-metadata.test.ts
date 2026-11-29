@@ -1,0 +1,137 @@
+import {
+  fillerSeiBody,
+  scrubAacFrame,
+  scrubAvcSeiNal,
+  scrubMp4EncodedMetadata,
+} from "@edit-here/core";
+import { describe, expect, it } from "vitest";
+
+const ascii = (value: string) => Array.from(value, (char) => char.charCodeAt(0));
+const UUID = Array.from({ length: 16 }, (_, i) => i + 1);
+
+/** An H.264 SEI NAL: header, the messages as given, stop bit, with emulation prevention. */
+function seiNal(messages: readonly (readonly [number, readonly number[]])[]): Uint8Array {
+  const body: number[] = [];
+  for (const [type, payload] of messages) {
+    body.push(type);
+    let size = payload.length;
+    while (size >= 255) {
+      body.push(0xff);
+      size -= 255;
+    }
+    body.push(size, ...payload);
+  }
+  body.push(0x80);
+  const escaped: number[] = [];
+  for (const byte of body) {
+    if (escaped.length >= 2 && escaped.at(-1) === 0 && escaped.at(-2) === 0 && byte <= 3) {
+      escaped.push(3);
+    }
+    escaped.push(byte);
+  }
+  return Uint8Array.from([0x06, ...escaped]);
+}
+
+function text(bytes: Uint8Array): string {
+  return String.fromCharCode(...bytes);
+}
+
+describe("fillerSeiBody", () => {
+  it("fills every length exactly with user-data messages and no 00 00 run", () => {
+    for (let length = 20; length < 800; length++) {
+      const body = fillerSeiBody(length);
+      expect(body?.length, `length ${length}`).toBe(length);
+      if (body === null) continue;
+      expect(body[0]).toBe(5);
+      expect(body.at(-1)).toBe(0x80);
+      for (let i = 1; i < body.length; i++) expect(body[i - 1] === 0 && body[i] === 0).toBe(false);
+    }
+  });
+});
+
+describe("scrubAvcSeiNal", () => {
+  it("replaces user data, x264's settings string included, keeping the NAL's length", () => {
+    const secret = ascii("x264 - core 165 - options: GPS +12.3456-078.9012");
+    const nal = seiNal([
+      [5, [...UUID, ...secret]],
+      [5, [...UUID, ...ascii("LEAKCANARY-sei")]],
+    ]);
+    const length = nal.length;
+    expect(scrubAvcSeiNal(nal)).toBe("scrubbed");
+    expect(nal.length).toBe(length);
+    expect(nal[0]).toBe(0x06);
+    expect(text(nal)).not.toContain("x264");
+    expect(text(nal)).not.toContain("LEAKCANARY");
+    expect(nal.at(-1)).toBe(0x80);
+  });
+
+  it("reads through emulation-prevention bytes", () => {
+    const nal = seiNal([[5, [...UUID, 0, 0, 1, ...ascii("secret")]]]);
+    expect(Array.from(nal)).toEqual(expect.arrayContaining([0, 0, 3, 1]));
+    expect(scrubAvcSeiNal(nal)).toBe("scrubbed");
+    expect(text(nal)).not.toContain("secret");
+  });
+
+  it("keeps SEI without user data and other NAL units as they are", () => {
+    const timing = seiNal([[6, [0x84]]]);
+    const before = Uint8Array.from(timing);
+    expect(scrubAvcSeiNal(timing)).toBe("kept");
+    expect(timing).toEqual(before);
+    const slice = Uint8Array.from([0x65, ...ascii("x264")]);
+    expect(scrubAvcSeiNal(slice)).toBe("kept");
+    expect(text(slice)).toContain("x264");
+  });
+
+  it("refuses a NAL that mixes user data with messages a decoder needs", () => {
+    const mixed = seiNal([
+      [6, [0x84]],
+      [5, [...UUID, ...ascii("secret")]],
+    ]);
+    expect(scrubAvcSeiNal(mixed)).toBe("unscrubbable");
+  });
+});
+
+describe("scrubAacFrame", () => {
+  it("zeroes ffmpeg's leading fill element and leaves the audio after it", () => {
+    // ffmpeg's first AAC frame: FIL with extension_type 0 and "Lavc62.11.100", then an SCE.
+    const frame = Uint8Array.from([
+      0xde,
+      0x02,
+      0x00,
+      ...ascii("Lavc62.11.100"),
+      0x00,
+      0x02,
+      0x68,
+      0xaa,
+      0x59,
+    ]);
+    expect(scrubAacFrame(frame)).toBe(true);
+    expect(text(frame)).not.toContain("Lavc");
+    expect(Array.from(frame.subarray(0, 2))).toEqual([0xde, 0x02]);
+    expect(Array.from(frame.subarray(-3))).toEqual([0x68, 0xaa, 0x59]);
+  });
+
+  it("zeroes a leading data-stream element", () => {
+    // DSE: id 4, tag 0, byte-aligned, 6 data bytes; then END.
+    const frame = Uint8Array.from([0b1000_0001, 6, ...ascii("secret"), 0xe0]);
+    expect(scrubAacFrame(frame)).toBe(true);
+    expect(text(frame)).not.toContain("secret");
+    expect(Array.from(frame.subarray(0, 2))).toEqual([0b1000_0001, 6]);
+    expect(frame.at(-1)).toBe(0xe0);
+  });
+
+  it("leaves frames that open with audio untouched", () => {
+    const frame = Uint8Array.from([0x00, 0x02, 0x68, ...ascii("Lavc")]);
+    expect(scrubAacFrame(frame)).toBe(false);
+    expect(text(frame)).toContain("Lavc");
+  });
+});
+
+describe("scrubMp4EncodedMetadata", () => {
+  it("refuses bytes that aren't an MP4 with a movie box", () => {
+    expect(scrubMp4EncodedMetadata(Uint8Array.from(ascii("not an mp4 file")))).toEqual({
+      kind: "unscrubbable",
+      reason: "no moov box",
+    });
+  });
+});

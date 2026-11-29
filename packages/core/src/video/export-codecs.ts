@@ -24,11 +24,12 @@ const COPYABLE_VIDEO: Readonly<Record<VideoExportFormat, ReadonlySet<string>>> =
 
 /**
  * Source audio codecs whose packets each container can take as they are. MP4 only keeps AAC:
- * Opus or MP3 in MP4 is valid but QuickTime and many players won't play it.
+ * Opus or MP3 in MP4 is valid but QuickTime and many players won't play it. Vorbis is re-encoded
+ * to Opus: its codec setup carries the source's comment header (encoder and any tags) with it.
  */
 const COPYABLE_AUDIO: Readonly<Record<VideoExportFormat, ReadonlySet<string>>> = {
   mp4: new Set(["aac"]),
-  webm: new Set(["opus", "vorbis"]),
+  webm: new Set(["opus"]),
 };
 
 const AUDIO_TARGET: Readonly<Record<VideoExportFormat, ExportAudioCodec>> = {
