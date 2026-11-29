@@ -76,3 +76,36 @@ Score: `node packages/core/scripts/invariant-score.mjs` counts the documented ID
 - **INV-MACH-15** `export.done` and `export.failed` always return to `editing` with exactly one new toast of the matching tone.
 - **INV-MACH-16** An unsupported newest file with no session lands in `error` naming the file; with a session it keeps the same session in `editing` and shows an error toast.
 - **CEX-MACH-01** A failed open always tells the user, by the `error` state or an error toast. Counterexample: `open png > settle > open png > crash` returns to `editing` with no toast, because `onError` with a session only clears `pending`. Impact: none with the shipped detector, which never rejects (INV-FD-08); a future detector that can throw (reading file bytes) would drop the file silently.
+
+## Saved documents and recent projects (`persist.ts`, `recents.ts`)
+
+- **INV-PERSIST-01** Both stored-state parsers are total: any value, including a valid state with one field replaced by junk, gives a document or null and never throws. (parseImageDocumentState, parseVideoDocumentState)
+- **INV-PERSIST-02** An image state the editor can save (clamped crops, stored assets, live selections) reads back unchanged after a JSON round trip. (parseImageDocumentState)
+- **INV-PERSIST-03** Parsing an image state is idempotent: a parsed state passes through the parser again unchanged. (parseImageDocumentState)
+- **INV-PERSIST-04** A parsed image keeps its crop and every image-layer crop inside the unit square with at least MIN_RECT_SIZE per edge, and is null exactly when the stored crop has no area. (parseImageDocumentState, clampNormalizedRect)
+- **INV-PERSIST-05** A parsed image has no dangling references: selections name existing annotations or redactions, every image layer's picture is in the asset set with positive area, and no legacy frame preset survives. (parseImageDocumentState)
+- **INV-PERSIST-06** The asset set only filters image layers: parsing with fewer assets gives the result for more assets minus the layers whose pictures are gone. (parseImageDocumentState)
+- **INV-PERSIST-07** A save cut short, with any required top-level key missing, is rejected rather than half-loaded, for both image and video. (parseImageDocumentState, parseVideoDocumentState)
+- **INV-PERSIST-08** Keys added by a newer build, at the top level or inside the image frame, change nothing about the parsed result. (parseImageDocumentState, parseVideoDocumentState)
+- **INV-PERSIST-09** Both parsers accept deep-frozen input and never mutate the stored value they read. (parseImageDocumentState, parseVideoDocumentState)
+- **INV-PERSIST-10** A video state the editor can save (exact tiling, values in range, optional per-clip overrides) reads back unchanged after a JSON round trip. (parseVideoDocumentState)
+- **INV-PERSIST-11** A video save without any subset of the later fields (rotation, flipX, speed, volume, fadeIn, fadeOut) reads as the same save with createInitialVideoState's defaults filled in. (parseVideoDocumentState, createInitialVideoState)
+- **INV-PERSIST-12** A video whose real length differs from the saved one by more than 1 ms starts fresh, while a drift of at most 0.5 ms still loads. (parseVideoDocumentState)
+- **INV-PERSIST-13** A parsed video has speed in 0.25..4, volume in 0..2, fades in 0..5 and a crop inside the unit square, at both document and clip level, and keeps exactly the per-clip override keys it was saved with. (parseVideoDocumentState, clampVideoSpeed, clampVideoVolume, clampVideoFade)
+- **INV-PERSIST-14** Parsing a video state is idempotent: a parsed state passes through the parser again unchanged. (parseVideoDocumentState)
+- **CEX-PERSIST-01** Parsed video segments are in timeline order. Counterexample: segments a [0, 0.0005] then b [-0.0004, 10] for a 10 s video gives a state where b starts before a and before 0. Impact: the 1 ms tolerance is checked per boundary only, so a corrupt save loads with overlapping, out-of-order clips instead of starting fresh.
+- **INV-RECENT-01** sortRecent returns a permutation of its input ordered newest first, with ties ordered by id. (sortRecent)
+- **INV-RECENT-02** sortRecent ignores input order for distinct UUID ids and is idempotent. (sortRecent)
+- **INV-RECENT-03** The recents helpers accept deep-frozen entries and never mutate them. (sortRecent, recentToPrune, oldestRecent)
+- **INV-RECENT-04** recentToPrune returns distinct known ids other than keep, leaves at most max projects (or just keep when max is 0), and never prunes below min(count, max). (recentToPrune)
+- **INV-RECENT-05** recentToPrune drops the oldest: every pruned project sorts after every kept project other than keep. (recentToPrune, sortRecent)
+- **INV-RECENT-06** recentToPrune is monotone in max (a larger limit prunes a subset) and pruning what it kept again prunes nothing. (recentToPrune)
+- **INV-RECENT-07** oldestRecent is null exactly when keep is the only entry (or there are none), never returns keep, and names the one project that pruning to count - 1 drops. (oldestRecent, recentToPrune)
+- **INV-RECENT-08** Evicting oldestRecent one at a time until at most max remain removes exactly the set recentToPrune names, as the quota loop in the web store assumes. (oldestRecent, recentToPrune)
+- **INV-RECENT-09** Within the first week formatRelativeTime reads Just now, 1-59m, 1-23h or 1-6d, and Just now exactly when less than a minute passed (including future times). (formatRelativeTime)
+- **INV-RECENT-10** formatRelativeTime never reads fresher as more time passes: the label's unit and count are monotone in elapsed time. (formatRelativeTime)
+- **INV-RECENT-11** Within a week the label depends only on elapsed time, not on the absolute clock. (formatRelativeTime)
+- **INV-RECENT-12** After a week the label is a month abbreviation and the local day of the month, with a year exactly when the years differ, for any time in the Date range. (formatRelativeTime)
+- **CEX-RECENT-01** recentToPrune never returns keep. Counterexample: entries [{a, 2}, {a, 1}], max 1, keep "a" gives ["a"]. Impact: latent, since IndexedDB keys are unique today, but only the first copy of keep is protected, so duplicate entries delete the project just saved.
+- **CEX-RECENT-02** An invalid (NaN) limit never deletes saved projects. Counterexample: entries [{a, 1}], max NaN gives ["a"]. Impact: latent, since the web store passes the constant 12, but Math.max(0, NaN) is NaN and slice(NaN) prunes every project.
+- **CEX-RECENT-03** sortRecent's order does not depend on input order for distinct ids. Counterexample: ids "e\u0301" and "\u00e9" with equal updatedAt sort as given in either order. Impact: latent, since ids are UUIDs today, but localeCompare treats canonically equal ids as a tie, so the list order follows storage order.
