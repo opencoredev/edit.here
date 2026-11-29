@@ -28,8 +28,6 @@ import {
 import {
   componentBoxShadow,
   withFocusBorder,
-  previewCssVariables,
-  DEFAULT_DOCUMENT,
   type ComponentId,
   type ComponentState,
   type ComponentStyle,
@@ -181,13 +179,18 @@ export function appearanceVariables(
   if (focusOutline) result['--focus-ring-outline'] = focusOutline;
   return result as CSSProperties;
 }
-const defaultVariables = previewCssVariables(DEFAULT_DOCUMENT.theme, 'light');
+/** Every themed part renders inside GraphicalProvider, which supplies this scope. */
+function useThemeScope() {
+  const theme = useContext(ThemeContext);
+  if (!theme) throw new Error('Graphical components require GraphicalProvider');
+  return theme;
+}
 /** Live motion tokens follow the same React scope as styles, including portals. */
 export function useThemeMotion(role: 'small' | 'large' = 'small') {
-  const theme = useContext(ThemeContext);
+  const theme = useThemeScope();
   const reduced = useReducedMotion() === true;
   const curve = motionCurveFromVariables(
-    (theme?.variables ?? defaultVariables) as Record<string, string | number>,
+    theme.variables as Record<string, string | number>,
     role,
   );
   return {
@@ -196,26 +199,17 @@ export function useThemeMotion(role: 'small' | 'large' = 'small') {
     transition: resolveMotionTransition(curve, reduced),
   };
 }
-const defaults = new Map<ComponentId, PartAppearances>();
-function defaultAppearances(component: ComponentId) {
-  if (!defaults.has(component))
-    defaults.set(
-      component,
-      resolvePartAppearances(DEFAULT_DOCUMENT, 'light', component),
-    );
-  return defaults.get(component)!;
-}
 export function usePartAppearance(
   component: ComponentId,
   part: ComponentPartId,
   state: ComponentState = 'rest',
 ) {
-  const theme = useContext(ThemeContext);
+  const theme = useThemeScope();
   const appearances =
-    theme?.component && theme.component !== component && theme.resolveComponent
+    theme.component && theme.component !== component && theme.resolveComponent
       ? theme.resolveComponent(component)[part]
-      : theme?.appearances[part];
-  return (appearances ?? defaultAppearances(component)[part])?.[state];
+      : theme.appearances[part];
+  return appearances?.[state];
 }
 
 const emptyPartAppearances: NonNullable<PartAppearances[ComponentPartId]> = {};
@@ -228,12 +222,12 @@ export function usePartStyle(
   component: ComponentId,
   part: ComponentPartId,
 ): CSSProperties {
-  const theme = useContext(ThemeContext);
+  const theme = useThemeScope();
   const appearances =
-    (theme?.component && theme.component !== component && theme.resolveComponent
+    theme.component && theme.component !== component && theme.resolveComponent
       ? theme.resolveComponent(component)[part]
-      : theme?.appearances[part]) ?? defaultAppearances(component)[part];
-  const variables = theme?.variables ?? defaultVariables;
+      : theme.appearances[part];
+  const variables = theme.variables;
   return useMemo(
     () => {
       // Instances of the same part share resolved inputs. Generate its state
@@ -278,12 +272,11 @@ export function themeContainer<C extends ElementType>(
   structure: string,
 ): C {
   function ThemedContainer(props: ComponentProps<C>) {
-    const theme = useContext(ThemeContext);
+    const { variables } = useThemeScope();
     const { className, style, ...rest } = props as {
       className?: string | ((state: unknown) => string | undefined);
       style?: CSSProperties | ((state: unknown) => CSSProperties | undefined);
     };
-    const variables = theme?.variables ?? defaultVariables;
     const classes = (value?: string) =>
       [structure, value].filter(Boolean).join(' ');
     return createElement(Base, {
