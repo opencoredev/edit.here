@@ -34,12 +34,8 @@ async function handle(request: ExportRequest): Promise<ExportResponse> {
     if (hasText && !(await loadTextFont())) return { id, kind: "unsupported" };
     const blob = await exportImageBlob({ ...request, layers: new Map(request.layers) });
     return { id, kind: "done", blob };
-  } catch (cause) {
-    return {
-      id,
-      kind: "failed",
-      message: cause instanceof Error ? cause.message : "The image could not be exported.",
-    };
+  } catch {
+    return { id, kind: "failed" };
   } finally {
     request.source.close();
     for (const [, bitmap] of request.layers) bitmap.close();

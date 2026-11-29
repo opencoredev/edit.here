@@ -19,7 +19,8 @@ export type ExportResponse =
   | { readonly id: number; readonly kind: "done"; readonly blob: Blob }
   /** The worker can't render here (no OffscreenCanvas or worker fonts); the page should. */
   | { readonly id: number; readonly kind: "unsupported" }
-  | { readonly id: number; readonly kind: "failed"; readonly message: string };
+  /** Rendering threw; the page exports instead and reports its own error if it fails too. */
+  | { readonly id: number; readonly kind: "failed" };
 
 /**
  * The text annotations' face, as `app.css` declares it for the page. A worker doesn't see the
