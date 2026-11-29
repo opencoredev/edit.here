@@ -17,7 +17,6 @@ import type {
   ImageAnnotation,
   ImageDocumentState,
   ImageLayer,
-  ImageRotation,
   ImageTool,
   NormalizedPoint,
   NormalizedRect,
@@ -25,7 +24,9 @@ import type {
 } from "../types";
 import {
   orientedSize,
+  orientRect,
   sourceRectToView,
+  unorientRect,
   viewRectToSource,
   type ImageGeometry,
   type ImageOrientation,
@@ -139,19 +140,13 @@ export function annotationPixelRange(args: {
 // ---------------------------------------------------------------------------
 // Points between spaces
 
-function mirrorPointX(point: NormalizedPoint): NormalizedPoint {
-  return { x: 1 - point.x, y: point.y };
-}
-
-/** Turns a point 90° clockwise inside the unit square (matches `rotateRectCw`). */
-function rotatePointCw(point: NormalizedPoint): NormalizedPoint {
-  return { x: 1 - point.y, y: point.x };
-}
-
-function rotatePointBy(point: NormalizedPoint, rotation: ImageRotation): NormalizedPoint {
-  let out = point;
-  for (let turned = 0; turned < rotation; turned += 90) out = rotatePointCw(out);
-  return out;
+/** Maps a point as the zero-size rect at it; the rect maps do the same arithmetic on its corner. */
+function mapPoint(
+  point: NormalizedPoint,
+  map: (rect: NormalizedRect) => NormalizedRect,
+): NormalizedPoint {
+  const { x, y } = map({ ...point, width: 0, height: 0 });
+  return { x, y };
 }
 
 /** Source space → oriented space. */
@@ -159,8 +154,7 @@ export function orientPoint(
   point: NormalizedPoint,
   orientation: ImageOrientation,
 ): NormalizedPoint {
-  const mirrored = orientation.flipX ? mirrorPointX(point) : point;
-  return rotatePointBy(mirrored, orientation.rotation);
+  return mapPoint(point, (r) => orientRect(r, orientation));
 }
 
 /** Oriented space → source space. */
@@ -168,16 +162,7 @@ export function unorientPoint(
   point: NormalizedPoint,
   orientation: ImageOrientation,
 ): NormalizedPoint {
-  const back: ImageRotation =
-    orientation.rotation === 0
-      ? 0
-      : orientation.rotation === 180
-        ? 180
-        : orientation.rotation === 90
-          ? 270
-          : 90;
-  const unrotated = rotatePointBy(point, back);
-  return orientation.flipX ? mirrorPointX(unrotated) : unrotated;
+  return mapPoint(point, (r) => unorientRect(r, orientation));
 }
 
 /** Source space → view space (outside 0..1 when the point is cropped away). */
@@ -185,9 +170,7 @@ export function sourcePointToView(
   point: NormalizedPoint,
   geometry: ImageGeometry,
 ): NormalizedPoint {
-  const oriented = orientPoint(point, geometry);
-  const { crop } = geometry;
-  return { x: (oriented.x - crop.x) / crop.width, y: (oriented.y - crop.y) / crop.height };
+  return mapPoint(point, (r) => sourceRectToView(r, geometry));
 }
 
 /** View space → source space. */
@@ -195,11 +178,7 @@ export function viewPointToSource(
   point: NormalizedPoint,
   geometry: ImageGeometry,
 ): NormalizedPoint {
-  const { crop } = geometry;
-  return unorientPoint(
-    { x: crop.x + point.x * crop.width, y: crop.y + point.y * crop.height },
-    geometry,
-  );
+  return mapPoint(point, (r) => viewRectToSource(r, geometry));
 }
 
 function mapAnnotation<A extends ImageAnnotation>(
