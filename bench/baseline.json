@@ -8,35 +8,35 @@
   },
   "results": {
     "restoreImage": {
-      "instructions": 2447124811,
+      "instructions": 2446478881,
       "checksum": 2408650960
     },
     "restoreVideo": {
-      "instructions": 1758348759,
+      "instructions": 1759836188,
       "checksum": 3516906624
     },
     "hitTest": {
-      "instructions": 581228335,
+      "instructions": 583467419,
       "checksum": 3248874192
     },
     "history": {
-      "instructions": 771929619,
+      "instructions": 772958095,
       "checksum": 2644266032
     },
     "repaintRegion": {
-      "instructions": 1296113344,
+      "instructions": 1297607070,
       "checksum": 3410495392
     },
     "keys": {
-      "instructions": 2443747239,
+      "instructions": 2310508077,
       "checksum": 3946569840
     },
     "files": {
-      "instructions": 689608393,
+      "instructions": 690356737,
       "checksum": 353297888
     },
     "videoExport": {
-      "instructions": 1041554376,
+      "instructions": 1042707693,
       "checksum": 1111634624
     }
   }
