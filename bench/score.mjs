@@ -40,7 +40,8 @@ const files = Object.fromEntries(
   refs.map((ref) => [ref, gzipSync(readFileSync(path.join(dist, ref)), { level: 9 }).length]),
 );
 const bytes = Object.values(files).reduce((a, b) => a + b, 0);
-if (Object.values(files).some((b) => !(b > 0))) fail(`an initial file is empty: ${JSON.stringify(files)}`);
+if (Object.values(files).some((b) => !(b > 0)))
+  fail(`an initial file is empty: ${JSON.stringify(files)}`);
 
 const tmp = mkdtempSync(path.join(process.env.TMPDIR ?? path.join(root, ".."), "bench."));
 const count = (script, name, index) =>
@@ -51,9 +52,28 @@ const count = (script, name, index) =>
     const env = ["env", `PATH=${process.env.PATH}`, `PERF_CTL=${ctl}`, `PERF_ACK=${ack}`];
     const child = spawn(
       "sudo",
-      ["-n", "perf", "stat", "--control", `fifo:${ctl},${ack}`, "-D", "-1", "-x,", "-e",
-        "instructions:u", "--", "sudo", "-n", "-u", process.env.USER, ...env,
-        "node", "--predictable", script, name],
+      [
+        "-n",
+        "perf",
+        "stat",
+        "--control",
+        `fifo:${ctl},${ack}`,
+        "-D",
+        "-1",
+        "-x,",
+        "-e",
+        "instructions:u",
+        "--",
+        "sudo",
+        "-n",
+        "-u",
+        process.env.USER,
+        ...env,
+        "node",
+        "--predictable",
+        script,
+        name,
+      ],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     const timer = setTimeout(() => {
@@ -76,11 +96,15 @@ const count = (script, name, index) =>
 
 try {
   const out = path.join(tmp, "out");
-  execFileSync(path.join(root, "apps/web/node_modules/.bin/vite"), ["build", "--config", "bench/vite.config.ts"], {
-    ...quiet,
-    cwd: path.join(root, "packages/core"),
-    env: { ...process.env, BENCH_DIR: out },
-  });
+  execFileSync(
+    path.join(root, "apps/web/node_modules/.bin/vite"),
+    ["build", "--config", "bench/vite.config.ts"],
+    {
+      ...quiet,
+      cwd: path.join(root, "packages/core"),
+      env: { ...process.env, BENCH_DIR: out },
+    },
+  );
   const script = path.join(out, "core.bench.mjs");
   const names = execFileSync("node", [script, "--list"], { encoding: "utf8", timeout: 60_000 })
     .trim()
@@ -113,7 +137,9 @@ try {
     }
     const ratio = now.instructions / was.instructions;
     logSum += Math.log(ratio);
-    print(`${n.padEnd(14)} ${(now.instructions / 1e6).toFixed(1).padStart(9)}M instr  x${ratio.toFixed(4)}`);
+    print(
+      `${n.padEnd(14)} ${(now.instructions / 1e6).toFixed(1).padStart(9)}M instr  x${ratio.toFixed(4)}`,
+    );
   }
   const geo = Math.exp(logSum / names.length);
   for (const [f, b] of Object.entries(files)) print(`${f.padEnd(48)} ${b} B gzip`);

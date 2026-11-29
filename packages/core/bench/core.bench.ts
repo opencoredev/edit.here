@@ -37,14 +37,23 @@ function rng(seed: number): () => number {
 
 const rand = rng(20261129);
 const pt = () => ({ x: rand(), y: rand() });
-const rect = () => ({ x: rand() * 0.8, y: rand() * 0.8, width: 0.05 + rand() * 0.15, height: 0.05 + rand() * 0.15 });
+const rect = () => ({
+  x: rand() * 0.8,
+  y: rand() * 0.8,
+  width: 0.05 + rand() * 0.15,
+  height: 0.05 + rand() * 0.15,
+});
 
 function annotation(i: number): ImageAnnotation {
   const base = { id: `a${i}`, color: "#ff3b30", size: 0.002 + rand() * 0.01 };
   switch (i % 6) {
     case 0:
     case 1:
-      return { ...base, kind: i % 6 === 0 ? "pen" : "highlighter", points: Array.from({ length: 60 }, pt) };
+      return {
+        ...base,
+        kind: i % 6 === 0 ? "pen" : "highlighter",
+        points: Array.from({ length: 60 }, pt),
+      };
     case 2:
       return { ...base, kind: "arrow", from: pt(), to: pt() };
     case 3:
@@ -52,7 +61,16 @@ function annotation(i: number): ImageAnnotation {
     case 4:
       return { ...base, kind: "text", at: pt(), text: `Label number ${i}\nsecond line` };
     default:
-      return { id: `a${i}`, kind: "image", assetId: `asset${i}`, rect: rect(), naturalWidth: 800, naturalHeight: 600, radius: 4, crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } };
+      return {
+        id: `a${i}`,
+        kind: "image",
+        assetId: `asset${i}`,
+        rect: rect(),
+        naturalWidth: 800,
+        naturalHeight: 600,
+        radius: 4,
+        crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+      };
   }
 }
 
@@ -66,7 +84,12 @@ const doc: ImageDocumentState = {
   flipX: true,
   crop: { x: 0.05, y: 0.05, width: 0.9, height: 0.9 },
   annotations,
-  redactions: Array.from({ length: 30 }, (_, i) => ({ id: `r${i}`, rect: rect(), style: "blur" as const, intensity: 0.6 })),
+  redactions: Array.from({ length: 30 }, (_, i) => ({
+    id: `r${i}`,
+    rect: rect(),
+    style: "blur" as const,
+    intensity: 0.6,
+  })),
   selectedAnnotationId: "a7",
 };
 const stored = JSON.parse(JSON.stringify(doc)) as unknown;
@@ -74,43 +97,90 @@ const assetIds = new Set(annotations.filter((a) => a.kind === "image").map((a) =
 const hitContext = { source, geometry: doc, view: { width: 1400, height: 900 } };
 const points = Array.from({ length: 400 }, pt);
 
-let video: VideoDocumentState = { ...createInitialVideoState(600), speed: 1.5, volume: 0.8, fadeIn: 1, fadeOut: 1 };
+let video: VideoDocumentState = {
+  ...createInitialVideoState(600),
+  speed: 1.5,
+  volume: 0.8,
+  fadeIn: 1,
+  fadeOut: 1,
+};
 for (let i = 0; i < 300; i += 1) {
-  video = { ...video, segments: splitVideoAtTime({ segments: video.segments, time: rand() * 600, newId: `s${i}` }) };
+  video = {
+    ...video,
+    segments: splitVideoAtTime({ segments: video.segments, time: rand() * 600, newId: `s${i}` }),
+  };
 }
-video = { ...video, segments: video.segments.map((s, i) => (i % 5 === 0 ? { ...s, deleted: true } : i % 7 === 0 ? { ...s, speed: 2, volume: 0.5 } : s)) };
+video = {
+  ...video,
+  segments: video.segments.map((s, i) =>
+    i % 5 === 0 ? { ...s, deleted: true } : i % 7 === 0 ? { ...s, speed: 2, volume: 0.5 } : s,
+  ),
+};
 const storedVideo = JSON.parse(JSON.stringify(video)) as unknown;
 
-const keys: KeyInput[] = ["v", "p", "z", "Z", "ArrowLeft", " ", "?", "Delete", "Escape", "q", "1", "s", "Backspace"].map((key, i) => ({
+const keys: KeyInput[] = [
+  "v",
+  "p",
+  "z",
+  "Z",
+  "ArrowLeft",
+  " ",
+  "?",
+  "Delete",
+  "Escape",
+  "q",
+  "1",
+  "s",
+  "Backspace",
+].map((key, i) => ({
   key,
   metaKey: i % 4 === 0,
   ctrlKey: false,
   shiftKey: i % 3 === 0,
   altKey: false,
 }));
-const files = ["a.png", "b.JPG", "c.mov", "d.txt", "e", "f.webm", "g.svg"].map((name, i) => ({ name, type: i % 2 === 0 ? "" : "image/png; x=1", size: 10 }));
+const files = ["a.png", "b.JPG", "c.mov", "d.txt", "e", "f.webm", "g.svg"].map((name, i) => ({
+  name,
+  type: i % 2 === 0 ? "" : "image/png; x=1",
+  size: 10,
+}));
 
 let checksum = 0;
 const mix = (value: unknown) => {
-  const text = typeof value === "string" ? value : JSON.stringify(value) ?? "u";
-  for (let i = 0; i < text.length; i += 1) checksum = (Math.imul(checksum ^ text.charCodeAt(i), 16777619) >>> 0);
+  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "u");
+  for (let i = 0; i < text.length; i += 1)
+    checksum = Math.imul(checksum ^ text.charCodeAt(i), 16777619) >>> 0;
 };
 
 const workloads: Record<string, () => void> = {
   restoreImage: () => {
-    for (let i = 0; i < 6; i += 1) mix(i === 0 ? parseImageDocumentState(stored, assetIds) : parseImageDocumentState(stored, assetIds) === null);
+    for (let i = 0; i < 6; i += 1)
+      mix(
+        i === 0
+          ? parseImageDocumentState(stored, assetIds)
+          : parseImageDocumentState(stored, assetIds) === null,
+      );
   },
   restoreVideo: () => {
-    for (let i = 0; i < 40; i += 1) mix(i === 0 ? parseVideoDocumentState(storedVideo, 600) : parseVideoDocumentState(storedVideo, 600) === null);
+    for (let i = 0; i < 40; i += 1)
+      mix(
+        i === 0
+          ? parseVideoDocumentState(storedVideo, 600)
+          : parseVideoDocumentState(storedVideo, 600) === null,
+      );
   },
   hitTest: () => {
-    for (const point of points) mix(annotationAt({ annotations, point, context: hitContext })?.id ?? "-");
+    for (const point of points)
+      mix(annotationAt({ annotations, point, context: hitContext })?.id ?? "-");
   },
   history: () => {
     let h = { ...history0, present: doc };
     for (let i = 0; i < 1600; i += 1) {
       const a = annotations[i % annotations.length]!;
-      const next = { ...h.present, annotations: h.present.annotations.map((x) => (x === a ? { ...a } : x)) };
+      const next = {
+        ...h.present,
+        annotations: h.present.annotations.map((x) => (x === a ? { ...a } : x)),
+      };
       h = commitImageState(h, next);
       if (i % 3 === 0) h = undoImageState(h);
       if (i % 9 === 0) h = redoImageState(h);
@@ -122,12 +192,20 @@ const workloads: Record<string, () => void> = {
     for (let i = 0; i < 400; i += 1) {
       const index = (i * 37) % annotations.length;
       const after = annotations.map((a, j) => (j === index ? { ...a } : a));
-      mix(annotationChangeRegion({ before: annotations, after, redacted: true, footprint: () => ({ x: index, y: 1, width: 10, height: 10 }) }));
+      mix(
+        annotationChangeRegion({
+          before: annotations,
+          after,
+          redacted: true,
+          footprint: () => ({ x: index, y: 1, width: 10, height: 10 }),
+        }),
+      );
       mix(sameAnnotationControls(doc, { ...doc, annotations: after }));
     }
   },
   keys: () => {
-    for (let i = 0; i < 2000; i += 1) mix(matchKeybind(keys[i % keys.length]!, i % 2 === 0 ? "image" : "video") ?? "-");
+    for (let i = 0; i < 2000; i += 1)
+      mix(matchKeybind(keys[i % keys.length]!, i % 2 === 0 ? "image" : "video") ?? "-");
   },
   files: () => {
     for (let i = 0; i < 20000; i += 1) mix(detectMediaKindSync(files[i % files.length]!) ?? "-");
@@ -150,7 +228,8 @@ if (name === "--list") {
   process.exit(0);
 }
 const run = workloads[name];
-if (run === undefined) throw new Error(`unknown workload ${name}; one of ${Object.keys(workloads).join(" ")}`);
+if (run === undefined)
+  throw new Error(`unknown workload ${name}; one of ${Object.keys(workloads).join(" ")}`);
 const control = process.env.PERF_CTL;
 const ack = process.env.PERF_ACK;
 const perf = (command: string) => {
