@@ -139,12 +139,7 @@ export function parseKeyCombo(combo: KeyCombo): ParsedCombo {
 
 const isLetter = (key: string): boolean => key.length === 1 && /[a-z]/i.test(key);
 
-/**
- * Shift is checked for letters and named keys. For punctuation such as `?`, `[` and `]` the
- * produced character already reflects Shift and the keyboard layout, so Shift is ignored.
- */
-export function comboMatches(combo: KeyCombo, input: KeyInput): boolean {
-  const parsed = parseKeyCombo(combo);
+function parsedComboMatches(parsed: ParsedCombo, input: KeyInput): boolean {
   const mod = input.metaKey || input.ctrlKey;
   if (parsed.mod !== mod) return false;
   if (parsed.alt !== input.altKey) return false;
@@ -159,6 +154,28 @@ export function comboMatches(combo: KeyCombo, input: KeyInput): boolean {
 }
 
 /**
+ * Shift is checked for letters and named keys. For punctuation such as `?`, `[` and `]` the
+ * produced character already reflects Shift and the keyboard layout, so Shift is ignored.
+ */
+export function comboMatches(combo: KeyCombo, input: KeyInput): boolean {
+  return parsedComboMatches(parseKeyCombo(combo), input);
+}
+
+/** Each scope's entries with their combos parsed once, in catalog order. */
+const PARSED_BY_SCOPE: ReadonlyMap<
+  KeybindScope,
+  readonly { readonly action: KeybindAction; readonly combos: readonly ParsedCombo[] }[]
+> = new Map(
+  (["global", "image", "video"] as const).map((scope) => [
+    scope,
+    keybindsForScope(scope).map((entry) => ({
+      action: entry.action,
+      combos: entry.keys.map(parseKeyCombo),
+    })),
+  ]),
+);
+
+/**
  * Resolves a key press to an action. The media scope wins over global bindings so editor
  * keys stay predictable; returns null when nothing matches.
  */
@@ -166,10 +183,9 @@ export function matchKeybind(input: KeyInput, scope: KeybindScope | null): Keybi
   const scopes: readonly KeybindScope[] =
     scope === null || scope === "global" ? ["global"] : [scope, "global"];
   for (const s of scopes) {
-    const hit = KEYBIND_ENTRIES.find(
-      (entry) => entry.scope === s && entry.keys.some((combo) => comboMatches(combo, input)),
-    );
-    if (hit !== undefined) return hit.action;
+    for (const entry of PARSED_BY_SCOPE.get(s) ?? []) {
+      if (entry.combos.some((combo) => parsedComboMatches(combo, input))) return entry.action;
+    }
   }
   return null;
 }
