@@ -90,7 +90,12 @@ function lookup(
 class FakeCaches {
   readonly stores = new Map<string, Map<string, Stored>>();
   /** The origin's service worker registration, which every deploy's worker shares like caches. */
-  readonly registration: { installing: object | null } = { installing: null };
+  readonly registration: { installing: object | null; waiting: object | null } = {
+    installing: null,
+    waiting: null,
+  };
+  /** While set, listing the caches waits for it, to hold a takeover part-way through. */
+  keysHeldUntil: Promise<void> | undefined;
   /** While set, every write waits for it, to hold an install part-way through. */
   writesHeldUntil: Promise<void> | undefined;
 
@@ -111,6 +116,7 @@ class FakeCaches {
   }
 
   async keys(): Promise<string[]> {
+    await this.keysHeldUntil;
     return [...this.stores.keys()];
   }
 
@@ -261,15 +267,18 @@ function startWorker(files: readonly SiteFile[], caches: FakeCaches): Worker {
     },
     async lifecycle(type) {
       const pending: Promise<unknown>[] = [];
-      if (type === "install") caches.registration.installing = self;
+      const registration = caches.registration;
+      if (type === "install") registration.installing = self;
+      if (type === "activate" && registration.waiting === self) registration.waiting = null;
       try {
         listeners.get(type)?.({
           waitUntil: (promise) => pending.push(promise),
           respondWith: () => {},
         });
         await Promise.all(pending);
+        if (type === "install") registration.waiting = self;
       } finally {
-        if (caches.registration.installing === self) caches.registration.installing = null;
+        if (registration.installing === self) registration.installing = null;
       }
     },
     async fetch(request) {
@@ -372,9 +381,21 @@ describe("offline service worker", () => {
     const home = await worker.fetch(navigate("/index.html"));
     expect(home.status).toBe(200);
     expect(await textOf(home)).toBe(fileOf(site, "index.html"));
-    const slashed = await worker.fetch(navigate("/robots.txt/"));
-    expect(slashed.status).toBe(200);
-    expect(await textOf(slashed)).toBe(fileOf(site, "robots.txt"));
+    const slashed: [string, number, string][] = [];
+    for (const [path, name] of [
+      ["/robots.txt/", "robots.txt"],
+      ["/index.html/", "index.html"],
+      ["/pixelate-image/index.html/", "pixelate-image/index.html"],
+    ] as const) {
+      const response = await worker.fetch(navigate(path));
+      const served = (await textOf(response)) === fileOf(site, name) ? name : "other";
+      slashed.push([path, response.status, served]);
+    }
+    expect(slashed).toEqual([
+      ["/robots.txt/", 200, "robots.txt"],
+      ["/index.html/", 200, "index.html"],
+      ["/pixelate-image/index.html/", 200, "pixelate-image/index.html"],
+    ]);
     const unknownInFolder = await worker.fetch(navigate("/llms.txt/index.html"));
     expect(unknownInFolder.status).toBe(404);
     expect(await textOf(unknownInFolder)).toBe(fileOf(site, "404.html"));
@@ -535,6 +556,35 @@ describe("offline service worker", () => {
     await workerC.lifecycle("activate");
     expect(await caches.keys()).toEqual([workerC.cacheName]);
     expect(await caches.keys()).not.toContain(workerA.cacheName);
+    network.online = false;
+    expect(await textOf(await workerC.fetch(navigate("/")))).toContain("/assets/index-c.js");
+  });
+
+  it("a takeover never deletes the cache of a build that finished installing meanwhile", async () => {
+    const { caches } = await visitedThenOffline(site);
+    network.online = true;
+    const siteB = deploy("b");
+    network.serve(siteB);
+    const workerB = startWorker(siteB, caches);
+    await workerB.lifecycle("install");
+
+    // Build b starts taking over; before it lists the caches, build c installs and waits.
+    let releaseKeys: (() => void) | undefined;
+    caches.keysHeldUntil = new Promise<void>((resolve) => {
+      releaseKeys = resolve;
+    });
+    const activatingB = workerB.lifecycle("activate");
+    const siteC = deploy("c");
+    network.serve(siteC);
+    const workerC = startWorker(siteC, caches);
+    caches.keysHeldUntil = undefined;
+    await workerC.lifecycle("install");
+    releaseKeys?.();
+    await activatingB;
+    expect(caches.stores.get(workerC.cacheName)?.size).toBe(siteC.length);
+
+    await workerC.lifecycle("activate");
+    expect(await caches.keys()).toEqual([workerC.cacheName]);
     network.online = false;
     expect(await textOf(await workerC.fetch(navigate("/")))).toContain("/assets/index-c.js");
   });

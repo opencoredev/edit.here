@@ -94,15 +94,15 @@ async function precache() {
 
 // No skipWaiting: a new build takes over only once no tab runs the previous one, so an open tab
 // keeps its worker and its build's cache however many deploys land meanwhile. When this build
-// takes over, every other build's cache goes, unless another worker is installing: its cache
-// could be among them (deploys need not arrive in build order), so cleanup waits for the next
-// takeover.
+// takes over, every other build's cache goes, unless another worker is installing or waiting:
+// its cache could be among them (deploys need not arrive in build order), so cleanup waits for
+// the next takeover. The check runs once the keys are in, right before the deletes.
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
       .then((keys) =>
-        self.registration.installing === null
+        self.registration.installing === null && self.registration.waiting === null
           ? Promise.all(
               keys
                 .filter((key) => key.startsWith("edit-here-") && key !== CACHE)
@@ -151,13 +151,14 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// Answers as the host would: its exact redirects, every file at its own path with or without a
-// trailing slash, a folder's index.html at the folder and at /folder/index.html, else 404.html.
+// Answers as the host would: its exact redirects, then every file at its own path and a folder's
+// index.html at the folder and at /folder/index.html, each with or without a trailing slash,
+// else 404.html.
 async function offlineNavigation(url) {
   const redirect = REDIRECTS.find(([source]) => source === url.pathname);
   if (redirect) return Response.redirect(new URL(redirect[1] + url.search, url).href, redirect[2]);
   const trimmed = url.pathname.replace(/(.)\\/$/, "$1");
-  const folder = url.pathname.replace(/\\/(index\\.html)?$/, "") || "/";
+  const folder = trimmed.replace(/\\/(index\\.html)?$/, "") || "/";
   const key =
     [url.pathname, trimmed].find((path) => PRECACHED.has(path)) ??
     (FOLDERS.includes(folder) ? folder : null);
