@@ -37,3 +37,20 @@ Score: `node packages/core/scripts/invariant-score.mjs` counts the documented ID
 - **INV-FD-09** `FILE_INPUT_ACCEPT` admits every file that opens by extension alone.
 - **CEX-FD-01** A file whose MIME type is `image/svg+xml` never opens. Counterexample: `{ name: "logo.png", type: "image/svg+xml" }` gives `"image"`, because a null MIME result falls through to the extension. Impact: an SVG the code comment calls unsafe for the raster editor opens when its name ends in a raster extension.
 - **CEX-FD-02** Every file the picker's accept list admits is one detection opens. Counterexample: `{ name: "logo.svg", type: "image/svg+xml" }` matches `image/*` but detection rejects it. Impact: the file picker offers SVGs and then shows an error.
+
+## Keybinds (`keybinds.ts`: KEYBIND_CATALOG, KEYBIND_ENTRIES, keybindsForScope, parseKeyCombo, comboMatches, matchKeybind, formatKeyCombo)
+
+- **INV-KEY-01** `KEYBIND_ENTRIES` lists every catalog action exactly once, in declaration order, with the catalog's scope, keys and label, and each action name starts with its scope.
+- **INV-KEY-02** `keybindsForScope` partitions the entries by scope and keeps their order.
+- **INV-KEY-03** Every listed combo, pressed with Meta or with Ctrl, triggers its own action in its scope (global ones in every scope): no binding is shadowed.
+- **INV-KEY-04** `Mod` means Meta or Ctrl: swapping one for the other never changes whether a combo matches.
+- **INV-KEY-05** A resolved action always belongs to the active scope or to `global`.
+- **INV-KEY-06** The media scope wins over `global`, and `global` answers when the media scope has no match.
+- **INV-KEY-07** Letter combos ignore the key's letter case but require Shift to match exactly.
+- **INV-KEY-08** Printable punctuation and digits ignore Shift; Space and named keys require Shift to match exactly.
+- **INV-KEY-09** Mod and Alt are strict: a press never matches a combo whose Mod or Alt flag differs.
+- **INV-KEY-10** Modifier order in a combo string does not matter, and parsing reads back exactly the modifiers and key written.
+- **INV-KEY-11** The shortcut sheet never shows two different catalog combos with the same label, on Mac or elsewhere.
+- **INV-KEY-12** A formatted combo is its modifiers in Mod, Alt, Shift order followed by one non-empty key label.
+- **INV-KEY-13** Matching is total: any key event in any scope resolves to a catalog action or `null` without throwing.
+- **INV-KEY-14** No key press matches two actions of the same scope, so declaration order never decides a conflict.
