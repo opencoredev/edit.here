@@ -31,6 +31,16 @@ function canonicalInput(combo: KeyCombo, mod: "meta" | "ctrl" = "meta"): KeyInpu
   };
 }
 
+/** A press and its Shift and letter-case variants. */
+const variants = (input: KeyInput): readonly KeyInput[] =>
+  [false, true].flatMap((shiftKey) =>
+    [input.key, input.key.toUpperCase(), input.key.toLowerCase()].map((key) => ({
+      ...input,
+      key,
+      shiftKey,
+    })),
+  );
+
 const keyArb = fc.oneof(
   fc.constantFrom(
     " ",
@@ -280,14 +290,6 @@ describe("keybind catalog invariants", () => {
   });
 
   it("INV-KEY-14: no key press can match two actions of the same scope, so declaration order never decides", () => {
-    const variants = (input: KeyInput): readonly KeyInput[] =>
-      [false, true].flatMap((shiftKey) =>
-        [input.key, input.key.toUpperCase(), input.key.toLowerCase()].map((key) => ({
-          ...input,
-          key,
-          shiftKey,
-        })),
-      );
     const presses = [
       ...ALL_COMBOS.flatMap(({ combo }) => variants(canonicalInput(combo))),
       ...fc.sample(inputArb, 2000),

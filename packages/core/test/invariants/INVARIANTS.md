@@ -54,3 +54,25 @@ Score: `node packages/core/scripts/invariant-score.mjs` counts the documented ID
 - **INV-KEY-12** A formatted combo is its modifiers in Mod, Alt, Shift order followed by one non-empty key label.
 - **INV-KEY-13** Matching is total: any key event in any scope resolves to a catalog action or `null` without throwing.
 - **INV-KEY-14** No key press matches two actions of the same scope, so declaration order never decides a conflict.
+
+## Editor machine (`machine.ts`: editorMachine), by exhaustive model check
+
+`test/invariants/machine.test.ts` explores the machine breadth-first to depth 7 over 19 abstract steps (three kinds of file open, detection settling newest-first, oldest-first or crashing, every shell event, and the toast clock) with a deferred detection actor, deduplicating about 1,150 abstract states. Each invariant below holds over every recorded state or transition.
+
+- **INV-MACH-01** `idle` never holds a session; `editing` and `exporting` always do.
+- **INV-MACH-02** An error message is set exactly in the `error` state, and `error` never holds a session.
+- **INV-MACH-03** A pending file is set exactly while `detecting`.
+- **INV-MACH-04** An export label is set exactly while `exporting`.
+- **INV-MACH-05** `toastSeq` never goes back and rises by at most one per event, and a visible toast carries the latest id.
+- **INV-MACH-06** The session changes only to the newest opened file once its detection settles as supported (with that file's name and kind), or to null on `session.close`.
+- **INV-MACH-07** A detection that settles after a newer file was opened changes nothing.
+- **INV-MACH-08** From every reachable state the app gets back to `idle` within eight steps.
+- **INV-MACH-09** All five states are reachable and every event type except a stale dismiss changes the snapshot somewhere (no dead events).
+- **INV-MACH-10** Shell-wide events (toasts, the keybind sheet, the clock) never change the machine state.
+- **INV-MACH-11** `keybinds.open`/`close` set the sheet flag, `toggle` flips it, and none touches any other field.
+- **INV-MACH-12** A dismiss for an older toast id never clears the toast on screen.
+- **INV-MACH-13** A toast stays up until exactly `TOAST_DURATION_MS` after it was shown, and the clock then clears it.
+- **INV-MACH-14** Replaying the same events gives the same abstract state: the machine is deterministic.
+- **INV-MACH-15** `export.done` and `export.failed` always return to `editing` with exactly one new toast of the matching tone.
+- **INV-MACH-16** An unsupported newest file with no session lands in `error` naming the file; with a session it keeps the same session in `editing` and shows an error toast.
+- **CEX-MACH-01** A failed open always tells the user, by the `error` state or an error toast. Counterexample: `open png > settle > open png > crash` returns to `editing` with no toast, because `onError` with a session only clears `pending`. Impact: none with the shipped detector, which never rejects (INV-FD-08); a future detector that can throw (reading file bytes) would drop the file silently.
