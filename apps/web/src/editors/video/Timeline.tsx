@@ -54,13 +54,13 @@ type TimelineProps = {
   /** Source width over height, for thumbnail tiles. */
   readonly aspect: number;
   /** Short summary shown between the start and end times. */
-  readonly caption?: string;
+  readonly caption: string;
   /** Playback controls shown above the track. */
-  readonly transport?: ReactNode;
+  readonly transport: ReactNode;
   /** Where the in and out handles sit, or null when every segment is cut. */
   readonly trim: TrimBounds | null;
   /** Dims the waveform, e.g. while the audio is muted. */
-  readonly audioDimmed?: boolean;
+  readonly audioDimmed: boolean;
   readonly onScrub: (time: number, phase: ScrubPhase) => void;
   /** A handle drag: live on start and move, committed on end (one undo step). */
   readonly onTrim: (edge: TrimEdge, time: number, phase: ScrubPhase) => void;
@@ -497,11 +497,7 @@ export function Timeline(props: TimelineProps) {
             aspect={props.aspect}
           />
           {props.audioTrack === null ? null : (
-            <Waveform
-              track={props.audioTrack}
-              duration={duration}
-              dimmed={props.audioDimmed === true}
-            />
+            <Waveform track={props.audioTrack} duration={duration} dimmed={props.audioDimmed} />
           )}
           <SegmentLayer
             segments={segments}
@@ -526,11 +522,9 @@ export function Timeline(props: TimelineProps) {
       </div>
       <div className="timecode flex items-center justify-between gap-3 text-xs text-ink-muted">
         <span>{formatTimecode(0, frameRate)}</span>
-        {props.caption === undefined ? null : (
-          <span className="min-w-0 truncate font-ui" aria-live="polite">
-            {props.caption}
-          </span>
-        )}
+        <span className="min-w-0 truncate font-ui" aria-live="polite">
+          {props.caption}
+        </span>
         <span>{formatTimecode(duration, frameRate)}</span>
       </div>
     </div>
