@@ -16,10 +16,14 @@ const VIDEO_ENCODE_ORDER: Readonly<Record<VideoExportFormat, readonly ExportVide
   webm: ["vp9", "vp8", "av1"],
 };
 
-/** Source video codecs whose packets each container can take as they are. */
+/**
+ * Source video codecs whose packets each container can take as they are. AV1 is re-encoded: its
+ * metadata OBUs can carry ITU-T T.35 payloads, which a copy would pass through, and VP8 and VP9
+ * have no in-band user data. H.264 copies are scrubbed (`scrubMp4EncodedMetadata`).
+ */
 const COPYABLE_VIDEO: Readonly<Record<VideoExportFormat, ReadonlySet<string>>> = {
   mp4: new Set(["avc"]),
-  webm: new Set(["vp9", "vp8", "av1"]),
+  webm: new Set(["vp9", "vp8"]),
 };
 
 /**

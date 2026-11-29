@@ -1,27 +1,36 @@
 /**
  * Removes encoder and vendor data that rides inside encoded packets, where container tags don't
- * reach: H.264 SEI user-data messages (x264's settings string, camera metadata such as AVCHD/XAVC
- * recording date and GPS) and the fill or data elements an AAC encoder puts at the start of a
- * frame (ffmpeg's "Lavc…" ident). A packet-copy export passes these through untouched.
+ * reach: H.264 SEI messages other than the ones a decoder needs (user data such as x264's
+ * settings string, camera date and GPS on AVCHD/XAVC, registered ITU-T T.35 payloads, unknown
+ * types), and the fill or data elements an AAC encoder puts at the start of a frame (ffmpeg's
+ * "Lavc…" ident). A packet-copy export passes these through untouched.
  *
  * Works in place on an MP4 file and never changes a byte count, so every offset and size in the
- * file stays valid: a scrubbed SEI NAL keeps its length as a user-data message of filler bytes,
- * and a scrubbed AAC element keeps its length with zeroed payload bits.
+ * file stays valid: a scrubbed SEI NAL keeps its length as filler_payload messages,
+ * and a scrubbed AAC element keeps its length with zeroed payload bits. What can't be rewritten
+ * that way (an SEI NAL that mixes needed messages with others, an AAC program config element and
+ * its comment field) is reported, and that track must be re-encoded instead.
  */
 
 export type EncodedMetadataScrub =
-  /** Nothing left that carries source data; `scrubbed` counts the NAL units and elements rewritten. */
+  /** Nothing left that carries source data; `scrubbed` counts the samples rewritten. */
   | { readonly kind: "clean"; readonly scrubbed: number }
-  /** Something can't be rewritten in place; the caller must re-encode instead. */
-  | { readonly kind: "unscrubbable"; readonly reason: string };
+  /** Something in `track` can't be rewritten in place; the caller must re-encode that track. */
+  | { readonly kind: "unscrubbable"; readonly track: "video" | "audio"; readonly reason: string };
 
-type NalScrub = "kept" | "scrubbed" | "unscrubbable";
+export type PacketScrub = "kept" | "scrubbed" | "unscrubbable";
 
 const AVC_NAL_SEI = 6;
-const SEI_USER_DATA_UNREGISTERED = 5;
+const SEI_FILLER_PAYLOAD = 3;
+/**
+ * SEI payload types that shape decoding or display and carry no free-form data: buffering
+ * period, picture timing, pan-scan, recovery point, decoded reference marking repetition, film
+ * grain, frame packing, display orientation, mastering display colour volume, content light
+ * level, alternative transfer characteristics, ambient viewing environment. Everything else
+ * (user data, registered T.35 payloads, unknown types) is removed.
+ */
+const SEI_KEPT: ReadonlySet<number> = new Set([0, 1, 2, 6, 7, 19, 45, 47, 137, 144, 147, 148]);
 const RBSP_STOP = 0x80;
-/** Smallest legal user_data_unregistered payload: the 16-byte UUID. */
-const MIN_USER_DATA = 16;
 
 function view(bytes: Uint8Array): DataView {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -71,13 +80,13 @@ function seiPayloadTypes(rbsp: Uint8Array): number[] | null {
   return null;
 }
 
-/** Bytes a user_data_unregistered message of `payload` filler bytes takes, header included. */
-function userDataMessageLength(payload: number): number {
+/** Bytes a filler_payload message of `payload` 0xFF bytes takes, header included. */
+function fillerMessageLength(payload: number): number {
   return 1 + Math.floor(payload / 255) + 1 + payload;
 }
 
-function writeUserDataMessage(target: number[], payload: number): void {
-  target.push(SEI_USER_DATA_UNREGISTERED);
+function writeFillerMessage(target: number[], payload: number): void {
+  target.push(SEI_FILLER_PAYLOAD);
   for (let left = payload; ; left -= 255) {
     if (left < 255) {
       target.push(left);
@@ -89,25 +98,21 @@ function writeUserDataMessage(target: number[], payload: number): void {
 }
 
 /**
- * An SEI NAL body of exactly `length` bytes holding only filler user-data messages. 0xFF filler
- * never forms 00 00, so the body needs no emulation prevention and its length is exact. One
- * message can't hit every length (the size field grows a byte at each multiple of 255), so a
- * second message fills those gaps.
+ * An SEI NAL body of exactly `length` bytes holding only filler_payload messages (0xFF bytes,
+ * which decoders skip). 0xFF never forms 00 00, so the body needs no emulation prevention and
+ * its length is exact. One message can't hit every length (the size field grows a byte at each
+ * multiple of 255), so an empty second message fills those gaps.
  */
 export function fillerSeiBody(length: number): Uint8Array | null {
   const room = length - 1;
-  for (const first of [0, MIN_USER_DATA, MIN_USER_DATA + 1]) {
-    const firstLength = first === 0 ? 0 : userDataMessageLength(first);
-    const target = room - firstLength;
-    for (
-      let payload = Math.max(MIN_USER_DATA, target - 2 - Math.floor(target / 255));
-      payload <= target;
-      payload++
-    ) {
-      if (userDataMessageLength(payload) !== target) continue;
+  for (const extra of [0, 2]) {
+    const target = room - extra;
+    const lowest = Math.max(0, target - 2 - Math.floor(target / 255));
+    for (let payload = lowest; payload <= target; payload++) {
+      if (fillerMessageLength(payload) !== target) continue;
       const body: number[] = [];
-      if (first !== 0) writeUserDataMessage(body, first);
-      writeUserDataMessage(body, payload);
+      writeFillerMessage(body, payload);
+      if (extra !== 0) writeFillerMessage(body, 0);
       body.push(RBSP_STOP);
       return Uint8Array.from(body);
     }
@@ -116,16 +121,17 @@ export function fillerSeiBody(length: number): Uint8Array | null {
 }
 
 /**
- * Rewrites an H.264 SEI NAL unit (header byte first, escaped body after it) in place when it
- * carries user_data_unregistered messages. A NAL that mixes them with other SEI messages (timing,
- * recovery point, HDR) can't be rewritten without re-escaping the rest, so it is unscrubbable.
+ * Rewrites an H.264 SEI NAL unit (header byte first, escaped body after it) in place as filler
+ * when none of its messages is one a decoder needs (`SEI_KEPT`). A NAL that mixes needed messages
+ * with others can't be rewritten without re-escaping the rest, so it is unscrubbable.
  */
-export function scrubAvcSeiNal(nal: Uint8Array): NalScrub {
+export function scrubAvcSeiNal(nal: Uint8Array): PacketScrub {
   if (nal.length === 0 || (view(nal).getUint8(0) & 0x1f) !== AVC_NAL_SEI) return "kept";
   const types = seiPayloadTypes(unescapeRbsp(nal.subarray(1)));
   if (types === null) return "unscrubbable";
-  if (!types.includes(SEI_USER_DATA_UNREGISTERED)) return "kept";
-  if (types.some((type) => type !== SEI_USER_DATA_UNREGISTERED)) return "unscrubbable";
+  const removed = types.filter((type) => !SEI_KEPT.has(type));
+  if (removed.length === 0) return "kept";
+  if (removed.length !== types.length) return "unscrubbable";
   const body = fillerSeiBody(nal.length - 1);
   if (body === null) return "unscrubbable";
   nal.set(body, 1);
@@ -133,9 +139,9 @@ export function scrubAvcSeiNal(nal: Uint8Array): NalScrub {
 }
 
 /** Walks the length-prefixed NAL units of one AVC sample. */
-function scrubAvcSample(sample: Uint8Array, lengthSize: number): NalScrub {
+function scrubAvcSample(sample: Uint8Array, lengthSize: number): PacketScrub {
   const data = view(sample);
-  let result: NalScrub = "kept";
+  let result: PacketScrub = "kept";
   for (let at = 0; at + lengthSize <= sample.length;) {
     let size = 0;
     for (let i = 0; i < lengthSize; i++) size = size * 256 + data.getUint8(at + i);
@@ -150,15 +156,17 @@ function scrubAvcSample(sample: Uint8Array, lengthSize: number): NalScrub {
 }
 
 const AAC_ID_DSE = 4;
+const AAC_ID_PCE = 5;
 const AAC_ID_FIL = 6;
 /** extension_type values that carry no audio: fill, fill data, data element. */
-const AAC_FILLER_EXTENSIONS = new Set([0, 1, 2]);
+const AAC_FILLER_EXTENSIONS: ReadonlySet<number> = new Set([0, 1, 2]);
 
 function readBits(bytes: Uint8Array, at: number, count: number): number {
+  const data = view(bytes);
   let value = 0;
   for (let i = 0; i < count; i++) {
     const bit = at + i;
-    value = value * 2 + ((view(bytes).getUint8(bit >> 3) >> (7 - (bit & 7))) & 1);
+    value = value * 2 + ((data.getUint8(bit >> 3) >> (7 - (bit & 7))) & 1);
   }
   return value;
 }
@@ -173,10 +181,12 @@ function clearBits(bytes: Uint8Array, at: number, count: number): void {
 
 /**
  * Zeroes the payload of the fill and data-stream elements an AAC frame (raw_data_block) opens
- * with, where encoders write their ident. Stops at the first audio element, so SBR and other
- * extension data after the audio stay as they are. Returns whether anything changed.
+ * with, where encoders write their ident. A program config element there is unscrubbable (its
+ * comment field sits after variable-length channel lists). Stops at the first audio element:
+ * finding elements after it would take decoding the spectral data, so SBR data and anything
+ * else there stays as it is.
  */
-export function scrubAacFrame(frame: Uint8Array): boolean {
+export function scrubAacFrame(frame: Uint8Array): PacketScrub {
   const bits = frame.length * 8;
   let at = 0;
   let changed = false;
@@ -212,11 +222,27 @@ export function scrubAacFrame(frame: Uint8Array): boolean {
       clearBits(frame, at, end - at);
       changed = changed || count > 0;
       at = end;
+    } else if (id === AAC_ID_PCE) {
+      return "unscrubbable";
     } else {
       break;
     }
   }
-  return changed;
+  return changed ? "scrubbed" : "kept";
+}
+
+/**
+ * Whether an AudioSpecificConfig lays out its channels with a program config element
+ * (channelConfiguration 0), whose comment field can carry any text.
+ */
+export function aacConfigHasProgramConfig(config: Uint8Array): boolean {
+  let at = 5;
+  if (config.length < 2) return false;
+  if (readBits(config, 0, 5) === 31) at += 6;
+  if (readBits(config, at, 4) === 15) at += 24;
+  at += 4;
+  if (at + 4 > config.length * 8) return false;
+  return readBits(config, at, 4) === 0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -253,7 +279,7 @@ function child(bytes: Uint8Array, parent: Box, type: string): Box | null {
   return null;
 }
 
-function path(bytes: Uint8Array, parent: Box, types: readonly string[]): Box | null {
+function descend(bytes: Uint8Array, parent: Box, types: readonly string[]): Box | null {
   let box: Box | null = parent;
   for (const type of types) {
     if (box === null) return null;
@@ -264,7 +290,7 @@ function path(bytes: Uint8Array, parent: Box, types: readonly string[]): Box | n
 
 type SampleKind =
   | { readonly kind: "avc"; readonly lengthSize: number }
-  | { readonly kind: "aac" }
+  | { readonly kind: "aac"; readonly programConfig: boolean }
   | { readonly kind: "other" };
 
 /** Bytes before a sample entry's child boxes (ISO 14496-12 VisualSampleEntry, AudioSampleEntry). */
@@ -276,7 +302,7 @@ function descriptor(
   data: DataView,
   at: number,
   end: number,
-): { tag: number; body: number; end: number } | null {
+): { readonly tag: number; readonly body: number; readonly end: number } | null {
   if (at >= end) return null;
   const tag = data.getUint8(at);
   let size = 0;
@@ -290,22 +316,26 @@ function descriptor(
   return { tag, body: cursor, end: Math.min(end, cursor + size) };
 }
 
-/** Whether an esds box describes AAC in the general-audio syntax scrubAacFrame understands. */
-function isGeneralAudioAac(bytes: Uint8Array, esds: Box): boolean {
+/**
+ * The AudioSpecificConfig of an esds box for AAC in the general-audio syntax scrubAacFrame
+ * understands, or null for anything else.
+ */
+function generalAudioAacConfig(bytes: Uint8Array, esds: Box): Uint8Array | null {
   const data = view(bytes);
   const es = descriptor(data, esds.body + 4, esds.end);
-  if (es === null || es.tag !== 0x03) return false;
+  if (es === null || es.tag !== 0x03) return null;
   const flags = data.getUint8(es.body + 2);
   let at = es.body + 3;
   if (flags & 0x80) at += 2;
   if (flags & 0x40) at += 1 + data.getUint8(at);
   if (flags & 0x20) at += 2;
   const config = descriptor(data, at, es.end);
-  if (config === null || config.tag !== 0x04 || data.getUint8(config.body) !== 0x40) return false;
+  if (config === null || config.tag !== 0x04 || data.getUint8(config.body) !== 0x40) return null;
   const specific = descriptor(data, config.body + 13, config.end);
-  if (specific === null || specific.tag !== 0x05) return false;
+  if (specific === null || specific.tag !== 0x05) return null;
   const objectType = data.getUint8(specific.body) >> 3;
-  return [1, 2, 3, 4, 5, 29].includes(objectType);
+  if (![1, 2, 3, 4, 5, 29].includes(objectType)) return null;
+  return bytes.subarray(specific.body, specific.end);
 }
 
 function sampleKind(bytes: Uint8Array, stsd: Box): SampleKind {
@@ -313,15 +343,17 @@ function sampleKind(bytes: Uint8Array, stsd: Box): SampleKind {
   if (entry === undefined) return { kind: "other" };
   if (entry.type === "avc1" || entry.type === "avc3") {
     for (const box of boxes(bytes, entry.body + VISUAL_ENTRY_FIELDS, entry.end)) {
-      if (box.type === "avcC")
-        return { kind: "avc", lengthSize: (view(bytes).getUint8(box.body + 4) & 3) + 1 };
+      if (box.type !== "avcC") continue;
+      return { kind: "avc", lengthSize: (view(bytes).getUint8(box.body + 4) & 3) + 1 };
     }
     return { kind: "other" };
   }
   if (entry.type === "mp4a") {
     for (const box of boxes(bytes, entry.body + AUDIO_ENTRY_FIELDS, entry.end)) {
-      if (box.type === "esds")
-        return isGeneralAudioAac(bytes, box) ? { kind: "aac" } : { kind: "other" };
+      if (box.type !== "esds") continue;
+      const config = generalAudioAacConfig(bytes, box);
+      if (config === null) return { kind: "other" };
+      return { kind: "aac", programConfig: aacConfigHasProgramConfig(config) };
     }
   }
   return { kind: "other" };
@@ -365,34 +397,41 @@ function sampleRanges(bytes: Uint8Array, stbl: Box): Array<readonly [number, num
 
 /**
  * Scrubs encoder and vendor data out of every H.264 and AAC sample of an MP4 file, in place.
- * Other codecs are left alone.
+ * Other codecs are left alone. Reports the first track it can't clean.
  */
 export function scrubMp4EncodedMetadata(bytes: Uint8Array): EncodedMetadataScrub {
   const root: Box = { type: "", start: 0, body: 0, end: bytes.length };
   const moov = child(bytes, root, "moov");
-  if (moov === null) return { kind: "unscrubbable", reason: "no moov box" };
+  if (moov === null) return { kind: "unscrubbable", track: "video", reason: "no moov box" };
   let scrubbed = 0;
   for (const trak of boxes(bytes, moov.body, moov.end)) {
     if (trak.type !== "trak") continue;
-    const stbl = path(bytes, trak, ["mdia", "minf", "stbl"]);
+    const stbl = descend(bytes, trak, ["mdia", "minf", "stbl"]);
     const stsd = stbl === null ? null : child(bytes, stbl, "stsd");
-    if (stbl === null || stsd === null)
-      return { kind: "unscrubbable", reason: "track without a sample table" };
+    if (stbl === null || stsd === null) {
+      return { kind: "unscrubbable", track: "video", reason: "a track without a sample table" };
+    }
     const kind = sampleKind(bytes, stsd);
     if (kind.kind === "other") continue;
+    const track = kind.kind === "aac" ? "audio" : "video";
+    if (kind.kind === "aac" && kind.programConfig) {
+      return { kind: "unscrubbable", track, reason: "an AAC program config element" };
+    }
     const ranges = sampleRanges(bytes, stbl);
-    if (ranges === null) return { kind: "unscrubbable", reason: "unreadable sample table" };
+    if (ranges === null)
+      return { kind: "unscrubbable", track, reason: "an unreadable sample table" };
     for (const [start, end] of ranges) {
       const sample = bytes.subarray(start, end);
-      if (kind.kind === "aac") {
-        if (scrubAacFrame(sample)) scrubbed += 1;
-        continue;
-      }
-      const result = scrubAvcSample(sample, kind.lengthSize);
+      const result =
+        kind.kind === "aac" ? scrubAacFrame(sample) : scrubAvcSample(sample, kind.lengthSize);
       if (result === "unscrubbable") {
         return {
           kind: "unscrubbable",
-          reason: "an H.264 SEI unit mixes user data with other messages",
+          track,
+          reason:
+            kind.kind === "aac"
+              ? "an AAC program config element"
+              : "an H.264 SEI unit that mixes needed and other messages",
         };
       }
       if (result === "scrubbed") scrubbed += 1;

@@ -1,4 +1,5 @@
 import {
+  aacConfigHasProgramConfig,
   fillerSeiBody,
   scrubAacFrame,
   scrubAvcSeiNal,
@@ -37,12 +38,12 @@ function text(bytes: Uint8Array): string {
 }
 
 describe("fillerSeiBody", () => {
-  it("fills every length exactly with user-data messages and no 00 00 run", () => {
-    for (let length = 20; length < 800; length++) {
+  it("fills every length exactly with filler messages and no 00 00 run", () => {
+    for (let length = 3; length < 800; length++) {
       const body = fillerSeiBody(length);
       expect(body?.length, `length ${length}`).toBe(length);
       if (body === null) continue;
-      expect(body[0]).toBe(5);
+      expect(body[0]).toBe(3);
       expect(body.at(-1)).toBe(0x80);
       for (let i = 1; i < body.length; i++) expect(body[i - 1] === 0 && body[i] === 0).toBe(false);
     }
@@ -82,6 +83,15 @@ describe("scrubAvcSeiNal", () => {
     expect(text(slice)).toContain("x264");
   });
 
+  it("replaces registered T.35 user data and unknown payload types too", () => {
+    const registered = seiNal([[4, [0xb5, 0x00, 0x31, ...ascii("GA94 secret captions")]]]);
+    expect(scrubAvcSeiNal(registered)).toBe("scrubbed");
+    expect(text(registered)).not.toContain("secret");
+    const unknown = seiNal([[200, ascii("vendor blob")]]);
+    expect(scrubAvcSeiNal(unknown)).toBe("scrubbed");
+    expect(text(unknown)).not.toContain("vendor");
+  });
+
   it("refuses a NAL that mixes user data with messages a decoder needs", () => {
     const mixed = seiNal([
       [6, [0x84]],
@@ -105,7 +115,7 @@ describe("scrubAacFrame", () => {
       0xaa,
       0x59,
     ]);
-    expect(scrubAacFrame(frame)).toBe(true);
+    expect(scrubAacFrame(frame)).toBe("scrubbed");
     expect(text(frame)).not.toContain("Lavc");
     expect(Array.from(frame.subarray(0, 2))).toEqual([0xde, 0x02]);
     expect(Array.from(frame.subarray(-3))).toEqual([0x68, 0xaa, 0x59]);
@@ -114,16 +124,33 @@ describe("scrubAacFrame", () => {
   it("zeroes a leading data-stream element", () => {
     // DSE: id 4, tag 0, byte-aligned, 6 data bytes; then END.
     const frame = Uint8Array.from([0b1000_0001, 6, ...ascii("secret"), 0xe0]);
-    expect(scrubAacFrame(frame)).toBe(true);
+    expect(scrubAacFrame(frame)).toBe("scrubbed");
     expect(text(frame)).not.toContain("secret");
     expect(Array.from(frame.subarray(0, 2))).toEqual([0b1000_0001, 6]);
     expect(frame.at(-1)).toBe(0xe0);
   });
 
+  it("refuses a frame that opens with a program config element", () => {
+    expect(scrubAacFrame(Uint8Array.from([0b1010_0000, 0x00, ...ascii("Lavc")]))).toBe(
+      "unscrubbable",
+    );
+  });
+
   it("leaves frames that open with audio untouched", () => {
     const frame = Uint8Array.from([0x00, 0x02, 0x68, ...ascii("Lavc")]);
-    expect(scrubAacFrame(frame)).toBe(false);
+    expect(scrubAacFrame(frame)).toBe("kept");
     expect(text(frame)).toContain("Lavc");
+  });
+});
+
+describe("aacConfigHasProgramConfig", () => {
+  it("spots channelConfiguration 0, the layout that brings a program config element", () => {
+    // AAC-LC, 48 kHz: mono (1) and stereo (2) configs, then 0 with a PCE after it.
+    expect(aacConfigHasProgramConfig(Uint8Array.from([0x11, 0x88]))).toBe(false);
+    expect(aacConfigHasProgramConfig(Uint8Array.from([0x11, 0x90]))).toBe(false);
+    expect(aacConfigHasProgramConfig(Uint8Array.from([0x11, 0x80, 0x04, ...ascii("Lavc")]))).toBe(
+      true,
+    );
   });
 });
 
@@ -131,6 +158,7 @@ describe("scrubMp4EncodedMetadata", () => {
   it("refuses bytes that aren't an MP4 with a movie box", () => {
     expect(scrubMp4EncodedMetadata(Uint8Array.from(ascii("not an mp4 file")))).toEqual({
       kind: "unscrubbable",
+      track: "video",
       reason: "no moov box",
     });
   });

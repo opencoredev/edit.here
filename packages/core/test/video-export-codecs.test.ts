@@ -184,6 +184,7 @@ describe("video codecs", () => {
     expect(canCopyVideoCodec({ format: "mp4", sourceCodec: "vp9" })).toBe(false);
     expect(canCopyVideoCodec({ format: "webm", sourceCodec: "vp9" })).toBe(true);
     expect(canCopyVideoCodec({ format: "webm", sourceCodec: "avc" })).toBe(false);
+    expect(canCopyVideoCodec({ format: "webm", sourceCodec: "av1" })).toBe(false);
     expect(canCopyVideoCodec({ format: "mp4", sourceCodec: null })).toBe(false);
   });
 

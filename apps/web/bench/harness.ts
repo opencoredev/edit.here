@@ -29,7 +29,7 @@ import { probeVideo } from "../src/editors/video/probe";
 
 export type ImagePath = "worker" | "page" | "clipboard";
 
-export type VideoEdit = "trim-copy" | "trim-reencode" | "crop" | "cut-speed" | "webm";
+export type VideoEdit = "trim-copy" | "trim-reencode" | "crop" | "cut-speed" | "webm" | "webm-copy";
 
 export type CaseOutput = { readonly label: string; readonly base64: string };
 
@@ -183,6 +183,10 @@ function editState(edit: VideoEdit, duration: number): VideoDocumentState {
       };
     case "webm":
       return { ...state, exportFormat: "webm", segments: keep(0.3, 1.7) };
+    case "webm-copy":
+      // From 0: Opus has pre-roll, so a copy from mid-file reaches back past the cut and
+      // mediabunny re-encodes it instead.
+      return { ...state, exportFormat: "webm", segments: keep(0, duration - 0.5) };
     default: {
       const _exhaustive: never = edit;
       return _exhaustive;

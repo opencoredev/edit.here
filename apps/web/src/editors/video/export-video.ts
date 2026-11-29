@@ -270,6 +270,9 @@ function audioOptions(args: {
   }
 }
 
+/** Copied audio still carries source data the scrub can't remove; encode the audio instead. */
+class AudioNotCopyable extends Error {}
+
 type Converted = {
   readonly buffer: ArrayBuffer;
   /** Whether source data inside the copied packets is gone; an unscrubbable copy must re-encode. */
@@ -377,7 +380,10 @@ async function tryCopyTrim(args: {
     keyHints: exportArgs.keyHints,
     onProgress: exportArgs.onProgress,
   });
-  if (copied.encodedMetadata.kind === "unscrubbable") return null;
+  if (copied.encodedMetadata.kind === "unscrubbable") {
+    if (copied.encodedMetadata.track === "audio") throw new AudioNotCopyable();
+    return null;
+  }
   const span = await videoSpan(copied.buffer);
   const exact =
     span !== null &&
@@ -428,15 +434,31 @@ async function reencode(args: {
     keyHints: args.exportArgs.keyHints,
     onProgress: args.exportArgs.onProgress,
   });
-  if (converted.encodedMetadata.kind === "unscrubbable") {
-    throw new Error(
-      `Couldn't remove the source's encoder data from the export (${converted.encodedMetadata.reason}).`,
-    );
+  const scrub = converted.encodedMetadata;
+  if (scrub.kind === "unscrubbable") {
+    if (scrub.track === "audio") throw new AudioNotCopyable();
+    throw new Error(`Couldn't remove the source's encoder data from the export (${scrub.reason}).`);
   }
   return converted;
 }
 
+/**
+ * Exports `selected`, copying the source audio where it can. Audio whose copied packets keep data
+ * the scrub can't remove (an AAC program config element) is exported again, encoded.
+ */
 export async function exportVideo(selected: ExportArgs): Promise<ExportResult> {
+  try {
+    return await exportWith(selected);
+  } catch (cause) {
+    if (!(cause instanceof AudioNotCopyable) || selected.sourceAudio === null) throw cause;
+    return exportWith({
+      ...selected,
+      sourceAudio: { codec: null, decodable: selected.sourceAudio.decodable },
+    });
+  }
+}
+
+async function exportWith(selected: ExportArgs): Promise<ExportResult> {
   const ranges: readonly ExportRange[] =
     selected.plan.kind === "trim" ? [selected.plan.range] : selected.plan.ranges;
   const first = ranges[0];

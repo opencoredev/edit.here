@@ -30,20 +30,52 @@ const CASE_TIMEOUT_MS = 60_000;
 const TOTAL_TIMEOUT_MS = 15 * 60_000;
 
 const IMAGES = ["canary.png", "canary.jpg", "canary.webp"];
-const VIDEOS = ["canary.mp4", "canary-iphone.mov", "canary.webm", "canary-vorbis.webm"];
-const VIDEO_EDITS = ["trim-copy", "trim-reencode", "crop", "cut-speed", "webm"];
+const VIDEOS = [
+  "canary.mp4",
+  "canary-iphone.mov",
+  "canary-pce.mp4",
+  "canary.webm",
+  "canary-vorbis.webm",
+];
+const VIDEO_EDITS = ["trim-copy", "trim-reencode", "crop", "cut-speed", "webm", "webm-copy"];
 
 /**
  * What each video case must report having done, so a case that quietly took another path fails
- * instead of passing. A trim from 1 s lands on a keyframe and copies the video packets (and the
- * AAC audio, so the MP4 scrub of both is exercised); everything else re-encodes the video.
+ * instead of passing. Trims from 1 s land on a keyframe and copy what the container and the
+ * scrub allow: H.264 and AAC into MP4 (exercising the MP4 scrub of both), VP9 into WebM.
+ * mediabunny re-encodes these Opus tracks on every trim (Opus pre-roll reaches back past the cut),
+ * so Opus copy isn't required; Opus packets and their OpusHead carry no tags either way. AAC with a program config element and Vorbis must be re-encoded, and H.264 can't go into
+ * WebM. Everything else re-encodes the video. Chromium can't encode AAC, so audio that must be
+ * encoded for MP4 falls back to WebM.
  */
-const TRIM_COPY = {
-  "canary.mp4": /^video copy audio copy mp4,/,
-  "canary-iphone.mov": /^video copy audio copy mp4,/,
-  "canary.webm": /^video copy audio \S+ webm/,
-  "canary-vorbis.webm": /^video copy audio reencode webm/,
+const COPY_EXPECT = {
+  "canary.mp4": {
+    "trim-copy": /^video copy audio copy mp4,/,
+    "webm-copy": /^video reencode audio reencode webm,/,
+  },
+  "canary-iphone.mov": {
+    "trim-copy": /^video copy audio copy mp4,/,
+    "webm-copy": /^video reencode audio reencode webm,/,
+  },
+  "canary-pce.mp4": {
+    "trim-copy": /^video reencode audio reencode webm \(fell back from mp4\),/,
+    "webm-copy": /^video reencode audio reencode webm,/,
+  },
+  "canary.webm": {
+    "trim-copy": /^video copy audio \S+ webm/,
+    "webm-copy": /^video copy audio \S+ webm,/,
+  },
+  "canary-vorbis.webm": {
+    "trim-copy": /^video copy audio reencode webm/,
+    "webm-copy": /^video copy audio reencode webm,/,
+  },
 };
+
+function videoExpectation(name, edit) {
+  const specific = COPY_EXPECT[name][edit];
+  if (specific !== undefined) return specific;
+  return edit === "webm" ? /^video reencode .* webm,/ : /^video reencode/;
+}
 
 const cases = [
   ...IMAGES.flatMap((name) => [
@@ -70,12 +102,7 @@ const cases = [
       kind: "video",
       call: "runVideo",
       args: { name, edit },
-      expect:
-        edit === "trim-copy"
-          ? TRIM_COPY[name]
-          : edit === "webm"
-            ? /^video reencode .* webm,/
-            : /^video reencode/,
+      expect: videoExpectation(name, edit),
     })),
     {
       id: name + " copy-frame",

@@ -487,6 +487,12 @@ const fixtures = {
     true,
   ),
   "canary.webm": makeVideo("canary.webm", [...vp9, "-c:a", "libopus", "-c:s", "webvtt"], false),
+  // An AAC program config element in the codec setup, whose comment field carries ffmpeg's ident.
+  "canary-pce.mp4": makeVideo(
+    "canary-pce.mp4",
+    [...h264, "-c:a", "aac", "-aac_pce", "1", "-c:s", "mov_text"],
+    true,
+  ),
   // Vorbis keeps a comment header (vendor and tags) in its codec setup.
   "canary-vorbis.webm": makeVideo(
     "canary-vorbis.webm",
