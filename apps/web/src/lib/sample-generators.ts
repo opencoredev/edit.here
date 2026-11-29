@@ -2,11 +2,10 @@
  * Local sample files so a first-time visitor can try every editor without uploading anything.
  * Everything here runs in the browser; nothing is fetched.
  */
+import { createCanvas, ensureFonts, MONO_FONT, UI_FONT } from "./sample-video";
+
 const SAMPLE_API_TOKEN = "sk_demo_98a7f6e5d4c3b2a1f0e9d8c7b6a5";
 const SAMPLE_EMAIL = "alex@acme.dev";
-
-const UI_FONT = `"Sidebar Inter", system-ui, sans-serif`;
-const MONO_FONT = `"JetBrains Mono", ui-monospace, monospace`;
 
 /** Sample artwork palette, taken from the Alloy theme's dark-mode colors. */
 const ALLOY = {
@@ -25,31 +24,6 @@ const ALLOY = {
   warn: "#e5c279",
   error: "#f49fa5",
 } as const;
-
-function createCanvas(
-  width: number,
-  height: number,
-): {
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
-} {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (ctx === null) throw new Error("Canvas 2D is not available in this browser.");
-  return { canvas, ctx };
-}
-
-/** Waits for the app fonts so sample text renders in Inter and JetBrains Mono, not a fallback. */
-async function ensureFonts(): Promise<void> {
-  if (!("fonts" in document)) return;
-  await Promise.allSettled([
-    document.fonts.load(`500 16px ${UI_FONT}`),
-    document.fonts.load(`600 16px ${UI_FONT}`),
-    document.fonts.load(`400 16px ${MONO_FONT}`),
-  ]);
-}
 
 function roundRect(args: {
   ctx: CanvasRenderingContext2D;
@@ -102,7 +76,7 @@ function canvasToBlob(canvas: HTMLCanvasElement, type: string): Promise<Blob> {
 // Image: a developer dashboard with a live API key and an email to crop and redact.
 
 export async function createSampleImageFile(): Promise<File> {
-  await ensureFonts();
+  await ensureFonts([`500 16px ${UI_FONT}`, `600 16px ${UI_FONT}`, `400 16px ${MONO_FONT}`]);
   const W = 1600;
   const H = 1000;
   const { canvas, ctx } = createCanvas(W, H);

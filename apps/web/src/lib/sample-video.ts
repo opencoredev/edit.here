@@ -23,8 +23,8 @@ const CHAPTER = 2;
 const SAMPLE_RATE = 48_000;
 const TOTAL_FRAMES = SECONDS * FPS;
 
-const UI_FONT = `"Sidebar Inter", system-ui, sans-serif`;
-const MONO_FONT = `"JetBrains Mono", ui-monospace, monospace`;
+export const UI_FONT = `"Sidebar Inter", system-ui, sans-serif`;
+export const MONO_FONT = `"JetBrains Mono", ui-monospace, monospace`;
 
 // ---------------------------------------------------------------------------------------------
 // Math helpers
@@ -986,22 +986,25 @@ function recordWithMediaRecorder(
   });
 }
 
-async function ensureFonts(): Promise<void> {
+/** Waits for the app fonts so sample text renders in Inter and JetBrains Mono, not a fallback. */
+export async function ensureFonts(fonts: readonly string[]): Promise<void> {
   if (!("fonts" in document)) return;
-  await Promise.allSettled([
-    document.fonts.load(`400 16px ${UI_FONT}`),
-    document.fonts.load(`600 16px ${UI_FONT}`),
-    document.fonts.load(`500 16px ${MONO_FONT}`),
-  ]);
+  await Promise.allSettled(fonts.map((font) => document.fonts.load(font)));
+}
+
+/** A canvas of `width` × `height` with its 2D context. */
+export function createCanvas(width: number, height: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) throw new Error("Canvas 2D is not available in this browser.");
+  return { canvas, ctx };
 }
 
 export async function createSampleVideoFile(): Promise<File> {
-  await ensureFonts();
-  const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext("2d");
-  if (ctx === null) throw new Error("Canvas 2D is not available in this browser.");
+  await ensureFonts([`400 16px ${UI_FONT}`, `600 16px ${UI_FONT}`, `500 16px ${MONO_FONT}`]);
+  const { canvas, ctx } = createCanvas(W, H);
   const score = synthesizeScore();
   let blob: Blob | null = null;
   try {
