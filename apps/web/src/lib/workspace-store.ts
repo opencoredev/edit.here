@@ -49,7 +49,7 @@ import {
   sortRecent,
   type LoadedMediaMeta,
 } from "@edit-here/core";
-import { Option, Schema } from "effect";
+import { Option } from "effect";
 import { randomId } from "./new-id";
 
 const DB_NAME = "edit-here-db";
@@ -108,57 +108,158 @@ export type RecentWorkspace = {
   readonly updatedAt: number;
 };
 
-const MetaSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  mimeType: Schema.String,
-  size: Schema.Finite,
+/*
+ * Stored records are untrusted: an older build, another tab or a cut-short write may have left
+ * anything. Each decoder returns a fresh copy holding only the fields it knows, in this order,
+ * or none. They accept and reject exactly what the Effect Schema version did
+ * (test/stored-records-parity.test.ts) without loading Schema on Home.
+ */
+type Fields = { readonly [key: string]: unknown };
+
+const isFields = (input: unknown): input is Fields =>
+  typeof input === "object" && input !== null && !Array.isArray(input);
+const isString = (input: unknown): input is string => typeof input === "string";
+const isFiniteNumber = (input: unknown): input is number =>
+  typeof input === "number" && Number.isFinite(input);
+
+function stringArray(input: unknown): readonly string[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const out: string[] = [];
+  for (let i = 0; i < input.length; i += 1) {
+    const item: unknown = input[i];
+    if (!isString(item)) return undefined;
+    out.push(item);
+  }
+  return out;
+}
+
+function stringRecord(input: unknown): Readonly<Record<string, string>> | undefined {
+  if (!isFields(input)) return undefined;
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(input)) {
+    const value = input[key];
+    if (!isString(value)) return undefined;
+    out[key] = value;
+  }
+  return out;
+}
+
+function decodeMeta(input: unknown): LoadedMediaMeta | undefined {
+  if (!isFields(input)) return undefined;
+  const { id, name, mimeType, size, kind } = input;
+  if (!isString(id) || !isString(name) || !isString(mimeType) || !isFiniteNumber(size)) {
+    return undefined;
+  }
   // PDF projects saved by earlier builds no longer decode, so they are left out of the list and
   // never reopened.
-  kind: Schema.Literals(["image", "video"]),
-});
+  if (kind !== "image" && kind !== "video") return undefined;
+  return { id, name, mimeType, size, kind };
+}
 
-const HeaderSchema = Schema.Struct({
-  id: Schema.String,
-  meta: MetaSchema,
-  fileName: Schema.String,
-  fileType: Schema.String,
-  state: Schema.Unknown,
-  extraFileIds: Schema.Array(Schema.String),
+type Header = {
+  readonly id: string;
+  readonly meta: LoadedMediaMeta;
+  readonly fileName: string;
+  readonly fileType: string;
+  readonly state: unknown;
+  readonly extraFileIds: readonly string[];
   /** Token of the blob under `<id>:file`. */
-  fileToken: Schema.String,
+  readonly fileToken: string;
   /** Extra file id to the token of the blob under `<id>:extra:<extra id>`. */
-  extraTokens: Schema.Record(Schema.String, Schema.String),
-  thumbnail: Schema.NullOr(Schema.String),
-  updatedAt: Schema.Finite,
+  readonly extraTokens: Readonly<Record<string, string>>;
+  readonly thumbnail: string | null;
+  readonly updatedAt: number;
   /** Random per write, so a tab can tell its own revision from another tab's. Absent before. */
-  writeId: Schema.optional(Schema.String),
-});
+  readonly writeId?: string | undefined;
+};
 
-type Header = typeof HeaderSchema.Type;
+export function decodeHeader(input: unknown): Option.Option<Header> {
+  if (!isFields(input) || !("state" in input)) return Option.none();
+  const { id, fileName, fileType, state, fileToken, thumbnail, updatedAt } = input;
+  const meta = decodeMeta(input.meta);
+  if (!isString(id) || meta === undefined || !isString(fileName) || !isString(fileType)) {
+    return Option.none();
+  }
+  const extraFileIds = stringArray(input.extraFileIds);
+  if (extraFileIds === undefined || !isString(fileToken)) return Option.none();
+  const extraTokens = stringRecord(input.extraTokens);
+  if (extraTokens === undefined || (thumbnail !== null && !isString(thumbnail))) {
+    return Option.none();
+  }
+  if (!isFiniteNumber(updatedAt)) return Option.none();
+  const header: Header = {
+    id,
+    meta,
+    fileName,
+    fileType,
+    state,
+    extraFileIds,
+    fileToken,
+    extraTokens,
+    thumbnail,
+    updatedAt,
+  };
+  if (!("writeId" in input)) return Option.some(header);
+  const { writeId } = input;
+  return writeId === undefined || isString(writeId)
+    ? Option.some({ ...header, writeId })
+    : Option.none();
+}
 
 /** The version 1 header under `active` of the `workspace` store. */
-const LegacyHeaderSchema = Schema.Struct({
-  id: Schema.String,
-  meta: MetaSchema,
-  fileName: Schema.String,
-  fileType: Schema.String,
-  state: Schema.Unknown,
-  extraFileIds: Schema.Array(Schema.String),
-  blobTokens: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-  updatedAt: Schema.Finite,
-});
+type LegacyHeader = {
+  readonly id: string;
+  readonly meta: LoadedMediaMeta;
+  readonly fileName: string;
+  readonly fileType: string;
+  readonly state: unknown;
+  readonly extraFileIds: readonly string[];
+  readonly blobTokens?: Readonly<Record<string, string>> | undefined;
+  readonly updatedAt: number;
+};
 
-const ExtraSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  type: Schema.String,
-  blob: Schema.instanceOf(Blob),
-});
+export function decodeLegacyHeader(input: unknown): Option.Option<LegacyHeader> {
+  if (!isFields(input) || !("state" in input)) return Option.none();
+  const { id, fileName, fileType, state } = input;
+  const meta = decodeMeta(input.meta);
+  if (!isString(id) || meta === undefined || !isString(fileName) || !isString(fileType)) {
+    return Option.none();
+  }
+  const extraFileIds = stringArray(input.extraFileIds);
+  if (extraFileIds === undefined) return Option.none();
+  const hasTokens = "blobTokens" in input;
+  const blobTokens = input.blobTokens === undefined ? undefined : stringRecord(input.blobTokens);
+  if (input.blobTokens !== undefined && blobTokens === undefined) return Option.none();
+  const { updatedAt } = input;
+  if (!isFiniteNumber(updatedAt)) return Option.none();
+  return Option.some({
+    id,
+    meta,
+    fileName,
+    fileType,
+    state,
+    extraFileIds,
+    ...(hasTokens ? { blobTokens } : {}),
+    updatedAt,
+  });
+}
 
-export const decodeHeader = Schema.decodeUnknownOption(HeaderSchema);
-export const decodeLegacyHeader = Schema.decodeUnknownOption(LegacyHeaderSchema);
-export const decodeExtra = Schema.decodeUnknownOption(ExtraSchema);
+type StoredExtra = {
+  readonly id: string;
+  readonly name: string;
+  readonly type: string;
+  readonly blob: Blob;
+};
+
+export function decodeExtra(input: unknown): Option.Option<StoredExtra> {
+  if (!isFields(input)) return Option.none();
+  const { id, name, type, blob } = input;
+  if (!isString(id) || !isString(name) || !isString(type) || !(blob instanceof Blob)) {
+    return Option.none();
+  }
+  return Option.some({ id, name, type, blob });
+}
+
 const isBlob = (value: unknown): value is Blob => value instanceof Blob;
 
 const fileKey = (id: string) => `${id}:file`;

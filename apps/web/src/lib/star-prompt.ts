@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Option } from "effect";
 
 /**
  * Asks returning visitors to star the repo. `localStorage` keeps the visit count and whether the
@@ -12,12 +12,7 @@ export const STAR_PROMPT_KEY = "edit-here:star-prompt";
 /** `sessionStorage` key marking that this tab's visit is already counted. */
 export const VISIT_COUNTED_KEY = "edit-here:visit-counted";
 
-const VisitStateSchema = Schema.Struct({
-  visits: Schema.Finite,
-  dismissed: Schema.Boolean,
-});
-
-export type VisitState = typeof VisitStateSchema.Type;
+export type VisitState = { readonly visits: number; readonly dismissed: boolean };
 
 const EMPTY_STATE: VisitState = { visits: 0, dismissed: false };
 
@@ -34,7 +29,17 @@ function browserStores(): StarPromptStores {
   return { local: window.localStorage, session: window.sessionStorage };
 }
 
-export const decodeVisitState = Schema.decodeUnknownOption(VisitStateSchema);
+/** The stored state as a fresh copy, or none when it is not one (matches the old Schema decode). */
+export function decodeVisitState(input: unknown): Option.Option<VisitState> {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return Option.none();
+  const { visits, dismissed } = input as {
+    readonly visits?: unknown;
+    readonly dismissed?: unknown;
+  };
+  return typeof visits === "number" && Number.isFinite(visits) && typeof dismissed === "boolean"
+    ? Option.some({ visits, dismissed })
+    : Option.none();
+}
 
 /** Reads the stored state; anything missing, malformed or out of range starts over. */
 export function parseVisitState(raw: string | null): VisitState {
