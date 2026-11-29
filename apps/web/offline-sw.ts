@@ -18,6 +18,30 @@ export function servedUrl(name: string): string {
   return `/${name}`;
 }
 
+/** A redirect the host answers for one exact path, as vercel.json declares it. */
+export interface Redirect {
+  readonly source: string;
+  readonly destination: string;
+  readonly status: 307 | 308;
+}
+
+/**
+ * The exact-path redirects in a parsed vercel.json. Rules with patterns (`:slug`, `(.*)`) are
+ * left out: the worker only replays redirects it can match exactly.
+ */
+export function vercelRedirects(config: unknown): Redirect[] {
+  if (typeof config !== "object" || config === null || !("redirects" in config)) return [];
+  if (!Array.isArray(config.redirects)) return [];
+  return config.redirects.flatMap((rule: unknown): Redirect[] => {
+    if (typeof rule !== "object" || rule === null) return [];
+    if (!("source" in rule) || typeof rule.source !== "string" || /[:(*]/.test(rule.source))
+      return [];
+    if (!("destination" in rule) || typeof rule.destination !== "string") return [];
+    const permanent = "permanent" in rule && rule.permanent === true;
+    return [{ source: rule.source, destination: rule.destination, status: permanent ? 308 : 307 }];
+  });
+}
+
 /** Every file under `dir` (Vite's `public/`), which the build copies to the site root as it is. */
 export function publicFiles(dir: string): SiteFile[] {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -70,7 +94,10 @@ async function precache() {
 
 // No skipWaiting: a new build takes over only once no tab runs the previous one, so an open tab
 // keeps its worker and its build's cache however many deploys land meanwhile. When this build
-// takes over, every other build's cache goes.
+// takes over, older builds' caches go: their build time sorts before this one's, or they predate
+// this naming. Newer caches stay, since a newer build may be installing into one right now.
+const NAMED = /^edit-here-[0-9a-z]{9}-[0-9a-f]{16}$/;
+
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
@@ -78,7 +105,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith("edit-here-") && key !== CACHE)
+            .filter((key) => key.startsWith("edit-here-") && (!NAMED.test(key) || key < CACHE))
             .map((key) => caches.delete(key)),
         ),
       )
@@ -123,13 +150,14 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// Vercel redirects a folder page's trailing slash and index.html to the folder; offline does too.
+// Answers as the host would: its exact redirects, a folder's index.html at the folder, with or
+// without the trailing slash or index.html, every other file at its own path, else 404.html.
 async function offlineNavigation(url) {
-  const path = url.pathname.replace(/\\/index\\.html$/, "/").replace(/(.)\\/$/, "$1");
-  if (PRECACHED.has(path) && path !== url.pathname) {
-    return Response.redirect(new URL(path + url.search, url).href, 308);
-  }
-  const page = PRECACHED.has(path) ? await caches.match(path, { cacheName: CACHE }) : undefined;
+  const redirect = REDIRECTS.find(([source]) => source === url.pathname);
+  if (redirect) return Response.redirect(new URL(redirect[1] + url.search, url).href, redirect[2]);
+  const folder = url.pathname.replace(/\\/(index\\.html)?$/, "") || "/";
+  const key = PRECACHED.has(url.pathname) ? url.pathname : FOLDERS.includes(folder) ? folder : null;
+  const page = key === null ? undefined : await caches.match(key, { cacheName: CACHE });
   if (page) return page;
   const missing =
     NOT_FOUND === null ? undefined : await caches.match(NOT_FOUND, { cacheName: CACHE });
@@ -143,29 +171,42 @@ async function offlineNavigation(url) {
 `;
 
 /**
- * Builds `sw.js` for a deploy that serves `files`. Every file is precached under the URL it is
- * served at, with the SHA-256 of its bytes, so each page and file opens offline after one online
- * visit and only this build's bytes are stored. The cache name is a hash of every file and of the
- * worker code, so each deploy installs into its own cache.
+ * Builds `sw.js` for a deploy that serves `files` with the host's `redirects`. Every file is
+ * precached under the URL it is served at, with the SHA-256 of its bytes, so each page and file
+ * opens offline after one online visit and only this build's bytes are stored. The cache name
+ * starts with `builtAt` (ms) so a worker can tell older builds' caches from newer ones, then a hash
+ * of every file, the redirects and the worker code.
  */
-export function serviceWorkerSource(files: readonly SiteFile[]): string {
-  if (!files.some((file) => file.name === "index.html")) {
+export function serviceWorkerSource(build: {
+  readonly files: readonly SiteFile[];
+  readonly redirects: readonly Redirect[];
+  readonly builtAt: number;
+}): string {
+  if (!build.files.some((file) => file.name === "index.html")) {
     throw new Error("The build has no index.html, so the service worker could not precache Home.");
   }
-  const precache = files
-    .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .map(
-      (file) =>
-        [servedUrl(file.name), createHash("sha256").update(file.content).digest("hex")] as const,
-    );
+  const sorted = build.files.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const precache = sorted.map(
+    (file) =>
+      [servedUrl(file.name), createHash("sha256").update(file.content).digest("hex")] as const,
+  );
+  const folders = sorted
+    .filter((file) => file.name === "index.html" || file.name.endsWith("/index.html"))
+    .map((file) => servedUrl(file.name));
+  const redirects = build.redirects.map(
+    ({ source, destination, status }) => [source, destination, status] as const,
+  );
   const notFound = precache.some(([url]) => url === "/404.html") ? "/404.html" : null;
-  const cacheName = createHash("sha256")
+  const hash = createHash("sha256")
     .update(WORKER)
-    .update(JSON.stringify(precache))
+    .update(JSON.stringify([precache, redirects]))
     .digest("hex");
+  const cacheName = `edit-here-${build.builtAt.toString(36).padStart(9, "0")}-${hash.slice(0, 16)}`;
   return `// Generated by apps/web/offline-sw.ts. Nothing here sends data anywhere.
-const CACHE = ${JSON.stringify(`edit-here-${cacheName.slice(0, 16)}`)};
+const CACHE = ${JSON.stringify(cacheName)};
 const PRECACHE = ${JSON.stringify(precache)};
+const FOLDERS = ${JSON.stringify(folders)};
+const REDIRECTS = ${JSON.stringify(redirects)};
 const NOT_FOUND = ${JSON.stringify(notFound)};
 
 ${WORKER}`;

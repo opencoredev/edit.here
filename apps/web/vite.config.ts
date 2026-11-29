@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { publicFiles, serviceWorkerSource } from "./offline-sw";
+import { publicFiles, serviceWorkerSource, vercelRedirects } from "./offline-sw";
 
 const require = createRequire(import.meta.url);
 
@@ -34,7 +35,13 @@ function offlineServiceWorker(): Plugin {
         this.emitFile({
           type: "asset",
           fileName: "sw.js",
-          source: serviceWorkerSource([...built, ...copied]),
+          source: serviceWorkerSource({
+            files: [...built, ...copied],
+            redirects: vercelRedirects(
+              JSON.parse(readFileSync(new URL("../../vercel.json", import.meta.url), "utf8")),
+            ),
+            builtAt: Date.now(),
+          }),
         });
       },
     },
