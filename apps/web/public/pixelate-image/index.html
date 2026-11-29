@@ -249,5 +249,10 @@
       <a href="/">edit.here</a> · free image and video editor that runs in your browser ·
       <a href="https://github.com/opencoredev/edit.here">GitHub</a>
     </footer>
+    <script>
+      if ("serviceWorker" in navigator) {
+        addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+      }
+    </script>
   </body>
 </html>

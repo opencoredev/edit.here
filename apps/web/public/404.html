@@ -62,5 +62,10 @@
       <p>There is nothing at this address. The editor lives on the home page.</p>
       <a href="/">Open edit.here</a>
     </main>
+    <script>
+      if ("serviceWorker" in navigator) {
+        addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+      }
+    </script>
   </body>
 </html>
