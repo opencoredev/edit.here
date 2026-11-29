@@ -25,11 +25,13 @@ const SEI_FILLER_PAYLOAD = 3;
 /**
  * SEI payload types that shape decoding or display and carry no free-form data: buffering
  * period, picture timing, pan-scan, recovery point, decoded reference marking repetition, film
- * grain, frame packing, display orientation, mastering display colour volume, content light
- * level, alternative transfer characteristics, ambient viewing environment. Everything else
- * (user data, registered T.35 payloads, unknown types) is removed.
+ * grain, tone mapping, frame packing, display orientation, mastering display colour volume,
+ * colour remapping, content light level, alternative transfer characteristics, ambient viewing
+ * environment. Everything else (user data, registered T.35 payloads, unknown types) is removed.
  */
-const SEI_KEPT: ReadonlySet<number> = new Set([0, 1, 2, 6, 7, 19, 45, 47, 137, 144, 147, 148]);
+const SEI_KEPT: ReadonlySet<number> = new Set([
+  0, 1, 2, 6, 7, 19, 23, 45, 47, 137, 142, 144, 147, 148,
+]);
 const RBSP_STOP = 0x80;
 
 function view(bytes: Uint8Array): DataView {
@@ -202,9 +204,12 @@ export function scrubAacFrame(frame: Uint8Array): PacketScrub {
         at += 8;
       }
       const end = at + count * 8;
-      if (end > bits || count === 0 || !AAC_FILLER_EXTENSIONS.has(readBits(frame, at, 4))) break;
-      clearBits(frame, at, end - at);
-      changed = true;
+      if (end > bits) break;
+      // An empty element or one with audio extension data (SBR, DRC) stays; keep scanning.
+      if (count > 0 && AAC_FILLER_EXTENSIONS.has(readBits(frame, at, 4))) {
+        clearBits(frame, at, end - at);
+        changed = true;
+      }
       at = end;
     } else if (id === AAC_ID_DSE) {
       if (at + 16 > bits) break;

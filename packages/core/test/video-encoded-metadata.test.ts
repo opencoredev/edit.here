@@ -92,6 +92,15 @@ describe("scrubAvcSeiNal", () => {
     expect(text(unknown)).not.toContain("vendor");
   });
 
+  it("keeps tone mapping and colour remapping byte for byte", () => {
+    for (const type of [23, 142]) {
+      const nal = seiNal([[type, [0x12, 0x34, 0x56, 0x78]]]);
+      const before = Uint8Array.from(nal);
+      expect(scrubAvcSeiNal(nal)).toBe("kept");
+      expect(nal).toEqual(before);
+    }
+  });
+
   it("refuses a NAL that mixes user data with messages a decoder needs", () => {
     const mixed = seiNal([
       [6, [0x84]],
@@ -128,6 +137,13 @@ describe("scrubAacFrame", () => {
     expect(text(frame)).not.toContain("secret");
     expect(Array.from(frame.subarray(0, 2))).toEqual([0b1000_0001, 6]);
     expect(frame.at(-1)).toBe(0xe0);
+  });
+
+  it("looks past an empty fill element and refuses the program config element after it", () => {
+    // FIL with count 0 (7 bits), then PCE (ID 5) starting at bit 7.
+    expect(scrubAacFrame(Uint8Array.from([0b1100_0001, 0b0100_0000, ...ascii("Lavc")]))).toBe(
+      "unscrubbable",
+    );
   });
 
   it("refuses a frame that opens with a program config element", () => {
