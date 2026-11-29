@@ -570,28 +570,26 @@ export function createAnalytics<E extends ScriptLike>(env: AnalyticsEnv<E>): Ana
     };
 
     // databuddy.js's own error capture is off (see top of file); report sanitized copies instead.
-    win.addEventListener("error", (event) => {
-      try {
-        if (typeof event !== "object" || event === null) return;
-        const error: unknown = Reflect.get(event, "error");
-        const message: unknown = Reflect.get(event, "message");
-        // Failed <script>/<img> loads fire `error` too, with no message; they are not app errors.
-        if (error == null && typeof message !== "string") return;
-        if (isNoise(error, message)) return;
-        report(error ?? message, { source: "window" });
-      } catch {
-        // Never let reporting throw from a global handler.
-      }
+    const listen = (type: "error" | "unhandledrejection", handle: (event: object) => void) =>
+      win.addEventListener(type, (event) => {
+        try {
+          if (typeof event === "object" && event !== null) handle(event);
+        } catch {
+          // Never let reporting throw from a global handler.
+        }
+      });
+    listen("error", (event) => {
+      const error: unknown = Reflect.get(event, "error");
+      const message: unknown = Reflect.get(event, "message");
+      // Failed <script>/<img> loads fire `error` too, with no message; they are not app errors.
+      if (error == null && typeof message !== "string") return;
+      if (isNoise(error, message)) return;
+      report(error ?? message, { source: "window" });
     });
-    win.addEventListener("unhandledrejection", (event) => {
-      try {
-        if (typeof event !== "object" || event === null) return;
-        const reason: unknown = Reflect.get(event, "reason");
-        if (isNoise(reason, undefined)) return;
-        report(reason, { source: "promise" });
-      } catch {
-        // Never let reporting throw from a global handler.
-      }
+    listen("unhandledrejection", (event) => {
+      const reason: unknown = Reflect.get(event, "reason");
+      if (isNoise(reason, undefined)) return;
+      report(reason, { source: "promise" });
     });
 
     return {
