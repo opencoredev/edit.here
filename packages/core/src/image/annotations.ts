@@ -185,9 +185,17 @@ export function sourcePointToView(
   point: NormalizedPoint,
   geometry: ImageGeometry,
 ): NormalizedPoint {
-  const oriented = orientPoint(point, geometry);
+  // orientPoint's arithmetic on plain numbers, without an object per step: this runs for every
+  // point of every drawing on each pointer move.
+  let x = geometry.flipX ? 1 - point.x : point.x;
+  let y = point.y;
+  for (let turned = 0; turned < geometry.rotation; turned += 90) {
+    const turnedX = 1 - y;
+    y = x;
+    x = turnedX;
+  }
   const { crop } = geometry;
-  return { x: (oriented.x - crop.x) / crop.width, y: (oriented.y - crop.y) / crop.height };
+  return { x: (x - crop.x) / crop.width, y: (y - crop.y) / crop.height };
 }
 
 /** View space → source space. */
