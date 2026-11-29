@@ -149,7 +149,13 @@ export default defineConfig({
         // The vendored Graphical library builds every component family at module top level
         // (components/graphical/components/library/{primitives,consumer}.tsx). These helpers
         // only wrap their arguments, so families nothing renders (and their Base UI code) drop.
-        manualPureFunctions: ["themeFamily", "themeStatics", "themePart", "themeContainer"],
+        manualPureFunctions: [
+          "themeFamily",
+          "themeStatics",
+          "themePart",
+          "themeContainer",
+          "themeGlyph",
+        ],
         // Its modules only define components (styles come from app.css), so a module whose
         // exports nothing uses is skipped even when it has top-level calls like createContext.
         moduleSideEffects: (id) => (id.includes("/src/components/graphical/") ? false : undefined),
