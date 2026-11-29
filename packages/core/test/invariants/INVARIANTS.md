@@ -23,3 +23,17 @@ Score: `node packages/core/scripts/invariant-score.mjs` counts the documented ID
 - **INV-HIST-11** `canUndo`/`canRedo` agree with whether undo/redo move an entry between the stacks.
 - **CEX-HIST-01** When `canUndo` holds, undo steps back for every value type. Counterexample: `pushHistory(createHistory(undefined), 1)` has `canUndo` true, but undo returns it unchanged (`past.at(-1) === undefined` is read as "empty"). Impact: none for today's callers, whose states are objects; a generic caller storing `undefined` loses its first state.
 - **CEX-HIST-02** When `canRedo` holds, redo steps forward for every value type. Counterexample: `undo(push(createHistory(0), undefined))` has future `[undefined]`, and redo returns it unchanged. Impact: as CEX-HIST-01.
+
+## File detection (`file-detect.ts`: detectMediaKindSync, detectMediaKind, FILE_INPUT_ACCEPT; `machine.ts`: runDetectFileEffect)
+
+- **INV-FD-01** Detection is total: any name and MIME string give `image`, `video` or `null` without throwing.
+- **INV-FD-02** Detection ignores letter case in both the MIME type and the file name.
+- **INV-FD-03** MIME parameters (`;codecs=…`) and surrounding spaces do not change the result.
+- **INV-FD-04** A non-SVG `image/*` or `video/*` MIME type decides the kind, whatever the name says.
+- **INV-FD-05** With no MIME type only the last extension counts (`a.pdf.png` is an image), and every `SUPPORTED_EXTENSIONS` entry opens.
+- **INV-FD-06** A name with no extension, or ending in a dot, never opens without a media MIME type.
+- **INV-FD-07** The Effect program agrees with the sync check and fails with an `UnsupportedFileError` carrying the file's name and MIME type.
+- **INV-FD-08** `runDetectFileEffect` never rejects; its unsupported message names the file and its type (or "unknown type").
+- **INV-FD-09** `FILE_INPUT_ACCEPT` admits every file that opens by extension alone.
+- **CEX-FD-01** A file whose MIME type is `image/svg+xml` never opens. Counterexample: `{ name: "logo.png", type: "image/svg+xml" }` gives `"image"`, because a null MIME result falls through to the extension. Impact: an SVG the code comment calls unsafe for the raster editor opens when its name ends in a raster extension.
+- **CEX-FD-02** Every file the picker's accept list admits is one detection opens. Counterexample: `{ name: "logo.svg", type: "image/svg+xml" }` matches `image/*` but detection rejects it. Impact: the file picker offers SVGs and then shows an error.
