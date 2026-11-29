@@ -296,6 +296,7 @@ function descend(bytes: Uint8Array, parent: Box, types: readonly string[]): Box 
 type SampleKind =
   | { readonly kind: "avc"; readonly lengthSize: number }
   | { readonly kind: "aac"; readonly programConfig: boolean }
+  | { readonly kind: "unreadable"; readonly track: "audio" | "video" }
   | { readonly kind: "other" };
 
 /** Bytes before a sample entry's child boxes (ISO 14496-12 VisualSampleEntry, AudioSampleEntry). */
@@ -351,15 +352,16 @@ function sampleKind(bytes: Uint8Array, stsd: Box): SampleKind {
       if (box.type !== "avcC") continue;
       return { kind: "avc", lengthSize: (view(bytes).getUint8(box.body + 4) & 3) + 1 };
     }
-    return { kind: "other" };
+    return { kind: "unreadable", track: "video" };
   }
   if (entry.type === "mp4a") {
     for (const box of boxes(bytes, entry.body + AUDIO_ENTRY_FIELDS, entry.end)) {
       if (box.type !== "esds") continue;
       const config = generalAudioAacConfig(bytes, box);
-      if (config === null) return { kind: "other" };
+      if (config === null) break;
       return { kind: "aac", programConfig: aacConfigHasProgramConfig(config) };
     }
+    return { kind: "unreadable", track: "audio" };
   }
   return { kind: "other" };
 }
@@ -402,7 +404,8 @@ function sampleRanges(bytes: Uint8Array, stbl: Box): Array<readonly [number, num
 
 /**
  * Scrubs encoder and vendor data out of every H.264 and AAC sample of an MP4 file, in place.
- * Other codecs are left alone. Reports the first track it can't clean.
+ * Other codecs are left alone; an H.264 or AAC track whose configuration it can't read counts as
+ * one it can't clean. Reports the first track it can't clean.
  */
 export function scrubMp4EncodedMetadata(bytes: Uint8Array): EncodedMetadataScrub {
   const root: Box = { type: "", start: 0, body: 0, end: bytes.length };
@@ -418,6 +421,9 @@ export function scrubMp4EncodedMetadata(bytes: Uint8Array): EncodedMetadataScrub
     }
     const kind = sampleKind(bytes, stsd);
     if (kind.kind === "other") continue;
+    if (kind.kind === "unreadable") {
+      return { kind: "unscrubbable", track: kind.track, reason: "a codec configuration it can't read" };
+    }
     const track = kind.kind === "aac" ? "audio" : "video";
     if (kind.kind === "aac" && kind.programConfig) {
       return { kind: "unscrubbable", track, reason: "an AAC program config element" };

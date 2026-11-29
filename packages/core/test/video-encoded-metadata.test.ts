@@ -33,6 +33,33 @@ function seiNal(messages: readonly (readonly [number, readonly number[]])[]): Ui
   return Uint8Array.from([0x06, ...escaped]);
 }
 
+const zeros = (length: number) => Array.from({ length }, () => 0);
+const u32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
+const box = (type: string, payload: readonly number[]) => [
+  ...u32(8 + payload.length),
+  ...ascii(type),
+  ...payload,
+];
+const descriptor = (tag: number, body: readonly number[]) => [tag, body.length, ...body];
+
+/** An MP4 movie box with one track whose sample description holds `entry`, and no sample tables. */
+function mp4WithSampleEntry(entry: readonly number[]): Uint8Array {
+  const stsd = box("stsd", [...zeros(4), ...u32(1), ...entry]);
+  return Uint8Array.from(box("moov", box("trak", box("mdia", box("minf", box("stbl", stsd))))));
+}
+
+/** An mp4a sample entry whose esds carries this AudioSpecificConfig. */
+function mp4aEntry(audioSpecificConfig: readonly number[]): number[] {
+  const decoderConfig = descriptor(0x04, [
+    0x40,
+    0x15,
+    ...zeros(11),
+    ...descriptor(0x05, audioSpecificConfig),
+  ]);
+  const esds = box("esds", [...zeros(4), ...descriptor(0x03, [0, 1, 0, ...decoderConfig])]);
+  return box("mp4a", [...zeros(28), ...esds]);
+}
+
 function text(bytes: Uint8Array): string {
   return String.fromCharCode(...bytes);
 }
@@ -176,6 +203,36 @@ describe("scrubMp4EncodedMetadata", () => {
       kind: "unscrubbable",
       track: "video",
       reason: "no moov box",
+    });
+  });
+
+  it("reads an AAC-LC track's config and goes on to its samples", () => {
+    expect(scrubMp4EncodedMetadata(mp4WithSampleEntry(mp4aEntry([0x11, 0x90])))).toEqual({
+      kind: "unscrubbable",
+      track: "audio",
+      reason: "an unreadable sample table",
+    });
+  });
+
+  it("refuses AAC whose object type it can't parse, such as xHE-AAC", () => {
+    // audioObjectType 31 (escape) + 10 = 42, USAC.
+    expect(scrubMp4EncodedMetadata(mp4WithSampleEntry(mp4aEntry([0xf9, 0x40])))).toEqual({
+      kind: "unscrubbable",
+      track: "audio",
+      reason: "a codec configuration it can't read",
+    });
+  });
+
+  it("refuses mp4a without an esds and H.264 without an avcC", () => {
+    expect(scrubMp4EncodedMetadata(mp4WithSampleEntry(box("mp4a", zeros(28))))).toEqual({
+      kind: "unscrubbable",
+      track: "audio",
+      reason: "a codec configuration it can't read",
+    });
+    expect(scrubMp4EncodedMetadata(mp4WithSampleEntry(box("avc1", zeros(78))))).toEqual({
+      kind: "unscrubbable",
+      track: "video",
+      reason: "a codec configuration it can't read",
     });
   });
 });
