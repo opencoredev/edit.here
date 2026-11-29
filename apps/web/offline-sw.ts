@@ -35,49 +35,53 @@ export function publicFiles(dir: string): SiteFile[] {
  * The service worker's own code. It reads the constants `serviceWorkerSource` puts above it.
  * Nothing here sends data anywhere.
  */
-const WORKER = `const PRECACHED = new Set(PRECACHE);
+const WORKER = `const PRECACHED = new Map(PRECACHE);
 
-// Install fetches every file of this build before it writes any, past the HTTP cache (fonts and
-// assets are served immutable for a year, so a plain fetch could return an older build's bytes),
-// and refuses a page that names hashed assets this build does not have: that page came from a
-// newer deploy. A failed install stores nothing and the previous build keeps serving.
+// Install downloads every file of this build past the HTTP cache (fonts and assets are served
+// immutable for a year), reads each body as it arrives, and checks it against this build's
+// digest, so a file from an older or newer deploy fails the install instead of mixing builds.
+// Nothing is written until every file checks out; a failed install leaves the current worker.
 self.addEventListener("install", (event) => {
-  event.waitUntil(precache().then(() => self.skipWaiting()));
+  event.waitUntil(precache());
 });
 
 async function precache() {
-  const entries = await Promise.all(
-    PRECACHE.map(async (url) => {
+  const files = await Promise.all(
+    PRECACHE.map(async ([url, digest]) => {
       const response = await fetch(new Request(url, { cache: "no-cache" }));
       if (!response.ok || response.redirected) throw new Error("Could not precache " + url);
-      if (PAGES.includes(url)) {
-        const html = await response.clone().text();
-        for (const [, asset] of html.matchAll(/["'(](\\/assets\\/[^"'()?#\\s]+)/g)) {
-          if (!PRECACHED.has(asset)) throw new Error(url + " is from another deploy: " + asset);
-        }
-      }
-      return [url, response];
+      const body = await response.arrayBuffer();
+      const actual = [...new Uint8Array(await crypto.subtle.digest("SHA-256", body))]
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("");
+      if (actual !== digest) throw new Error(url + " does not match this build");
+      const type = response.headers.get("content-type");
+      return [url, new Response(body, type === null ? {} : { headers: { "content-type": type } })];
     }),
   );
   const cache = await caches.open(CACHE);
   try {
-    await Promise.all(entries.map(([url, response]) => cache.put(url, response)));
+    await Promise.all(files.map(([url, response]) => cache.put(url, response)));
   } catch (error) {
     await caches.delete(CACHE);
     throw error;
   }
 }
 
-// Keep the previous build's cache too: tabs still running it lazy-load their editor chunks
-// from there after this worker takes over. Anything older is deleted.
+// No skipWaiting: a new build takes over only once no tab runs the previous one, so an open tab
+// keeps its worker and its build's cache however many deploys land meanwhile. When this build
+// takes over, every other build's cache goes.
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => {
-        const older = keys.filter((key) => key.startsWith("edit-here-") && key !== CACHE);
-        return Promise.all(older.slice(0, -1).map((key) => caches.delete(key)));
-      })
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith("edit-here-") && key !== CACHE)
+            .map((key) => caches.delete(key)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
@@ -95,48 +99,73 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // This build's copy first; queries such as pages.css?v= only bust the HTTP cache. Only hashed
-  // assets fall back to older caches, for tabs still running a previous build: a file that keeps
-  // its name across deploys must never come from an older build.
+  if (url.pathname.startsWith("/assets/")) {
+    // Hashed names never change bytes: this build's copy, else the copy of the build a page
+    // loaded from the network (installed and waiting) runs, else the network.
+    event.respondWith(
+      caches
+        .match(request, { cacheName: CACHE })
+        .then((hit) => hit ?? caches.match(request))
+        .then((hit) => hit ?? fetch(request)),
+    );
+    return;
+  }
+
+  // Every other file keeps its name across deploys, so online the network answers (a page from
+  // a newer deploy gets its own pages.css) and offline this build's copy, whose queries such as
+  // pages.css?v= only bust the HTTP cache.
   event.respondWith(
-    caches
-      .match(request, { cacheName: CACHE, ignoreSearch: true })
-      .then((hit) => hit ?? (url.pathname.startsWith("/assets/") ? caches.match(request) : undefined))
-      .then((hit) => hit ?? fetch(request)),
+    fetch(request).catch(() =>
+      caches
+        .match(request, { cacheName: CACHE, ignoreSearch: true })
+        .then((hit) => hit ?? Response.error()),
+    ),
   );
 });
 
+// Vercel redirects a folder page's trailing slash and index.html to the folder; offline does too.
 async function offlineNavigation(url) {
   const path = url.pathname.replace(/\\/index\\.html$/, "/").replace(/(.)\\/$/, "$1");
+  if (PRECACHED.has(path) && path !== url.pathname) {
+    return Response.redirect(new URL(path + url.search, url).href, 308);
+  }
   const page = PRECACHED.has(path) ? await caches.match(path, { cacheName: CACHE }) : undefined;
   if (page) return page;
-  const missing = NOT_FOUND === null ? undefined : await caches.match(NOT_FOUND, { cacheName: CACHE });
+  const missing =
+    NOT_FOUND === null ? undefined : await caches.match(NOT_FOUND, { cacheName: CACHE });
   if (!missing) return Response.error();
-  return new Response(missing.body, { status: 404, statusText: "Not Found", headers: missing.headers });
+  return new Response(missing.body, {
+    status: 404,
+    statusText: "Not Found",
+    headers: missing.headers,
+  });
 }
 `;
 
 /**
  * Builds `sw.js` for a deploy that serves `files`. Every file is precached under the URL it is
- * served at, so each page and file opens offline after one online visit. The cache name is a hash
- * of every file and of the worker code, so each deploy installs into its own cache.
+ * served at, with the SHA-256 of its bytes, so each page and file opens offline after one online
+ * visit and only this build's bytes are stored. The cache name is a hash of every file and of the
+ * worker code, so each deploy installs into its own cache.
  */
 export function serviceWorkerSource(files: readonly SiteFile[]): string {
   if (!files.some((file) => file.name === "index.html")) {
     throw new Error("The build has no index.html, so the service worker could not precache Home.");
   }
-  const sorted = files.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const precache = sorted.map((file) => servedUrl(file.name));
-  const pages = sorted
-    .filter((file) => file.name.endsWith(".html"))
-    .map((file) => servedUrl(file.name));
-  const notFound = precache.includes("/404.html") ? "/404.html" : null;
-  const hash = createHash("sha256").update(WORKER);
-  for (const file of sorted) hash.update(`\0${file.name}\0`).update(file.content);
+  const precache = files
+    .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .map(
+      (file) =>
+        [servedUrl(file.name), createHash("sha256").update(file.content).digest("hex")] as const,
+    );
+  const notFound = precache.some(([url]) => url === "/404.html") ? "/404.html" : null;
+  const cacheName = createHash("sha256")
+    .update(WORKER)
+    .update(JSON.stringify(precache))
+    .digest("hex");
   return `// Generated by apps/web/offline-sw.ts. Nothing here sends data anywhere.
-const CACHE = ${JSON.stringify(`edit-here-${hash.digest("hex").slice(0, 16)}`)};
+const CACHE = ${JSON.stringify(`edit-here-${cacheName.slice(0, 16)}`)};
 const PRECACHE = ${JSON.stringify(precache)};
-const PAGES = ${JSON.stringify(pages)};
 const NOT_FOUND = ${JSON.stringify(notFound)};
 
 ${WORKER}`;

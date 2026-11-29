@@ -112,19 +112,6 @@ class FakeCaches {
           headers: new Headers(response.headers),
         });
       },
-      addAll: async (urls: readonly string[]) => {
-        const responses = await Promise.all(urls.map((url) => network.fetch(workerRequest(url))));
-        for (const [index, response] of responses.entries()) {
-          const url = urls[index];
-          if (url === undefined || !response.ok) throw new TypeError("addAll failed");
-          const body = new Uint8Array(await response.arrayBuffer());
-          entries.set(keyOf(url, false), {
-            body,
-            status: response.status,
-            headers: new Headers(response.headers),
-          });
-        }
-      },
     };
   }
 
@@ -149,11 +136,52 @@ class FakeCaches {
   }
 }
 
-/** The origin as Vercel's static hosting answers it: folder indexes, vercel.json redirects, 404.html. */
+/** Connections a browser opens to one host over HTTP/1.1. */
+const CONNECTIONS = 6;
+
+/** A body that holds its connection open until it is read to the end or cancelled. */
+function streamed(
+  data: Uint8Array<ArrayBuffer>,
+  release: () => void,
+): ReadableStream<Uint8Array<ArrayBuffer>> {
+  return new ReadableStream(
+    {
+      pull(controller) {
+        controller.enqueue(data);
+        controller.close();
+        release();
+      },
+      cancel: release,
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+/**
+ * The origin as Vercel's static hosting answers it: folder indexes, vercel.json redirects,
+ * 404.html. Like a browser, it has a few connections, and a response keeps one until its body is
+ * read, so a worker that holds bodies while it waits for more responses hangs here too.
+ */
 const network = {
   online: true,
   site: new Map<string, SiteFile>(),
   requests: [] as WorkerRequest[],
+  open: 0,
+  waiting: [] as (() => void)[],
+
+  async connect(): Promise<() => void> {
+    while (this.open >= CONNECTIONS) {
+      await new Promise<void>((resolve) => this.waiting.push(resolve));
+    }
+    this.open += 1;
+    let closed = false;
+    return () => {
+      if (closed) return;
+      closed = true;
+      this.open -= 1;
+      this.waiting.shift()?.();
+    };
+  },
 
   async fetch(input: string | WorkerRequest): Promise<Response> {
     const request = workerRequest(input);
@@ -163,24 +191,30 @@ const network = {
     let redirected = false;
     const destination = redirects.get(url.pathname);
     if (destination !== undefined) {
-      if (request.mode === "navigate")
+      if (request.mode === "navigate") {
         return new Response(null, { status: 308, headers: { location: destination } });
+      }
       url = new URL(destination, ORIGIN);
       redirected = true;
     }
+    const release = await this.connect();
     const name = url.pathname.slice(1);
     const file =
       this.site.get(name) ?? this.site.get(name === "" ? "index.html" : `${name}/index.html`);
     const response =
       file === undefined
-        ? new Response(bytes(this.site.get("404.html")?.content ?? ""), { status: 404 })
-        : new Response(bytes(file.content), { status: 200 });
+        ? new Response(streamed(bytes(this.site.get("404.html")?.content ?? ""), release), {
+            status: 404,
+          })
+        : new Response(streamed(bytes(file.content), release), { status: 200 });
     if (redirected) Object.defineProperty(response, "redirected", { value: true });
     return response;
   },
 
   serve(files: readonly SiteFile[]) {
     this.site = new Map(files.map((file) => [file.name, file]));
+    this.open = 0;
+    this.waiting = [];
   },
 };
 
@@ -192,6 +226,7 @@ interface WorkerEvent {
 
 interface Worker {
   readonly cacheName: string;
+  readonly skippedWaiting: boolean;
   lifecycle(type: "install" | "activate"): Promise<void>;
   fetch(request: WorkerRequest): Promise<Response>;
 }
@@ -200,11 +235,14 @@ interface Worker {
 function startWorker(files: readonly SiteFile[], caches: FakeCaches): Worker {
   const source = serviceWorkerSource(files);
   const listeners = new Map<string, (event: WorkerEvent) => void>();
+  let skippedWaiting = false;
   const self = {
     location: new URL("/sw.js", ORIGIN),
     addEventListener: (type: string, listener: (event: WorkerEvent) => void) =>
       listeners.set(type, listener),
-    skipWaiting: async () => {},
+    skipWaiting: async () => {
+      skippedWaiting = true;
+    },
     clients: { claim: async () => {} },
   };
   vm.runInNewContext(source, {
@@ -214,10 +252,14 @@ function startWorker(files: readonly SiteFile[], caches: FakeCaches): Worker {
     Request: workerRequest,
     Response,
     URL,
+    crypto,
   });
   const cacheName = /const CACHE = "([^"]+)"/.exec(source)?.[1] ?? "";
   return {
     cacheName,
+    get skippedWaiting() {
+      return skippedWaiting;
+    },
     async lifecycle(type) {
       const pending: Promise<unknown>[] = [];
       listeners.get(type)?.({
@@ -248,7 +290,7 @@ const navigate = (path: string): WorkerRequest => ({
 });
 const subresource = (path: string): WorkerRequest => workerRequest(path);
 
-/** One online visit to a deploy: its worker installs and takes over, then the network drops. */
+/** A first online visit to a deploy: its worker installs and takes over, then the network drops. */
 async function visitedThenOffline(
   files: readonly SiteFile[],
 ): Promise<{ worker: Worker; caches: FakeCaches }> {
@@ -267,6 +309,9 @@ async function textOf(response: Response): Promise<string> {
 }
 
 const text = (content: string | Uint8Array): string => new TextDecoder().decode(bytes(content));
+
+const fileOf = (files: readonly SiteFile[], name: string): string =>
+  text(files.find((file) => file.name === name)?.content ?? "missing");
 
 const site = deploy("a");
 const pages = site.filter((file) => file.name.endsWith(".html"));
@@ -307,18 +352,22 @@ describe("offline service worker", () => {
     },
   );
 
-  it("offline, a folder page answers with or without the trailing slash and index.html", async () => {
+  it("offline, a folder page's trailing slash and index.html redirect to it, as on Vercel", async () => {
     const { worker } = await visitedThenOffline(site);
-    const served: [string, string][] = [];
-    const expected: [string, string][] = [];
+    const answers: [string, number, string | null][] = [];
+    const expected: [string, number, string | null][] = [];
     for (const file of pages.filter((page) => page.name.endsWith("index.html"))) {
-      const folder = servedUrl(file.name).replace(/\/$/, "");
-      for (const alias of new Set([folder || "/", `${folder}/`, `${folder}/index.html`])) {
-        served.push([alias, await textOf(await worker.fetch(navigate(alias)))]);
-        expected.push([alias, text(file.content)]);
+      const route = servedUrl(file.name);
+      const folder = route.replace(/\/$/, "");
+      for (const alias of new Set([`${folder}/`, `${folder}/index.html`])) {
+        if (alias === route) continue;
+        const response = await worker.fetch(navigate(`${alias}?ref=search`));
+        answers.push([alias, response.status, response.headers.get("location")]);
+        expected.push([alias, 308, `${ORIGIN}${route}?ref=search`]);
       }
     }
-    expect(served).toEqual(expected);
+    expect(answers.length).toBeGreaterThan(2);
+    expect(answers).toEqual(expected);
   });
 
   it("offline, a page keeps its query string and its stylesheet's cache buster", async () => {
@@ -352,64 +401,94 @@ describe("offline service worker", () => {
     expect(unregistered).toEqual([]);
   });
 
-  it("precaches past the HTTP cache", async () => {
+  it("precaches past the HTTP cache, reading each file as it arrives", async () => {
     network.requests = [];
-    await visitedThenOffline(site);
+    const { caches, worker } = await visitedThenOffline(site);
     const installs = network.requests.filter((request) => request.mode !== "navigate");
     expect(installs.length).toBe(site.length);
     expect(installs.every((request) => request.cache === "no-cache")).toBe(true);
+    // More files than connections: an install that held bodies would never get here.
+    expect(site.length).toBeGreaterThan(CONNECTIONS);
+    expect(caches.stores.get(worker.cacheName)?.size).toBe(site.length);
   });
 
   it("a deploy while a tab is open leaves no stale or mixed cache", async () => {
-    const pixelateB = {
-      name: "pixelate-image/index.html",
-      content: "<!doctype html><title>Pixelate, build b</title>",
-    };
-    const pagesCssB = { name: "pages.css", content: "body{--build:b}" };
-    const siteB = deploy("b", [pixelateB, pagesCssB]);
+    const siteB = deploy("b", [
+      {
+        name: "pixelate-image/index.html",
+        content: "<!doctype html><title>Pixelate, build b</title>",
+      },
+      { name: "pages.css", content: "body{--build:b}" },
+    ]);
+    const siteC = deploy("c", [{ name: "pages.css", content: "body{--build:c}" }]);
     const { caches, worker: workerA } = await visitedThenOffline(site);
 
+    // Build b deploys and the tab reloads online: build a's worker passes build b's page and the
+    // files that keep their names through from the network, cache busters included.
     network.online = true;
     network.serve(siteB);
+    expect(await textOf(await workerA.fetch(navigate("/")))).toContain("/assets/index-b.js");
+    expect(await textOf(await workerA.fetch(subresource("/pages.css?v=b")))).toBe(
+      fileOf(siteB, "pages.css"),
+    );
+
+    // Build b's worker installs and waits while a tab runs build a.
     const workerB = startWorker(siteB, caches);
     await workerB.lifecycle("install");
-    await workerB.lifecycle("activate");
-    network.online = false;
-
+    expect(workerB.skippedWaiting).toBe(false);
     expect(await caches.keys()).toEqual([workerA.cacheName, workerB.cacheName]);
-    // The open tab still runs build a and lazy-loads its own editor chunk.
-    expect(await textOf(await workerB.fetch(subresource("/assets/ImageEditor-a.js")))).toContain(
+
+    // Offline, a tab still on build a and a tab reloaded onto build b both lazy-load their own
+    // editor chunk, and a new navigation gets build a's page with build a's files.
+    network.online = false;
+    expect(await textOf(await workerA.fetch(subresource("/assets/ImageEditor-a.js")))).toContain(
       '"a"',
     );
-    // Everything else comes from build b only, files that keep their names included.
-    expect(await textOf(await workerB.fetch(navigate("/")))).toContain("/assets/index-b.js");
-    expect(await textOf(await workerB.fetch(navigate("/pixelate-image")))).toBe(pixelateB.content);
-    expect(await textOf(await workerB.fetch(subresource("/pages.css?v=2026-11-25")))).toBe(
-      pagesCssB.content,
+    expect(await textOf(await workerA.fetch(subresource("/assets/ImageEditor-b.js")))).toContain(
+      '"b"',
     );
-    const storeB = caches.stores.get(workerB.cacheName);
-    expect([...(storeB?.keys() ?? [])].some((key) => key.includes("-a."))).toBe(false);
+    expect(await textOf(await workerA.fetch(navigate("/")))).toContain("/assets/index-a.js");
+    expect(await textOf(await workerA.fetch(subresource("/pages.css?v=b")))).toBe(
+      fileOf(site, "pages.css"),
+    );
 
+    // Build c deploys before the tab closes and replaces b as the waiting worker. Build a's chunks
+    // are gone from the server, and the open tab still gets them.
     network.online = true;
-    const siteC = deploy("c");
     network.serve(siteC);
     const workerC = startWorker(siteC, caches);
     await workerC.lifecycle("install");
+    expect(await textOf(await workerA.fetch(subresource("/assets/ImageEditor-a.js")))).toContain(
+      '"a"',
+    );
+
+    // The tab closes and build c takes over: only its cache is left, holding only its files.
     await workerC.lifecycle("activate");
-    expect(await caches.keys()).toEqual([workerB.cacheName, workerC.cacheName]);
+    expect(await caches.keys()).toEqual([workerC.cacheName]);
+    network.online = false;
+    expect(await textOf(await workerC.fetch(navigate("/pixelate-image")))).toBe(
+      fileOf(siteC, "pixelate-image/index.html"),
+    );
+    expect(await textOf(await workerC.fetch(subresource("/pages.css?v=2026-11-25")))).toBe(
+      fileOf(siteC, "pages.css"),
+    );
   });
 
-  it("refuses a page from a newer deploy and keeps serving the previous build", async () => {
+  it.each([
+    ["a page", "index.html"],
+    ["a file that keeps its name", "pages.css"],
+  ])("refuses %s from another deploy and keeps serving the previous build", async (_kind, name) => {
     const { caches, worker: workerA } = await visitedThenOffline(site);
-    const siteB = deploy("b");
+    const siteB = deploy("b", [{ name: "pages.css", content: "body{--build:b}" }]);
+    const siteC = deploy("c", [{ name: "pages.css", content: "body{--build:c}" }]);
     network.online = true;
-    // The server already answers with build c's page while build b's worker installs.
+    // Build c lands on the server while build b's worker installs.
     network.serve([
-      ...siteB.filter((file) => file.name !== "index.html"),
-      ...deploy("c").filter((file) => file.name === "index.html"),
+      ...siteB.filter((file) => file.name !== name),
+      ...siteC.filter((file) => file.name === name),
     ]);
     const workerB = startWorker(siteB, caches);
-    await expect(workerB.lifecycle("install")).rejects.toThrow(/another deploy/);
+    await expect(workerB.lifecycle("install")).rejects.toThrow(/does not match this build/);
     expect(await caches.keys()).toEqual([workerA.cacheName]);
     network.online = false;
     expect(await textOf(await workerA.fetch(navigate("/")))).toContain("/assets/index-a.js");
