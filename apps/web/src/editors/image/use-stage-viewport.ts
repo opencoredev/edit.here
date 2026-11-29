@@ -111,8 +111,7 @@ export function useStageViewport({
   const touches = useRef(new Map<number, { clientX: number; clientY: number }>());
 
   const apply = useCallback((next: (current: Viewport) => Viewport) => {
-    const { viewport: current, content: c, stage: s, maxZoom: m } = live.current;
-    const clamped = clampViewport({ viewport: next(current), content: c, stage: s, maxZoom: m });
+    const clamped = clampViewport({ ...live.current, viewport: next(live.current.viewport) });
     live.current = { ...live.current, viewport: clamped };
     setRaw(clamped);
   }, []);
@@ -288,9 +287,7 @@ export function useStageViewport({
       if (touches.current.size === 1 && dragRef.current === null) return;
       event.stopPropagation();
       event.preventDefault();
-      const ids = [...touches.current.keys()];
-      const first = ids[0];
-      const second = ids[1];
+      const [first, second] = touches.current.keys();
       if (touches.current.size !== 2 || first === undefined || second === undefined) return;
       // Taking capture of the first finger cancels the stroke the tool overlay began with it.
       const root = rootRef.current;
