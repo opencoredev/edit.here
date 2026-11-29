@@ -697,7 +697,7 @@ export const COMPONENTS: Array<{
   id: ComponentId;
   label: string;
   description: string;
-}> = [
+}> = /* @__PURE__ */ (() => [
   { id: 'button', label: 'Button', description: 'Actions and intent' },
   { id: 'input', label: 'Text field', description: 'Single-line entry' },
   { id: 'select', label: 'Select', description: 'Option choice' },
@@ -713,7 +713,7 @@ export const COMPONENTS: Array<{
     label,
     description: label,
   })),
-].sort((a, b) => a.label.localeCompare(b.label)) as Array<{
+].sort((a, b) => a.label.localeCompare(b.label)))() as Array<{
   id: ComponentId;
   label: string;
   description: string;
