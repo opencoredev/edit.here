@@ -9,6 +9,7 @@ import { clamp, frameBackground } from "../operations";
 import type { CanvasBackground } from "./background";
 import type { FrameConfig, ImageExportFormat, NormalizedRect } from "../types";
 import { orientedSize, type ImageGeometry, type ImageSize } from "./geometry";
+import type { CompositionPiece } from "./layers";
 
 export type PixelRect = {
   readonly x: number;
@@ -32,13 +33,6 @@ export type FrameShadow = { readonly ambient: ShadowLayer; readonly contact: Sha
 
 /** A rounded rect in output pixels. */
 export type RoundedRect = { readonly rect: PixelRect; readonly radius: number };
-
-/** One shape of the composition for shadow casting, in view space (see `compositionPieces`). */
-export type LayoutPiece = {
-  readonly rect: NormalizedRect;
-  /** Radius in base source pixels; null takes the frame radius. */
-  readonly radius: number | null;
-};
 
 export type ImageLayout = {
   /** The oriented image at full resolution. */
@@ -164,7 +158,7 @@ export function computeImageLayout(args: {
   /** The composition in view space (`imageCompositionBounds`); the base image when omitted. */
   readonly bounds?: NormalizedRect;
   /** Shapes that cast the frame shadow in an expanded composition (`compositionPieces`). */
-  readonly pieces?: readonly LayoutPiece[];
+  readonly pieces?: readonly CompositionPiece[];
 }): ImageLayout {
   const scale = args.scale ?? 1;
   const oriented = orientedSize(args.source, args.geometry.rotation);
