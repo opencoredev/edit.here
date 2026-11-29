@@ -331,7 +331,7 @@ const inRange = (v: number | undefined, lo: number, hi: number) =>
 const OPTIONAL_VIDEO_KEYS = ["rotation", "flipX", "speed", "volume", "fadeIn", "fadeOut"] as const;
 
 describe("persist invariants", () => {
-  it("PERSIST-01: both parsers are total: any input gives a document or null, never a throw", () => {
+  it("INV-PERSIST-01: both parsers are total: any input gives a document or null, never a throw", () => {
     const anyValue = fc.anything({
       withNullPrototype: true,
       withBigInt: true,
@@ -359,7 +359,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-02: an image state the editor saves reads back unchanged through JSON", () => {
+  it("INV-PERSIST-02: an image state the editor saves reads back unchanged through JSON", () => {
     fc.assert(
       fc.property(validImageState, (state) => {
         expect(parseImageDocumentState(viaJson(state), ASSETS)).toEqual(state);
@@ -368,7 +368,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-03: parseImageDocumentState is idempotent: a repaired state needs no more repair", () => {
+  it("INV-PERSIST-03: parseImageDocumentState is idempotent: a repaired state needs no more repair", () => {
     fc.assert(
       fc.property(rawImageState, assetSubset, (raw, assets) => {
         const once = parseImageDocumentState(raw, assets);
@@ -378,7 +378,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-04: a parsed image keeps its crop and every layer crop inside the picture, with area", () => {
+  it("INV-PERSIST-04: a parsed image keeps its crop and every layer crop inside the picture, with area", () => {
     fc.assert(
       fc.property(rawImageState, (raw) => {
         const parsed = parseImageDocumentState(raw, ASSETS);
@@ -393,7 +393,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-05: a parsed image has no dangling references: selections exist, layers have stored pictures", () => {
+  it("INV-PERSIST-05: a parsed image has no dangling references: selections exist, layers have stored pictures", () => {
     fc.assert(
       fc.property(rawImageState, assetSubset, (raw, assets) => {
         const parsed = parseImageDocumentState(raw, assets);
@@ -415,7 +415,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-06: assets only filter image layers: fewer assets give the same result minus their layers", () => {
+  it("INV-PERSIST-06: assets only filter image layers: fewer assets give the same result minus their layers", () => {
     fc.assert(
       fc.property(rawImageState, assetSubset, assetSubset, (raw, a, b) => {
         const small = new Set([...a].filter((id) => b.has(id)));
@@ -431,7 +431,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-07: a save cut short (any required top-level key missing) is rejected, never half-loaded", () => {
+  it("INV-PERSIST-07: a save cut short (any required top-level key missing) is rejected, never half-loaded", () => {
     const optional = new Set<string>(OPTIONAL_VIDEO_KEYS);
     fc.assert(
       fc.property(validImageState, validVideoState, (image, video) => {
@@ -447,7 +447,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-08: fields from a newer build are ignored: extra keys change nothing", () => {
+  it("INV-PERSIST-08: fields from a newer build are ignored: extra keys change nothing", () => {
     const extra = fc.dictionary(
       fc.string({ minLength: 1, maxLength: 6 }).map((k) => `future_${k}`),
       fc.jsonValue(),
@@ -468,7 +468,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-09: parsers never mutate the stored value they read", () => {
+  it("INV-PERSIST-09: parsers never mutate the stored value they read", () => {
     fc.assert(
       fc.property(rawImageState, rawVideoState, (image, video) => {
         const imageCopy = structuredClone(image);
@@ -482,7 +482,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-10: a video state the editor saves reads back unchanged through JSON", () => {
+  it("INV-PERSIST-10: a video state the editor saves reads back unchanged through JSON", () => {
     fc.assert(
       fc.property(validVideoState, (state) => {
         expect(parseVideoDocumentState(viaJson(state), state.duration)).toEqual(state);
@@ -491,7 +491,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-11: a video save from before rotate, speed and audio reads as that save with defaults", () => {
+  it("INV-PERSIST-11: a video save from before rotate, speed and audio reads as that save with defaults", () => {
     fc.assert(
       fc.property(validVideoState, fc.subarray([...OPTIONAL_VIDEO_KEYS]), (state, dropped) => {
         const defaults = createInitialVideoState(state.duration);
@@ -505,7 +505,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-12: a video whose length changed by more than 1 ms starts fresh; float drift does not", () => {
+  it("INV-PERSIST-12: a video whose length changed by more than 1 ms starts fresh; float drift does not", () => {
     const drift = fc.oneof(real(-5e-4, 5e-4), real(2e-3, 100), real(-100, -2e-3));
     fc.assert(
       fc.property(validVideoState, drift, (state, delta) => {
@@ -516,7 +516,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-13: a parsed video has every number in range and keeps exactly the per-clip overrides it had", () => {
+  it("INV-PERSIST-13: a parsed video has every number in range and keeps exactly the per-clip overrides it had", () => {
     fc.assert(
       fc.property(rawVideoState, (raw) => {
         const parsed = parseVideoDocumentState(raw, raw.duration);
@@ -536,7 +536,7 @@ describe("persist invariants", () => {
     );
   });
 
-  it("PERSIST-14: parseVideoDocumentState is idempotent on what it returns", () => {
+  it("INV-PERSIST-14: parseVideoDocumentState is idempotent on what it returns", () => {
     fc.assert(
       fc.property(rawVideoState, (raw) => {
         const once = parseVideoDocumentState(raw, raw.duration);
@@ -612,7 +612,7 @@ function freshness(label: string): readonly [number, number] {
 }
 
 describe("recents invariants", () => {
-  it("RECENT-01: sortRecent is a permutation ordered newest first, ties by id", () => {
+  it("INV-RECENT-01: sortRecent is a permutation ordered newest first, ties by id", () => {
     fc.assert(
       fc.property(entriesArb, (entries) => {
         const sorted = sortRecent(entries);
@@ -631,7 +631,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-02: sortRecent ignores input order and is idempotent", () => {
+  it("INV-RECENT-02: sortRecent ignores input order and is idempotent", () => {
     const withShuffle = entriesArb.chain((entries) =>
       fc.tuple(fc.constant(entries), fc.shuffledSubarray(entries, { minLength: entries.length })),
     );
@@ -644,7 +644,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-03: recents helpers never mutate their input", () => {
+  it("INV-RECENT-03: recents helpers never mutate their input", () => {
     fc.assert(
       fc.property(pruneCase, maxArb, ({ entries, keep }, max) => {
         const copy = structuredClone(entries);
@@ -658,7 +658,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-04: recentToPrune leaves at most max projects (plus keep), prunes no more than needed, never keep", () => {
+  it("INV-RECENT-04: recentToPrune leaves at most max projects (plus keep), prunes no more than needed, never keep", () => {
     fc.assert(
       fc.property(pruneCase, maxArb, ({ entries, keep }, max) => {
         const pruned = recentToPrune(pruneArgs(entries, max, keep));
@@ -675,7 +675,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-05: recentToPrune drops the oldest: every pruned project sorts after every kept one", () => {
+  it("INV-RECENT-05: recentToPrune drops the oldest: every pruned project sorts after every kept one", () => {
     fc.assert(
       fc.property(pruneCase, maxArb, ({ entries, keep }, max) => {
         const rank = new Map(sortRecent(entries).map((e, i) => [e.id, i]));
@@ -690,7 +690,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-06: recentToPrune is monotone in max and idempotent on what it keeps", () => {
+  it("INV-RECENT-06: recentToPrune is monotone in max and idempotent on what it keeps", () => {
     fc.assert(
       fc.property(pruneCase, maxArb, maxArb, ({ entries, keep }, m1, m2) => {
         const lo = Math.min(m1, m2);
@@ -705,7 +705,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-07: oldestRecent is null only when keep is all there is, and names what pruning one slot drops", () => {
+  it("INV-RECENT-07: oldestRecent is null only when keep is all there is, and names what pruning one slot drops", () => {
     fc.assert(
       fc.property(pruneCase, ({ entries, keep }) => {
         const oldest = oldestRecent(oldestArgs(entries, keep));
@@ -719,7 +719,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-08: evicting oldestRecent one at a time until max fit removes exactly what recentToPrune names", () => {
+  it("INV-RECENT-08: evicting oldestRecent one at a time until max fit removes exactly what recentToPrune names", () => {
     fc.assert(
       fc.property(pruneCase, fc.integer({ min: 0, max: 22 }), ({ entries, keep }, max) => {
         let left: readonly RecentEntry[] = entries;
@@ -736,7 +736,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-09: relative labels stay in range (1-59m, 1-23h, 1-6d) and the future reads Just now", () => {
+  it("INV-RECENT-09: relative labels stay in range (1-59m, 1-23h, 1-6d) and the future reads Just now", () => {
     const limits = [0, 59, 23, 6];
     fc.assert(
       fc.property(clock, fc.integer({ min: -DAY, max: 7 * DAY - 1 }), (now, elapsed) => {
@@ -748,7 +748,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-10: labels never read fresher as more time passes", () => {
+  it("INV-RECENT-10: labels never read fresher as more time passes", () => {
     fc.assert(
       fc.property(
         clock,
@@ -764,7 +764,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-11: within a week the label depends only on elapsed time, not on the clock", () => {
+  it("INV-RECENT-11: within a week the label depends only on elapsed time, not on the clock", () => {
     fc.assert(
       fc.property(clock, clock, fc.integer({ min: -DAY, max: 7 * DAY - 1 }), (a, b, elapsed) => {
         expect(formatRelativeTime({ time: a - elapsed, now: a })).toBe(
@@ -775,7 +775,7 @@ describe("recents invariants", () => {
     );
   });
 
-  it("RECENT-12: after a week the label is the day of the month, with a year exactly when years differ", () => {
+  it("INV-RECENT-12: after a week the label is the day of the month, with a year exactly when years differ", () => {
     fc.assert(
       fc.property(clock, fc.integer({ min: 7 * DAY, max: 4000 * DAY }), (now, elapsed) => {
         const time = now - elapsed;
