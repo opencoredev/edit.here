@@ -98,6 +98,7 @@ function mutate(doc: Json, rand: () => number): Json {
     const last = path.at(-1)!;
     const roll = rand();
     if (roll < 0.15) delete target[last];
+    else if (roll < 0.2) target[last] = undefined;
     else if (roll < 0.25) target[`extra${e}`] = 1;
     else if (roll < 0.3 && Array.isArray(target))
       target.length = Math.floor(rand() * target.length);
@@ -184,7 +185,7 @@ describe("restore parsers match the Effect Schema reference", () => {
     const assets = new Set(["asset1"]);
     let accepted = 0;
     const mismatches: string[] = [];
-    for (let i = 0; i < 4000; i += 1) {
+    for (let i = 0; i < 20000; i += 1) {
       const input = i % 10 === 0 ? imageDoc(rand) : mutate(imageDoc(rand), rand);
       const want = reference.parseImageDocumentState(structuredClone(input), assets);
       const got = parseImageDocumentState(structuredClone(input), assets);
@@ -196,14 +197,14 @@ describe("restore parsers match the Effect Schema reference", () => {
       }
     }
     expect(mismatches.slice(0, 3)).toEqual([]);
-    expect(accepted).toBeGreaterThan(400);
+    expect(accepted).toBeGreaterThan(2000);
   });
 
   it("video documents", () => {
     const rand = rng(2);
     let accepted = 0;
     const mismatches: string[] = [];
-    for (let i = 0; i < 4000; i += 1) {
+    for (let i = 0; i < 20000; i += 1) {
       const input = i % 10 === 0 ? videoDoc(rand) : mutate(videoDoc(rand), rand);
       const duration = rand() < 0.9 ? 10 : 9;
       const want = reference.parseVideoDocumentState(structuredClone(input), duration);
@@ -216,6 +217,6 @@ describe("restore parsers match the Effect Schema reference", () => {
       }
     }
     expect(mismatches.slice(0, 3)).toEqual([]);
-    expect(accepted).toBeGreaterThan(400);
+    expect(accepted).toBeGreaterThan(2000);
   });
 });
