@@ -421,6 +421,26 @@ function distanceToSegment(p: PixelPoint, a: PixelPoint, b: PixelPoint): number 
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
+/** `distanceToPolyline(p, points.map(toPixel))`, mapping each point once without the array. */
+function distanceToMappedPolyline(
+  p: PixelPoint,
+  points: readonly NormalizedPoint[],
+  toPixel: (point: NormalizedPoint) => PixelPoint,
+): number {
+  const [first] = points;
+  if (first === undefined) return Number.POSITIVE_INFINITY;
+  let a: PixelPoint | undefined = toPixel(first);
+  if (points.length === 1) return Math.hypot(p.x - a.x, p.y - a.y);
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 1; i < points.length; i += 1) {
+    const next = points[i];
+    const b = next === undefined ? undefined : toPixel(next);
+    if (a !== undefined && b !== undefined) best = Math.min(best, distanceToSegment(p, a, b));
+    a = b;
+  }
+  return best;
+}
+
 function distanceToPolyline(p: PixelPoint, points: readonly PixelPoint[]): number {
   const [first] = points;
   if (first === undefined) return Number.POSITIVE_INFINITY;
@@ -533,7 +553,7 @@ export function hitsAnnotation(args: {
   switch (annotation.kind) {
     case "pen":
     case "highlighter":
-      return distanceToPolyline(p, annotation.points.map(viewPx)) <= reach;
+      return distanceToMappedPolyline(p, annotation.points, viewPx) <= reach;
     case "arrow":
       return (
         distanceToPolyline(p, [viewPx(annotation.from), viewPx(annotation.to)]) <=
