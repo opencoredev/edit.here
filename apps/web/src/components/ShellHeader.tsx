@@ -170,7 +170,6 @@ export function ShellHeader({
   onExport,
   onOpenGitHub,
 }: ShellHeaderProps) {
-  const kindGlyph = meta === null ? null : KIND_ICONS[meta.kind];
   const exportDisabled = actions.exportFile === undefined || actions.busy === true || exporting;
   const copyDisabled = actions.copy === undefined || actions.busy === true;
   const copyFirst = actions.primaryAction === "copy" && actions.copy !== undefined;
@@ -199,7 +198,7 @@ export function ShellHeader({
         <span className={meta === null ? undefined : "hidden md:inline"}>edit.here</span>
       </a>
 
-      {meta !== null && kindGlyph !== null ? (
+      {meta !== null ? (
         <>
           <span className="contents sm:hidden">
             <HintButton
@@ -211,7 +210,7 @@ export function ShellHeader({
             />
           </span>
           <div className="flex min-w-0 shrink items-center gap-2 rounded-sm py-1 pr-0.5 pl-2 text-ink-muted hover:bg-n2 max-sm:hidden sm:ml-1">
-            <Icon icon={kindGlyph} className="size-4 shrink-0" />
+            <Icon icon={KIND_ICONS[meta.kind]} className="size-4 shrink-0" />
             <span className="min-w-0 max-w-[32ch] truncate text-sm text-ink" title={meta.name}>
               {meta.name}
             </span>
@@ -223,11 +222,6 @@ export function ShellHeader({
               platform={platform}
             />
           </div>
-        </>
-      ) : null}
-
-      {meta !== null && kindGlyph !== null ? (
-        <>
           <div className="flex shrink-0 items-center gap-1 max-sm:mx-auto sm:ml-auto">
             {/* Desktop keeps the repo link and shortcut sheet one click away; phones find them
                 in the menu. */}
@@ -336,7 +330,7 @@ export function ShellHeader({
                   <Menu.Popup className="max-w-[min(20rem,calc(100vw-20px))]">
                     {/* Phones hide the file pill in the header; the open file is named here. */}
                     <div className="flex min-w-0 items-center gap-2 px-2 pt-1 pb-2 sm:hidden">
-                      <Icon icon={kindGlyph} className="size-4 shrink-0 text-ink-muted" />
+                      <Icon icon={KIND_ICONS[meta.kind]} className="size-4 shrink-0 text-ink-muted" />
                       <span className="min-w-0 flex-1 truncate text-sm text-ink">{meta.name}</span>
                       <span className="timecode shrink-0 text-xs text-ink-muted">
                         {formatBytes(meta.size)}
