@@ -3,7 +3,7 @@
  * plus the audio math export and preview share (gain envelope, soft clip, time scaling). Pure.
  */
 import { rotateRectCw } from "../image/geometry";
-import { clamp, pushHistory } from "../operations";
+import { clamp, CW_TURN, pushHistory } from "../operations";
 import type {
   HistoryStack,
   ImageRotation,
@@ -69,12 +69,6 @@ export function orientedFrameSize(frame: FrameSize, rotation: ImageRotation): Fr
   return rotation === 90 || rotation === 270 ? { width: frame.height, height: frame.width } : frame;
 }
 
-const NEXT_CW: Readonly<Record<ImageRotation, ImageRotation>> = {
-  0: 90,
-  90: 180,
-  180: 270,
-  270: 0,
-};
 const NEXT_CCW: Readonly<Record<ImageRotation, ImageRotation>> = {
   0: 270,
   90: 0,
@@ -109,7 +103,7 @@ function turnAspect(aspect: VideoCropAspect): VideoCropAspect {
 export function rotateVideoCw(state: VideoDocumentState): VideoDocumentState {
   return {
     ...state,
-    rotation: (state.flipX ? NEXT_CCW : NEXT_CW)[state.rotation],
+    rotation: (state.flipX ? NEXT_CCW : CW_TURN)[state.rotation],
     crop: rotateRectCw(state.crop),
     cropAspect: turnAspect(state.cropAspect),
   };
