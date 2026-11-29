@@ -10,6 +10,7 @@ import { domAnimation, LazyMotion } from "motion/react";
 import {
   lazy,
   Suspense,
+  type ComponentType,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -82,12 +83,14 @@ const SAMPLE_FACTORIES: Record<MediaKind, () => Promise<File>> = {
 };
 
 // Each editor is its own chunk so a visitor only downloads the one they open.
-const ImageEditor = lazy(() =>
-  import("./editors/image/ImageEditor").then((m) => ({ default: m.ImageEditor })),
-);
-const VideoEditor = lazy(() =>
-  import("./editors/video/VideoEditor").then((m) => ({ default: m.VideoEditor })),
-);
+const EDITORS: Record<MediaKind, ComponentType<EditorCommonProps>> = {
+  image: lazy(() =>
+    import("./editors/image/ImageEditor").then((m) => ({ default: m.ImageEditor })),
+  ),
+  video: lazy(() =>
+    import("./editors/video/VideoEditor").then((m) => ({ default: m.VideoEditor })),
+  ),
+};
 
 function EditorLoading() {
   return (
@@ -102,16 +105,8 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 function EditorSlot(props: EditorCommonProps) {
-  switch (props.meta.kind) {
-    case "image":
-      return <ImageEditor {...props} />;
-    case "video":
-      return <VideoEditor {...props} />;
-    default: {
-      const _exhaustive: never = props.meta.kind;
-      return _exhaustive;
-    }
-  }
+  const Editor = EDITORS[props.meta.kind];
+  return <Editor {...props} />;
 }
 
 /** Actions are tagged with the session that registered them so a stale editor can't leak in. */
