@@ -274,6 +274,11 @@ type Converted = {
   readonly warnings: string[];
 };
 
+/**
+ * Writes the converted file with none of the source's descriptive metadata: mediabunny copies the
+ * input's tags (title, comment, artist, date, location, cover art, raw atoms) and each track's
+ * name unless told otherwise, and an export must not carry them out of the editor.
+ */
 async function convert(args: {
   readonly input: Input;
   readonly format: VideoExportFormat;
@@ -297,8 +302,10 @@ async function convert(args: {
     trim: args.trim,
     video: args.video,
     audio: args.audio,
+    tags: {},
     showWarnings: false,
   });
+  for (const track of output.tracks) delete track.metadata.name;
   const videoDiscarded = conversion.discardedTracks.find((d) => d.track.isVideoTrack());
   if (!conversion.isValid || videoDiscarded !== undefined) {
     const reason = videoDiscarded?.reason ?? conversion.discardedTracks[0]?.reason ?? "unknown";
