@@ -398,51 +398,34 @@ function ImageWorkspace({
   const nudge = useCallback(
     (direction: Direction, step: number) => {
       update((s) => {
+        const dxPixels = direction.dx * step;
+        const dyPixels = direction.dy * step;
         if (s.tool === "crop") {
           const layer = targetLayer(cropTargetRef.current, s);
-          if (layer !== null) {
-            return setImageLayerCrop({
-              state: s,
-              id: layer.id,
-              crop: nudgeCrop({
-                crop: imageLayerCrop(layer),
-                oriented: { width: layer.naturalWidth, height: layer.naturalHeight },
-                dxPixels: direction.dx * step,
-                dyPixels: direction.dy * step,
-              }),
-            });
-          }
-          return {
-            ...s,
-            crop: nudgeCrop({
-              crop: s.crop,
-              oriented: orientedSize(image.size, s.rotation),
-              dxPixels: direction.dx * step,
-              dyPixels: direction.dy * step,
-            }),
-          };
+          const crop = nudgeCrop({
+            crop: layer === null ? s.crop : imageLayerCrop(layer),
+            oriented:
+              layer === null
+                ? orientedSize(image.size, s.rotation)
+                : { width: layer.naturalWidth, height: layer.naturalHeight },
+            dxPixels,
+            dyPixels,
+          });
+          return layer === null
+            ? { ...s, crop }
+            : setImageLayerCrop({ state: s, id: layer.id, crop });
         }
         const pixels = croppedPixelSize(image.size, s);
+        const dx = dxPixels / pixels.width;
+        const dy = dyPixels / pixels.height;
         const annotation = s.annotations.find((a) => a.id === s.selectedAnnotationId);
         if (s.tool === "select" && annotation !== undefined) {
-          return replaceImageAnnotation(
-            s,
-            moveAnnotation({
-              annotation,
-              dx: (direction.dx * step) / pixels.width,
-              dy: (direction.dy * step) / pixels.height,
-              geometry: s,
-            }),
-          );
+          return replaceImageAnnotation(s, moveAnnotation({ annotation, dx, dy, geometry: s }));
         }
         const selected = s.redactions.find((r) => r.id === s.selectedRedactionId);
         if (s.tool !== "redact" || selected === undefined) return s;
         const view = sourceRectToView(selected.rect, s);
-        const moved = {
-          ...view,
-          x: view.x + (direction.dx * step) / pixels.width,
-          y: view.y + (direction.dy * step) / pixels.height,
-        };
+        const moved = { ...view, x: view.x + dx, y: view.y + dy };
         return {
           ...s,
           redactions: updateRedaction(s.redactions, selected.id, {
