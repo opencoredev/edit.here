@@ -1,6 +1,6 @@
 import { createEffectActor } from "@xstate/effect";
 import { createAsyncLogic, setup, types } from "xstate";
-import { UnsupportedFileError } from "./errors";
+import { unsupportedFileMessage } from "./errors";
 import { detectMediaKindSync } from "./file-detect";
 import type { FileLike, LoadedMediaMeta, MediaKind, ToastMessage, ToastTone } from "./types";
 
@@ -22,7 +22,7 @@ export function runDetectFileEffect(file: FileLike): Promise<DetectFileResult> {
     mediaKind === null
       ? {
           kind: "unsupported",
-          message: new UnsupportedFileError({ fileName: file.name, mimeType: file.type }).message,
+          message: unsupportedFileMessage(file.name, file.type),
         }
       : { kind: "supported", mediaKind },
   );
