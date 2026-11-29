@@ -40,7 +40,6 @@ function offlineServiceWorker(): Plugin {
             redirects: vercelRedirects(
               JSON.parse(readFileSync(new URL("../../vercel.json", import.meta.url), "utf8")),
             ),
-            builtAt: Date.now(),
           }),
         });
       },

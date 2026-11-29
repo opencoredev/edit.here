@@ -89,6 +89,8 @@ function lookup(
 /** CacheStorage as far as the worker uses it, shared by every deploy's worker like the browser's. */
 class FakeCaches {
   readonly stores = new Map<string, Map<string, Stored>>();
+  /** The origin's service worker registration, which every deploy's worker shares like caches. */
+  readonly registration: { installing: object | null } = { installing: null };
   /** While set, every write waits for it, to hold an install part-way through. */
   writesHeldUntil: Promise<void> | undefined;
 
@@ -228,8 +230,8 @@ interface Worker {
 }
 
 /** Runs one deploy's generated sw.js the way the browser does, in its own global scope. */
-function startWorker(files: readonly SiteFile[], caches: FakeCaches, builtAt: number): Worker {
-  const source = serviceWorkerSource({ files, redirects, builtAt });
+function startWorker(files: readonly SiteFile[], caches: FakeCaches): Worker {
+  const source = serviceWorkerSource({ files, redirects });
   const listeners = new Map<string, (event: WorkerEvent) => void>();
   let skippedWaiting = false;
   const self = {
@@ -240,6 +242,7 @@ function startWorker(files: readonly SiteFile[], caches: FakeCaches, builtAt: nu
       skippedWaiting = true;
     },
     clients: { claim: async () => {} },
+    registration: caches.registration,
   };
   vm.runInNewContext(source, {
     self,
@@ -258,11 +261,16 @@ function startWorker(files: readonly SiteFile[], caches: FakeCaches, builtAt: nu
     },
     async lifecycle(type) {
       const pending: Promise<unknown>[] = [];
-      listeners.get(type)?.({
-        waitUntil: (promise) => pending.push(promise),
-        respondWith: () => {},
-      });
-      await Promise.all(pending);
+      if (type === "install") caches.registration.installing = self;
+      try {
+        listeners.get(type)?.({
+          waitUntil: (promise) => pending.push(promise),
+          respondWith: () => {},
+        });
+        await Promise.all(pending);
+      } finally {
+        if (caches.registration.installing === self) caches.registration.installing = null;
+      }
     },
     async fetch(request) {
       let responded: Promise<Response> | undefined;
@@ -293,7 +301,7 @@ async function visitedThenOffline(
   const caches = new FakeCaches();
   network.online = true;
   network.serve(files);
-  const worker = startWorker(files, caches, 1);
+  const worker = startWorker(files, caches);
   await worker.lifecycle("install");
   await worker.lifecycle("activate");
   network.online = false;
@@ -364,9 +372,12 @@ describe("offline service worker", () => {
     const home = await worker.fetch(navigate("/index.html"));
     expect(home.status).toBe(200);
     expect(await textOf(home)).toBe(fileOf(site, "index.html"));
-    const notAFolder = await worker.fetch(navigate("/robots.txt/"));
-    expect(notAFolder.status).toBe(404);
-    expect(await textOf(notAFolder)).toBe(fileOf(site, "404.html"));
+    const slashed = await worker.fetch(navigate("/robots.txt/"));
+    expect(slashed.status).toBe(200);
+    expect(await textOf(slashed)).toBe(fileOf(site, "robots.txt"));
+    const unknownInFolder = await worker.fetch(navigate("/llms.txt/index.html"));
+    expect(unknownInFolder.status).toBe(404);
+    expect(await textOf(unknownInFolder)).toBe(fileOf(site, "404.html"));
   });
 
   it("offline, a page keeps its query string and its stylesheet's cache buster", async () => {
@@ -432,7 +443,7 @@ describe("offline service worker", () => {
     );
 
     // Build b's worker installs and waits while a tab runs build a.
-    const workerB = startWorker(siteB, caches, 2);
+    const workerB = startWorker(siteB, caches);
     await workerB.lifecycle("install");
     expect(workerB.skippedWaiting).toBe(false);
     expect(await caches.keys()).toEqual([workerA.cacheName, workerB.cacheName]);
@@ -455,7 +466,7 @@ describe("offline service worker", () => {
     // are gone from the server, and the open tab still gets them.
     network.online = true;
     network.serve(siteC);
-    const workerC = startWorker(siteC, caches, 3);
+    const workerC = startWorker(siteC, caches);
     await workerC.lifecycle("install");
     expect(await textOf(await workerA.fetch(subresource("/assets/ImageEditor-a.js")))).toContain(
       '"a"',
@@ -486,26 +497,26 @@ describe("offline service worker", () => {
       ...siteB.filter((file) => file.name !== name),
       ...siteC.filter((file) => file.name === name),
     ]);
-    const workerB = startWorker(siteB, caches, 2);
+    const workerB = startWorker(siteB, caches);
     await expect(workerB.lifecycle("install")).rejects.toThrow(/does not match this build/);
     expect(await caches.keys()).toEqual([workerA.cacheName]);
     network.online = false;
     expect(await textOf(await workerA.fetch(navigate("/")))).toContain("/assets/index-a.js");
   });
 
-  it("an older build taking over never deletes a newer build's cache mid-install", async () => {
+  it("a takeover never deletes the cache of a build installing meanwhile, whatever its age", async () => {
     const { caches, worker: workerA } = await visitedThenOffline(site);
     network.online = true;
     const siteB = deploy("b");
     network.serve(siteB);
-    const workerB = startWorker(siteB, caches, 2);
+    const workerB = startWorker(siteB, caches);
     await workerB.lifecycle("install");
 
-    // Build c lands and its worker starts writing its cache; then the last build a tab closes and
-    // build b, still the waiting worker, takes over.
+    // Another build (newer, or an older one promoted again) lands and its worker starts writing
+    // its cache; then the last build a tab closes and build b, still waiting, takes over.
     const siteC = deploy("c");
     network.serve(siteC);
-    const workerC = startWorker(siteC, caches, 3);
+    const workerC = startWorker(siteC, caches);
     let releaseWrites: (() => void) | undefined;
     caches.writesHeldUntil = new Promise<void>((resolve) => {
       releaseWrites = resolve;
@@ -513,24 +524,27 @@ describe("offline service worker", () => {
     const installingC = workerC.lifecycle("install");
     await vi.waitFor(() => expect(caches.stores.has(workerC.cacheName)).toBe(true));
     await workerB.lifecycle("activate");
-    expect(await caches.keys()).toEqual([workerB.cacheName, workerC.cacheName]);
-    expect(await caches.keys()).not.toContain(workerA.cacheName);
+    expect(await caches.keys()).toContain(workerC.cacheName);
 
     releaseWrites?.();
     caches.writesHeldUntil = undefined;
     await installingC;
+    expect(caches.stores.get(workerC.cacheName)?.size).toBe(siteC.length);
+
+    // With nothing installing, the next takeover clears every other build's cache.
     await workerC.lifecycle("activate");
     expect(await caches.keys()).toEqual([workerC.cacheName]);
+    expect(await caches.keys()).not.toContain(workerA.cacheName);
     network.online = false;
     expect(await textOf(await workerC.fetch(navigate("/")))).toContain("/assets/index-c.js");
   });
 
-  it("taking over deletes caches named before build times were in the name", async () => {
+  it("taking over deletes every other build's cache, the old worker's naming included", async () => {
     const caches = new FakeCaches();
     await caches.open("edit-here-1blkrfl");
     network.online = true;
     network.serve(site);
-    const worker = startWorker(site, caches, 1);
+    const worker = startWorker(site, caches);
     await worker.lifecycle("install");
     await worker.lifecycle("activate");
     expect(await caches.keys()).toEqual([worker.cacheName]);
