@@ -33,12 +33,14 @@ export function pushHistory<T>(
   limit: number = HISTORY_LIMIT,
 ): HistoryStack<T> {
   if (Object.is(next, history.present)) return history;
-  const past = [...history.past, history.present];
-  return {
-    past: past.length > limit ? past.slice(past.length - limit) : past,
-    present: next,
-    future: [],
-  };
+  const length = history.past.length + 1;
+  if (!(length > limit))
+    return { past: [...history.past, history.present], present: next, future: [] };
+  // Over the limit: copy only the entries that stay instead of the whole stack twice.
+  const drop = length - limit;
+  const past = history.past.slice(drop);
+  if (drop <= history.past.length) past.push(history.present);
+  return { past, present: next, future: [] };
 }
 
 export function undoHistory<T>(history: HistoryStack<T>): HistoryStack<T> {
@@ -52,12 +54,12 @@ export function undoHistory<T>(history: HistoryStack<T>): HistoryStack<T> {
 }
 
 export function redoHistory<T>(history: HistoryStack<T>): HistoryStack<T> {
-  const [next, ...rest] = history.future;
+  const next = history.future[0];
   if (history.future.length === 0 || next === undefined) return history;
   return {
     past: [...history.past, history.present],
     present: next,
-    future: rest,
+    future: history.future.slice(1),
   };
 }
 
