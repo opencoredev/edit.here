@@ -32,6 +32,12 @@ export function usePersist<T>(value: T, persist: ((value: T) => void) | undefine
     lastWrite.current = performance.now();
     persistRef.current?.(next);
   });
+  /** Writes the pending value, if any. */
+  const flush = useRef(() => {
+    const next = pending.current;
+    pending.current = null;
+    if (next !== null) write.current(next.value);
+  });
 
   useEffect(() => {
     if (value === saved.current) {
@@ -46,29 +52,21 @@ export function usePersist<T>(value: T, persist: ((value: T) => void) | undefine
       return;
     }
     pending.current = { value };
-    const timer = setTimeout(() => {
-      const next = pending.current;
-      pending.current = null;
-      if (next !== null) write.current(next.value);
-    }, wait);
+    const timer = setTimeout(flush.current, wait);
     return () => clearTimeout(timer);
   }, [value]);
 
   useEffect(() => {
-    const flush = () => {
-      const next = pending.current;
-      pending.current = null;
-      if (next !== null) write.current(next.value);
-    };
+    const flushNow = flush.current;
     const onVisibility = () => {
-      if (document.visibilityState === "hidden") flush();
+      if (document.visibilityState === "hidden") flushNow();
     };
-    window.addEventListener("pagehide", flush);
+    window.addEventListener("pagehide", flushNow);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("pagehide", flushNow);
       document.removeEventListener("visibilitychange", onVisibility);
-      flush();
+      flushNow();
     };
   }, []);
 }
