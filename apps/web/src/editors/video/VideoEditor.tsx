@@ -380,17 +380,6 @@ function VideoWorkspace({
     setHistory((h) => commitVideoState(h, update(h.present)));
   }, []);
 
-  /** Seeks to the middle of the frame at `time` so the browser shows exactly that frame. */
-  const seek = useCallback(
-    (time: number) => {
-      const t = clamp(time, 0, duration);
-      const centered = Math.min(duration, (frameIndexAt(t, fps) + 0.5) / fps);
-      seekerRef.current?.seek(centered);
-      playhead.set(centered);
-    },
-    [duration, fps, playhead],
-  );
-
   /** Seeks to exactly `time`, for callers that already picked a time inside a kept frame. */
   const seekExact = useCallback(
     (time: number) => {
@@ -399,6 +388,12 @@ function VideoWorkspace({
       playhead.set(t);
     },
     [duration, playhead],
+  );
+
+  /** Seeks to the middle of the frame at `time` so the browser shows exactly that frame. */
+  const seek = useCallback(
+    (time: number) => seekExact(Math.min(duration, (frameIndexAt(time, fps) + 0.5) / fps)),
+    [duration, fps, seekExact],
   );
 
   // --- live audio: each clip's volume and mute, and the fades, follow the playhead -----------
