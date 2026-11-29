@@ -207,4 +207,4 @@ export type EditorStateValue = "idle" | "detecting" | "editing" | "exporting" | 
  * Starts the editor machine inside an Effect scope through `@xstate/effect`. The actor stops
  * when the surrounding scope closes. The browser shell can instead use XState's `createActor`.
  */
-export const makeEditorActor = createEffectActor(editorMachine);
+export const makeEditorActor = /* @__PURE__ */ createEffectActor(editorMachine);
