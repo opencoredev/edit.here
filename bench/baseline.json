@@ -1,0 +1,43 @@
+{
+  "bytes": 324506,
+  "files": {
+    "/assets/index-BaBUT-gs.js": 143922,
+    "/assets/rolldown-runtime-XKyaHtl9.js": 429,
+    "/assets/new-id-Dt-Utj7Y.js": 158780,
+    "/assets/index-B_OeX6cA.css": 21375
+  },
+  "results": {
+    "restoreImage": {
+      "instructions": 2447124811,
+      "checksum": 2408650960
+    },
+    "restoreVideo": {
+      "instructions": 1758348759,
+      "checksum": 3516906624
+    },
+    "hitTest": {
+      "instructions": 581228335,
+      "checksum": 3248874192
+    },
+    "history": {
+      "instructions": 771929619,
+      "checksum": 2644266032
+    },
+    "repaintRegion": {
+      "instructions": 1296113344,
+      "checksum": 3410495392
+    },
+    "keys": {
+      "instructions": 2443747239,
+      "checksum": 3946569840
+    },
+    "files": {
+      "instructions": 689608393,
+      "checksum": 353297888
+    },
+    "videoExport": {
+      "instructions": 1041554376,
+      "checksum": 1111634624
+    }
+  }
+}
