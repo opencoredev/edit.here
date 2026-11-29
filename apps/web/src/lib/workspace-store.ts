@@ -890,31 +890,25 @@ export function saveWorkspaceThumbnail(id: string, thumbnail: Promise<string | n
   }, undefined);
 }
 
-/** Makes `id` the project a reload reopens (it was just opened from Home). */
-export function setActivePointer(id: string): Promise<void> {
+/** Points this tab and the shared pointer at project `id`, or at Home for null. */
+function writeActivePointer(id: string | null): Promise<void> {
   writeTabPointer(id);
   return enqueue(async () => {
     const db = await openDatabase();
     if (db === null) return;
     const tx = db.transaction(POINTERS, "readwrite");
     const done = transactionDone(tx);
-    tx.objectStore(POINTERS).put(id, ACTIVE_POINTER);
+    if (id === null) tx.objectStore(POINTERS).delete(ACTIVE_POINTER);
+    else tx.objectStore(POINTERS).put(id, ACTIVE_POINTER);
     await done;
   }, undefined);
 }
 
+/** Makes `id` the project a reload reopens (it was just opened from Home). */
+export const setActivePointer = (id: string): Promise<void> => writeActivePointer(id);
+
 /** Goes Home: a reload opens the home page. Every project stays saved. */
-export function clearActivePointer(): Promise<void> {
-  writeTabPointer(null);
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return;
-    const tx = db.transaction(POINTERS, "readwrite");
-    const done = transactionDone(tx);
-    tx.objectStore(POINTERS).delete(ACTIVE_POINTER);
-    await done;
-  }, undefined);
-}
+export const clearActivePointer = (): Promise<void> => writeActivePointer(null);
 
 /** Forgets project `id`: its header, its bytes, and the pointer if it names it. */
 export function deleteWorkspaceById(id: string): Promise<void> {
