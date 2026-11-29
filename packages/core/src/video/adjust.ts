@@ -168,37 +168,31 @@ export type VideoAdjustTarget =
 type OverrideKey = "speed" | "volume" | "muted";
 
 function clearOverride(segment: VideoSegment, key: OverrideKey): VideoSegment {
-  switch (key) {
-    case "speed": {
-      const { speed: _speed, ...rest } = segment;
-      return rest;
-    }
-    case "volume": {
-      const { volume: _volume, ...rest } = segment;
-      return rest;
-    }
-    case "muted": {
-      const { muted: _muted, ...rest } = segment;
-      return rest;
-    }
-    default: {
-      const _exhaustive: never = key;
-      return _exhaustive;
-    }
-  }
+  const { [key]: _cleared, ...rest } = segment;
+  return rest;
 }
 
 /**
- * Sets `key` on the target segment. A value equal to the document's is stored as no override, so
- * the clip inherits again and shows no badge. Returns `state` unchanged when nothing moves.
+ * Sets `key` on `target`. On one clip, a value equal to the document's is stored as no override,
+ * so the clip inherits again and shows no badge. On "all", sets the document's `key` and clears
+ * that override from every segment. Returns `state` unchanged when nothing moves.
  */
-function setSegmentOverride<K extends OverrideKey>(
+function setOverride<K extends OverrideKey>(
   state: VideoDocumentState,
-  id: string,
+  target: VideoAdjustTarget,
   key: K,
   value: VideoDocumentState[K],
 ): VideoDocumentState {
-  const index = state.segments.findIndex((s) => s.id === id);
+  if (target.kind === "all") {
+    const overridden = state.segments.some((s) => s[key] !== undefined);
+    if (Object.is(state[key], value) && !overridden) return state;
+    return {
+      ...state,
+      [key]: value,
+      segments: overridden ? state.segments.map((s) => clearOverride(s, key)) : state.segments,
+    };
+  }
+  const index = state.segments.findIndex((s) => s.id === target.id);
   const segment = state.segments[index];
   if (segment === undefined) return state;
   const inherits = Object.is(value, state[key]);
@@ -211,30 +205,12 @@ function setSegmentOverride<K extends OverrideKey>(
   };
 }
 
-/** Sets the document's `key` and clears that override from every segment. */
-function setOverrideForAll<K extends OverrideKey>(
-  state: VideoDocumentState,
-  key: K,
-  value: VideoDocumentState[K],
-): VideoDocumentState {
-  const overridden = state.segments.some((s) => s[key] !== undefined);
-  if (Object.is(state[key], value) && !overridden) return state;
-  return {
-    ...state,
-    [key]: value,
-    segments: overridden ? state.segments.map((s) => clearOverride(s, key)) : state.segments,
-  };
-}
-
 export function setSegmentSpeed(
   state: VideoDocumentState,
   target: VideoAdjustTarget,
   speed: number,
 ): VideoDocumentState {
-  const next = clampVideoSpeed(speed);
-  return target.kind === "all"
-    ? setOverrideForAll(state, "speed", next)
-    : setSegmentOverride(state, target.id, "speed", next);
+  return setOverride(state, target, "speed", clampVideoSpeed(speed));
 }
 
 export function setSegmentVolume(
@@ -242,10 +218,7 @@ export function setSegmentVolume(
   target: VideoAdjustTarget,
   volume: number,
 ): VideoDocumentState {
-  const next = clampVideoVolume(volume);
-  return target.kind === "all"
-    ? setOverrideForAll(state, "volume", next)
-    : setSegmentOverride(state, target.id, "volume", next);
+  return setOverride(state, target, "volume", clampVideoVolume(volume));
 }
 
 export function setSegmentMuted(
@@ -253,9 +226,7 @@ export function setSegmentMuted(
   target: VideoAdjustTarget,
   muted: boolean,
 ): VideoDocumentState {
-  return target.kind === "all"
-    ? setOverrideForAll(state, "muted", muted)
-    : setSegmentOverride(state, target.id, "muted", muted);
+  return setOverride(state, target, "muted", muted);
 }
 
 /**
