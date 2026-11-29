@@ -683,7 +683,7 @@ function ImageWorkspace({
   // --- keyboard -----------------------------------------------------------------------------
   // Enter finishes the crop; `finishCrop` is defined with the crop target below.
   const finishCropRef = useRef<() => void>(() => undefined);
-  const keyHandlers = useRef({
+  const handlers = {
     setTool,
     rotate,
     flip,
@@ -697,23 +697,10 @@ function ImageWorkspace({
     selectRedaction,
     selectAnnotation,
     present,
-  });
+  };
+  const keyHandlers = useRef(handlers);
   useLayoutEffect(() => {
-    keyHandlers.current = {
-      setTool,
-      rotate,
-      flip,
-      reset,
-      toggleTransparent,
-      deleteSelected,
-      duplicateSelected,
-      bringForward,
-      sendBackward,
-      nudge,
-      selectRedaction,
-      selectAnnotation,
-      present,
-    };
+    keyHandlers.current = handlers;
   });
 
   useEffect(() => {
