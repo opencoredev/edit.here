@@ -272,16 +272,6 @@ type RedactedBuffer = {
   holds: RedactedContent | null;
 };
 
-function holdsExactly(buffer: RedactedBuffer, content: RedactedContent): boolean {
-  const { holds } = buffer;
-  return (
-    holds !== null &&
-    holds.source === content.source &&
-    holds.baseKey === content.baseKey &&
-    planRedactionRepaint({ previous: holds.boxes, next: content.boxes }).kind === "none"
-  );
-}
-
 /**
  * Each placed box's footprint on a composition of `layout`, as `createRedactedCanvasCache`
  * records them: equal lists mean equal redacted pixels.
@@ -380,7 +370,12 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
         last = base;
         return base;
       }
-      const ready = buffers.find((b) => holdsExactly(b, content));
+      // What it takes to bring a canvas holding `holds` to `content`.
+      const planFrom = (holds: RedactedContent | null): RedactionRepaintPlan =>
+        holds === null || holds.source !== content.source || holds.baseKey !== content.baseKey
+          ? { kind: "full" }
+          : planRedactionRepaint({ previous: holds.boxes, next: content.boxes });
+      const ready = buffers.find((b) => planFrom(b.holds).kind === "none");
       if (ready !== undefined) {
         last = ready.canvas;
         return ready.canvas;
@@ -392,12 +387,7 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
         buffers.push(target);
       }
       const ctx = context2d(target.canvas);
-      const plan: RedactionRepaintPlan =
-        target.holds === null ||
-        target.holds.source !== content.source ||
-        target.holds.baseKey !== content.baseKey
-          ? { kind: "full" }
-          : planRedactionRepaint({ previous: target.holds.boxes, next: content.boxes });
+      const plan = planFrom(target.holds);
       switch (plan.kind) {
         case "none":
           break;
