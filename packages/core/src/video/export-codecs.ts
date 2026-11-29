@@ -5,7 +5,10 @@
 import type { VideoExportFormat } from "../types";
 import type { ExportRange } from "./timeline";
 
-/** Video codecs the exporter encodes to, per container, in order of preference. */
+/**
+ * Video codecs the exporter encodes to, per container, in order of preference. These are also
+ * the source codecs whose packets the container can take as they are.
+ */
 export type ExportVideoCodec = "avc" | "vp9" | "vp8" | "av1";
 
 /** Audio codec the exporter encodes to: AAC for MP4 (what QuickTime plays), Opus for WebM. */
@@ -14,12 +17,6 @@ export type ExportAudioCodec = "aac" | "opus";
 const VIDEO_ENCODE_ORDER: Readonly<Record<VideoExportFormat, readonly ExportVideoCodec[]>> = {
   mp4: ["avc"],
   webm: ["vp9", "vp8", "av1"],
-};
-
-/** Source video codecs whose packets each container can take as they are. */
-const COPYABLE_VIDEO: Readonly<Record<VideoExportFormat, ReadonlySet<string>>> = {
-  mp4: new Set(["avc"]),
-  webm: new Set(["vp9", "vp8", "av1"]),
 };
 
 /**
@@ -70,7 +67,7 @@ export function canCopyVideoCodec(args: {
   readonly format: VideoExportFormat;
   readonly sourceCodec: string | null;
 }): boolean {
-  return args.sourceCodec !== null && COPYABLE_VIDEO[args.format].has(args.sourceCodec);
+  return VIDEO_ENCODE_ORDER[args.format].some((codec) => codec === args.sourceCodec);
 }
 
 export type VideoEncoderChoice =
