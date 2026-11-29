@@ -47,13 +47,7 @@ type Gesture =
       readonly points: NormalizedPoint[];
     }
   | {
-      readonly kind: "arrow";
-      readonly pointerId: number;
-      readonly id: string;
-      readonly from: NormalizedPoint;
-    }
-  | {
-      readonly kind: "rectangle";
+      readonly kind: "arrow" | "rectangle";
       readonly pointerId: number;
       readonly id: string;
       readonly from: NormalizedPoint;
@@ -305,8 +299,8 @@ export function AnnotationOverlay({
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || textEdit !== null) return;
     const point = toView(event);
+    event.preventDefault();
     if (tool === "text") {
-      event.preventDefault();
       const hit = hitAt(base, point);
       if (hit !== null && hit.kind === "text") {
         editExistingText(hit);
@@ -316,7 +310,6 @@ export function AnnotationOverlay({
       openText({ id: randomId(), topLeft: point, value: "", existing: null });
       return;
     }
-    event.preventDefault();
     captureRef.current?.setPointerCapture(event.pointerId);
     draftRef.current = null;
     const id = randomId();
@@ -349,10 +342,8 @@ export function AnnotationOverlay({
         };
         return;
       case "arrow":
-        gestureRef.current = { kind: "arrow", pointerId: event.pointerId, id, from: point };
-        return;
       case "rectangle":
-        gestureRef.current = { kind: "rectangle", pointerId: event.pointerId, id, from: point };
+        gestureRef.current = { kind: tool, pointerId: event.pointerId, id, from: point };
         return;
       default: {
         const _exhaustive: never = tool;
