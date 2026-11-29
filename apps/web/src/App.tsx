@@ -539,27 +539,22 @@ export function App() {
 
   // --- global keyboard, paste and drag ------------------------------------------------------
   // Listeners read the latest values through a ref so they subscribe once.
-  const latest = useRef({
+  const listenerState = {
     actions,
-    keybindsOpen,
+    sheetOpen: keybindsOpen,
     kind: session?.kind ?? null,
-    runExport,
-    runCopy,
-  });
+    exportNow: runExport,
+    copyNow: runCopy,
+  };
+  const latest = useRef(listenerState);
   useLayoutEffect(() => {
-    latest.current = { actions, keybindsOpen, kind: session?.kind ?? null, runExport, runCopy };
+    latest.current = listenerState;
   });
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || isEditableTarget(event.target)) return;
-      const {
-        actions: current,
-        keybindsOpen: sheetOpen,
-        kind,
-        runExport: exportNow,
-        runCopy: copyNow,
-      } = latest.current;
+      const { actions: current, sheetOpen, kind, exportNow, copyNow } = latest.current;
       const action = matchKeybind(event, kind);
       switch (action) {
         case "global.help":
