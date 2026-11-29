@@ -73,7 +73,10 @@ async function precache() {
   const files = await Promise.all(
     PRECACHE.map(async ([url, digest]) => {
       const response = await fetch(new Request(url, { cache: "no-cache" }));
-      if (!response.ok || response.redirected) throw new Error("Could not precache " + url);
+      // Hosts may redirect to their canonical form (Cloudflare adds a folder's trailing slash);
+      // the digest proves the bytes, and the copy is stored under this build's URL.
+      const sameOrigin = new URL(response.url).origin === self.location.origin;
+      if (!response.ok || !sameOrigin) throw new Error("Could not precache " + url);
       const body = await response.arrayBuffer();
       const actual = [...new Uint8Array(await crypto.subtle.digest("SHA-256", body))]
         .map((byte) => byte.toString(16).padStart(2, "0"))

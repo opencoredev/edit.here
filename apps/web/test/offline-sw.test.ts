@@ -159,6 +159,18 @@ function streamed(
 }
 
 /**
+ * Where Cloudflare's `auto-trailing-slash` asset handling redirects a path: a folder gains its
+ * trailing slash, and `.html` files drop the extension (`/404.html` to `/404`, an index to its folder).
+ */
+function trailingSlashHost(pathname: string, site: ReadonlyMap<string, SiteFile>): string {
+  if (pathname.endsWith("/index.html")) return pathname.slice(0, -"index.html".length);
+  if (pathname.endsWith(".html")) return pathname.slice(0, -".html".length);
+  const isFolder =
+    pathname !== "/" && site.has(`${pathname.slice(1).replace(/\/$/, "")}/index.html`);
+  return isFolder && !pathname.endsWith("/") ? `${pathname}/` : pathname;
+}
+
+/**
  * The origin as Vercel's static hosting answers it: folder indexes, vercel.json redirects,
  * 404.html. Like a browser, it has a few connections, and a response keeps one until its body is
  * read, so a worker that holds bodies while it waits for more responses hangs here too.
@@ -169,6 +181,8 @@ const network = {
   requests: [] as WorkerRequest[],
   open: 0,
   waiting: [] as (() => void)[],
+  /** Answer like Cloudflare's `auto-trailing-slash` assets instead of Vercel. */
+  trailingSlashes: false,
 
   async connect(): Promise<() => void> {
     while (this.open >= CONNECTIONS) {
@@ -189,7 +203,6 @@ const network = {
     this.requests.push(request);
     if (!this.online) throw new TypeError("Failed to fetch");
     let url = new URL(request.url);
-    let redirected = false;
     const redirect = redirects.find((rule) => rule.source === url.pathname);
     if (redirect !== undefined) {
       if (request.mode === "navigate") {
@@ -199,19 +212,24 @@ const network = {
         });
       }
       url = new URL(redirect.destination, ORIGIN);
-      redirected = true;
     }
+    if (this.trailingSlashes) url = new URL(trailingSlashHost(url.pathname, this.site), ORIGIN);
     const release = await this.connect();
-    const name = url.pathname.slice(1);
+    const name = url.pathname.slice(1).replace(/(^|\/)$/, "$1index.html");
     const file =
-      this.site.get(name) ?? this.site.get(name === "" ? "index.html" : `${name}/index.html`);
+      this.site.get(name) ??
+      this.site.get(`${name}/index.html`) ??
+      (this.trailingSlashes ? this.site.get(`${name}.html`) : undefined);
     const response =
       file === undefined
         ? new Response(streamed(bytes(this.site.get("404.html")?.content ?? ""), release), {
             status: 404,
           })
         : new Response(streamed(bytes(file.content), release), { status: 200 });
-    if (redirected) Object.defineProperty(response, "redirected", { value: true });
+    Object.defineProperty(response, "url", { value: url.href });
+    if (url.href !== new URL(request.url).href) {
+      Object.defineProperty(response, "redirected", { value: true });
+    }
     return response;
   },
 
@@ -219,6 +237,7 @@ const network = {
     this.site = new Map(files.map((file) => [file.name, file]));
     this.open = 0;
     this.waiting = [];
+    this.trailingSlashes = false;
   },
 };
 
@@ -412,6 +431,25 @@ describe("offline service worker", () => {
     const css = await worker.fetch(subresource(stylesheet ?? ""));
     expect(await textOf(css)).toBe(
       text(site.find((file) => file.name === "pages.css")?.content ?? "x"),
+    );
+  });
+
+  it("installs on a host that redirects to its canonical paths, as Cloudflare does", async () => {
+    const caches = new FakeCaches();
+    network.online = true;
+    network.serve(site);
+    network.trailingSlashes = true;
+    network.requests = [];
+    const worker = startWorker(site, caches);
+    await worker.lifecycle("install");
+    await worker.lifecycle("activate");
+    expect(caches.stores.get(worker.cacheName)?.size).toBe(site.length);
+    network.online = false;
+    expect(await textOf(await worker.fetch(navigate("/pixelate-image")))).toBe(
+      fileOf(site, "pixelate-image/index.html"),
+    );
+    expect(await textOf(await worker.fetch(navigate("/no-such-page")))).toBe(
+      fileOf(site, "404.html"),
     );
   });
 
