@@ -1,12 +1,12 @@
 /*
  * Layer order: Tailwind theme/base first, then Graphical's component styles and zriz's cropper
- * styles in `components`, then Tailwind utilities so app layout utilities can still win.
+ * styles in `components`, then Tailwind utilities so app layout utilities can still win. The
+ * cropper styles (`components.zriz`) load with the image editor chunk (`CropStage.tsx`).
  */
 @layer theme, base, components, utilities;
 
 @import "tailwindcss";
 @import "../components/graphical/styles.css" layer(components);
-@import "@zriz/react/styles.css";
 
 /* ---------------------------------------------------------------------------
  * Fonts (self-hosted, OFL; licenses in /public/fonts).
