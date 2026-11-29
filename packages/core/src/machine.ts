@@ -1,7 +1,7 @@
-import { Effect } from "effect";
 import { createEffectActor } from "@xstate/effect";
 import { createAsyncLogic, setup, types } from "xstate";
-import { detectMediaKind } from "./file-detect";
+import { UnsupportedFileError } from "./errors";
+import { detectMediaKindSync } from "./file-detect";
 import type { FileLike, LoadedMediaMeta, MediaKind, ToastMessage, ToastTone } from "./types";
 
 /** How long a toast stays visible before the machine dismisses it (ms). */
@@ -12,17 +12,19 @@ export type DetectFileResult =
   | { readonly kind: "unsupported"; readonly message: string };
 
 /**
- * Runs the Effect detection program and folds its typed failure into a result value, so
- * the promise never rejects for an unsupported file.
+ * Detects the file's kind and folds an unsupported file into a result value, so the promise
+ * never rejects for one. Detection is synchronous; it resolves on a microtask, without starting
+ * an Effect runtime on Home.
  */
 export function runDetectFileEffect(file: FileLike): Promise<DetectFileResult> {
-  return Effect.runPromise(
-    detectMediaKind(file).pipe(
-      Effect.match({
-        onFailure: (error): DetectFileResult => ({ kind: "unsupported", message: error.message }),
-        onSuccess: (mediaKind): DetectFileResult => ({ kind: "supported", mediaKind }),
-      }),
-    ),
+  const mediaKind = detectMediaKindSync(file);
+  return Promise.resolve(
+    mediaKind === null
+      ? {
+          kind: "unsupported",
+          message: new UnsupportedFileError({ fileName: file.name, mimeType: file.type }).message,
+        }
+      : { kind: "supported", mediaKind },
   );
 }
 
