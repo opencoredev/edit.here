@@ -88,18 +88,15 @@ type Retime = {
   readonly trimStart: number;
 };
 
-function outputSize(args: ExportArgs): { width: number; height: number } {
-  return args.plan.kind === "reencode"
-    ? { width: args.plan.outputWidth, height: args.plan.outputHeight }
-    : { width: args.width, height: args.height };
-}
-
 /**
  * The codec `chooseVideoEncoder` would pick, as a set: candidates are asked in preference order
  * and the first that works wins, so later ones (each a slow browser check) are never asked.
  */
 async function encodableVideoCodecs(args: ExportArgs): Promise<ReadonlySet<ExportVideoCodec>> {
-  const size = outputSize(args);
+  const size =
+    args.plan.kind === "reencode"
+      ? { width: args.plan.outputWidth, height: args.plan.outputHeight }
+      : { width: args.width, height: args.height };
   const first = await firstSupported(videoEncodeCandidates(args.plan.format), (codec) =>
     canEncodeVideo(codec, size),
   );
