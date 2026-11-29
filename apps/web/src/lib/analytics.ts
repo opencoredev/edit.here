@@ -145,16 +145,14 @@ export function normalizeExportFormat(id: unknown): ExportFormat | undefined {
   return typeof id === "string" ? EXPORT_FORMAT_IDS.get(id) : undefined;
 }
 
-const exportFormat: Field<ExportFormat> = (value) => normalizeExportFormat(value);
-
 /**
  * Every event and the only properties it may carry. `trackEvent` builds a fresh object from these
  * keys alone and drops the event if any value fails its check, so extra properties never pass.
  */
 const EVENT_SCHEMA = {
   editor_opened: { kind: oneOf(MEDIA_KINDS), source: oneOf(OPEN_SOURCES) },
-  export_completed: { kind: oneOf(MEDIA_KINDS), format: exportFormat },
-  export_failed: { kind: oneOf(MEDIA_KINDS), format: exportFormat },
+  export_completed: { kind: oneOf(MEDIA_KINDS), format: normalizeExportFormat },
+  export_failed: { kind: oneOf(MEDIA_KINDS), format: normalizeExportFormat },
   image_copied: { kind: oneOf(MEDIA_KINDS) },
   tool_used: { kind: oneOf(MEDIA_KINDS), tool: oneOf(TOOLS) },
   app_started: { display: oneOf(DISPLAY_MODES), network: oneOf(NETWORK_STATES) },
@@ -184,7 +182,6 @@ export type OpenSource = (typeof OPEN_SOURCES)[number];
 export type StarPromptPlacement = (typeof PLACEMENTS)[number];
 export type ErrorSource = (typeof ERROR_SOURCES)[number];
 export type ErrorContext = { readonly source: ErrorSource };
-export type ToolName = (typeof TOOLS)[number];
 
 /** Events sent at most once per page load and set of properties (a tool picked again is not new). */
 const ONCE_PER_PAGE: ReadonlySet<AnalyticsEventName> = new Set(["tool_used", "app_started"]);
@@ -323,16 +320,9 @@ export function errorProperties(
   error: unknown,
   context: ErrorContext,
 ): AnalyticsEvents["js_error"] {
-  if (error instanceof Error) {
-    return {
-      source: context.source,
-      name: safeErrorName(error.name),
-      code: classifyError(error, context.source),
-    };
-  }
   return {
     source: context.source,
-    name: "Error",
+    name: safeErrorName(error instanceof Error ? error.name : undefined),
     code: classifyError(error, context.source),
   };
 }
@@ -633,43 +623,39 @@ export function createAnalytics<E extends ScriptLike>(env: AnalyticsEnv<E>): Ana
 
 // --- the app's instance -------------------------------------------------------------------
 
-/** Databuddy's client id, inlined at build time; "" on every build but production's. */
-const CLIENT_ID: string = import.meta.env.VITE_DATABUDDY_CLIENT_ID?.trim() ?? "";
+/** Databuddy's client id, inlined at build time, also used for flag evaluation; "" on every build but production's. */
+export const DATABUDDY_CLIENT_ID: string = import.meta.env.VITE_DATABUDDY_CLIENT_ID?.trim() ?? "";
 
 let instance: Analytics = DISABLED;
 let started = false;
 
-/** Whether this runs in a browser page (not SSR, a worker or Node). */
-function hasBrowserGlobals(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof document !== "undefined" &&
-    typeof navigator !== "undefined"
-  );
-}
-
-/** Starts analytics for this page. Call once, before rendering; later calls change nothing. */
+/**
+ * Starts analytics for this page. Call once, before rendering; later calls change nothing. With
+ * no `env`, it needs a browser page (not SSR, a worker or Node).
+ */
 export function initAnalytics<E extends ScriptLike>(env?: AnalyticsEnv<E>): Analytics {
   if (started) return instance;
-  if (env === undefined) {
-    if (!hasBrowserGlobals()) return DISABLED;
-    started = true;
-    instance = createAnalytics<HTMLScriptElement>({
-      clientId: CLIENT_ID,
-      production: import.meta.env.PROD,
-      window,
-      navigator,
-      document,
-    });
-    return instance;
+  if (
+    env === undefined &&
+    (typeof window === "undefined" ||
+      typeof document === "undefined" ||
+      typeof navigator === "undefined")
+  ) {
+    return DISABLED;
   }
   started = true;
-  instance = createAnalytics(env);
+  instance =
+    env === undefined
+      ? createAnalytics<HTMLScriptElement>({
+          clientId: DATABUDDY_CLIENT_ID,
+          production: import.meta.env.PROD,
+          window,
+          navigator,
+          document,
+        })
+      : createAnalytics(env);
   return instance;
 }
-
-/** Databuddy's client id for flag evaluation; "" off production. */
-export const DATABUDDY_CLIENT_ID = CLIENT_ID;
 
 /** Whether this page loaded databuddy.js; flags are only evaluated then. */
 export function analyticsEnabled(): boolean {
@@ -687,18 +673,11 @@ export function trackEvent<N extends AnalyticsEventName>(
   name: N,
   properties: AnalyticsEvents[N],
 ): void {
-  try {
-    instance.trackEvent(name, properties);
-  } catch {
-    // Analytics never changes the page.
-  }
+  // Never throws: every Analytics instance catches inside its own helpers.
+  instance.trackEvent(name, properties);
 }
 
 /** Reports a caught error without file names, paths or contents. Never throws. */
 export function reportError(error: unknown, context?: ErrorContext): void {
-  try {
-    instance.reportError(error, context);
-  } catch {
-    // Analytics never changes the page.
-  }
+  instance.reportError(error, context);
 }
