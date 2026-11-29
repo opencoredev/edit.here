@@ -421,14 +421,13 @@ function browserView(env: AnalyticsEnv<ScriptLike>): BrowserView {
   };
 }
 
-/** `window.databuddy.track`, once databuddy.js has defined it. */
-function databuddyTrack(win: AnalyticsWindow) {
+/** `window.databuddy[name]`, once databuddy.js has defined it. */
+function trackerMethod(win: AnalyticsWindow, name: "track" | "getTrackingIds") {
   const tracker = win.databuddy;
   if (typeof tracker !== "object" || tracker === null) return undefined;
-  const method: unknown = Reflect.get(tracker, "track");
+  const method: unknown = Reflect.get(tracker, name);
   return typeof method === "function"
-    ? (name: string, properties: Record<string, string>): unknown =>
-        Reflect.apply(method, tracker, [name, properties])
+    ? (...args: unknown[]): unknown => Reflect.apply(method, tracker, args)
     : undefined;
 }
 
@@ -437,13 +436,8 @@ function trackingIds(win: AnalyticsWindow): {
   readonly anonId: string | null;
   readonly sessionId: string | null;
 } {
-  const tracker = win.databuddy;
-  const none = { anonId: null, sessionId: null };
-  if (typeof tracker !== "object" || tracker === null) return none;
-  const method: unknown = Reflect.get(tracker, "getTrackingIds");
-  if (typeof method !== "function") return none;
-  const ids: unknown = Reflect.apply(method, tracker, []);
-  if (typeof ids !== "object" || ids === null) return none;
+  const ids: unknown = trackerMethod(win, "getTrackingIds")?.();
+  if (typeof ids !== "object" || ids === null) return { anonId: null, sessionId: null };
   const anonId: unknown = Reflect.get(ids, "anonId");
   const sessionId: unknown = Reflect.get(ids, "sessionId");
   return {
@@ -529,7 +523,7 @@ export function createAnalytics<E extends ScriptLike>(env: AnalyticsEnv<E>): Ana
 
     /** Runs `run` now if databuddy.js is ready, else once it loads. */
     const whenReady = (run: () => void) => {
-      if (databuddyTrack(win) !== undefined) {
+      if (trackerMethod(win, "track") !== undefined) {
         flush();
         run();
         return;
@@ -546,7 +540,7 @@ export function createAnalytics<E extends ScriptLike>(env: AnalyticsEnv<E>): Ana
         if (sentOnce.has(key)) return;
         sentOnce.add(key);
       }
-      whenReady(() => databuddyTrack(win)?.(name, picked));
+      whenReady(() => trackerMethod(win, "track")?.(name, picked));
     };
 
     /** Also files the error in Databuddy's error tracking, as a row built only from the codes. */
