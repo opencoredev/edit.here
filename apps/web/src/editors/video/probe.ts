@@ -52,14 +52,6 @@ const CODEC_NAMES: Readonly<Record<VideoCodec, string>> = {
   prores: "ProRes",
 };
 
-function codecName(codec: VideoCodec | null): string {
-  return codec === null ? "this" : CODEC_NAMES[codec];
-}
-
-function messageOf(cause: unknown): string {
-  return cause instanceof Error && cause.message !== "" ? cause.message : String(cause);
-}
-
 export async function probeVideo(file: File): Promise<ProbeResult> {
   // WebCodecs exists only in secure contexts, so on a plain-http address every codec looks
   // unsupported. Say what's actually wrong.
@@ -70,23 +62,18 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
     };
   }
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const unsupported = (message: string): ProbeResult => {
+    input.dispose();
+    return { kind: "unsupported", message };
+  };
   try {
-    if (!(await input.canRead())) {
-      input.dispose();
-      return { kind: "unsupported", message: "This video container isn't supported." };
-    }
+    if (!(await input.canRead())) return unsupported("This video container isn't supported.");
     const videoTrack = await input.getPrimaryVideoTrack();
-    if (videoTrack === null) {
-      input.dispose();
-      return { kind: "unsupported", message: "This file has no video track." };
-    }
+    if (videoTrack === null) return unsupported("This file has no video track.");
     const videoCodec = await videoTrack.getCodec();
     if (!(await videoTrack.canDecode())) {
-      input.dispose();
-      return {
-        kind: "unsupported",
-        message: `This browser can't decode ${codecName(videoCodec)} video.`,
-      };
+      const name = videoCodec === null ? "this" : CODEC_NAMES[videoCodec];
+      return unsupported(`This browser can't decode ${name} video.`);
     }
     const audio = await input.getPrimaryAudioTrack();
     const sourceAudio: SourceAudioTrack =
@@ -99,8 +86,7 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
       videoTrack.computePacketStats(120),
     ]);
     if (!Number.isFinite(duration) || duration <= 0) {
-      input.dispose();
-      return { kind: "unsupported", message: "This video has no playable frames." };
+      return unsupported("This video has no playable frames.");
     }
     // Each encoder check costs tens of milliseconds, so ask only what the default depends on.
     const defaultExportFormat = await resolveDefaultVideoExportFormat({
@@ -129,7 +115,7 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
       },
     };
   } catch (cause) {
-    input.dispose();
-    return { kind: "unsupported", message: `Couldn't read this video: ${messageOf(cause)}` };
+    const reason = cause instanceof Error && cause.message !== "" ? cause.message : String(cause);
+    return unsupported(`Couldn't read this video: ${reason}`);
   }
 }
