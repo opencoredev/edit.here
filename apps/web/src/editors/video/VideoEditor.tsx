@@ -791,17 +791,16 @@ function VideoWorkspace({
   );
   const undoable = canUndo(history);
   const redoable = canRedo(history);
-  const setFormat = commands.setFormat;
   const exportFormats = useMemo(
     () => ({
       options: VIDEO_FORMATS.map((format) => ({ id: format, label: FORMAT_LABELS[format] })),
       selected: doc.exportFormat,
       onSelect: (id: string) => {
         const format = VIDEO_FORMATS.find((f) => f === id);
-        if (format !== undefined) setFormat(format);
+        if (format !== undefined) commands.setFormat(format);
       },
     }),
-    [doc.exportFormat, setFormat],
+    [doc.exportFormat, commands],
   );
   useEffect(() => {
     const actions: EditorToolbarActions = {
@@ -911,15 +910,11 @@ function VideoWorkspace({
   const shownVolume =
     draftVolume?.value ??
     (scopedSegment === undefined ? doc.volume : effectiveSegmentVolume(scopedSegment, doc));
-  const clipsDiffer = (key: "speed" | "volume" | "muted") =>
-    scope === "all" && doc.segments.some((s) => s[key] !== undefined);
   const adjustedClips = doc.segments.filter((s) => !s.deleted && hasSegmentOverrides(s)).length;
   const clipLabel = `Clip ${activeIndex + 1}`;
 
   // The dock and transport skip re-rendering on drags (trim, volume) that don't change them.
   const allMuted = allClipsMuted(doc);
-  const segments = doc.segments;
-  const tool = doc.tool;
   const bar = useMemo(() => {
     const toolButton = (args: {
       tool: Exclude<VideoTool, "none">;
@@ -928,7 +923,7 @@ function VideoWorkspace({
       mobileLabel: string;
       icon: IconSvgElement;
     }) => {
-      const open = tool === args.tool;
+      const open = doc.tool === args.tool;
       return (
         <HintButton
           label={open ? `Close ${args.label.toLowerCase()}` : args.label}
@@ -956,7 +951,7 @@ function VideoWorkspace({
         />
         <CutButton
           store={playhead}
-          segments={segments}
+          segments={doc.segments}
           platform={platform}
           disabled={exporting}
           onClick={commands.cut}
@@ -992,7 +987,7 @@ function VideoWorkspace({
         })}
       </DockBar>
     );
-  }, [platform, exporting, commands, playhead, segments, tool, allMuted]);
+  }, [platform, exporting, commands, playhead, doc.segments, doc.tool, allMuted]);
 
   const doneButton = (
     <HintButton
@@ -1145,7 +1140,11 @@ function VideoWorkspace({
         <PhoneScroller>
           <Segmented
             label={scope === "clip" ? `${clipLabel} speed` : "Playback speed"}
-            value={clipsDiffer("speed") ? MIXED : String(shownSpeed)}
+            value={
+              scope === "all" && doc.segments.some((s) => s.speed !== undefined)
+                ? MIXED
+                : String(shownSpeed)
+            }
             options={SPEED_OPTIONS}
             isValue={isSpeedOption}
             onChange={(value) => commands.setSpeed(Number(value))}
@@ -1185,21 +1184,20 @@ function VideoWorkspace({
     </div>
   );
 
-  const mutePressed = shownMuted;
   const audioTray = hasAudio ? (
     <TrayRow>
       {scopeSwitch}
       <PhoneScroller>
         <div className="flex items-center gap-3 max-sm:gap-2">
           <HintButton
-            label={mutePressed ? "Unmute" : "Mute"}
+            label={shownMuted ? "Unmute" : "Mute"}
             showLabel
             labelClassName="max-sm:hidden"
-            icon={<Icon icon={mutePressed ? VolumeOffIcon : VolumeHighIcon} className="size-4" />}
+            icon={<Icon icon={shownMuted ? VolumeOffIcon : VolumeHighIcon} className="size-4" />}
             combo={comboFor("video.mute")}
             platform={platform}
-            pressed={mutePressed}
-            variant={mutePressed ? "secondary" : "ghost"}
+            pressed={shownMuted}
+            variant={shownMuted ? "secondary" : "ghost"}
             disabled={exporting}
             onClick={commands.toggleMute}
           />
