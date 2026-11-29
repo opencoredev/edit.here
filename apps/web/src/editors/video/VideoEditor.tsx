@@ -836,44 +836,26 @@ function VideoWorkspace({
       event.preventDefault();
       const repeatable = action === "video.stepBack" || action === "video.stepForward";
       if (busy || (event.repeat && !repeatable)) return;
-      switch (action) {
-        case "video.playPause":
-          return c.togglePlay();
-        case "video.split":
-          return c.split();
-        case "video.cutSegment":
-          return c.cut();
-        case "video.trimTool":
-          return c.toggleTool("trim");
-        case "video.inPoint":
-          return c.inPoint();
-        case "video.outPoint":
-          return c.outPoint();
-        case "video.cropToggle":
-          return c.toggleTool("crop");
-        case "video.speedTool":
-          return c.toggleTool("speed");
-        case "video.audioTool":
-          return c.toggleTool("audio");
-        case "video.mute":
-          return c.toggleMute();
-        case "video.rotate":
-          return c.rotate();
-        case "video.flip":
-          return c.flip();
-        case "video.shuttleBack":
-          return c.shuttle("j");
-        case "video.shuttlePause":
-          return c.shuttle("k");
-        case "video.shuttleForward":
-          return c.shuttle("l");
-        case "video.stepBack":
-          return c.step(-1);
-        case "video.stepForward":
-          return c.step(1);
-        default:
-          return;
-      }
+      const run: Partial<Record<KeybindAction, () => void>> = {
+        "video.playPause": c.togglePlay,
+        "video.split": c.split,
+        "video.cutSegment": c.cut,
+        "video.trimTool": () => c.toggleTool("trim"),
+        "video.inPoint": c.inPoint,
+        "video.outPoint": c.outPoint,
+        "video.cropToggle": () => c.toggleTool("crop"),
+        "video.speedTool": () => c.toggleTool("speed"),
+        "video.audioTool": () => c.toggleTool("audio"),
+        "video.mute": c.toggleMute,
+        "video.rotate": c.rotate,
+        "video.flip": c.flip,
+        "video.shuttleBack": () => c.shuttle("j"),
+        "video.shuttlePause": () => c.shuttle("k"),
+        "video.shuttleForward": () => c.shuttle("l"),
+        "video.stepBack": () => c.step(-1),
+        "video.stepForward": () => c.step(1),
+      };
+      run[action]?.();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
