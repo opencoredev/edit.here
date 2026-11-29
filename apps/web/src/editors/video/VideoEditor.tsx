@@ -338,7 +338,6 @@ function VideoWorkspace({
   const fitWidth = Math.min(stage.width, stage.height * previewAspect);
   const box = { width: Math.floor(fitWidth), height: Math.floor(fitWidth / previewAspect) };
   const exporting = exportProgress !== null;
-  const hasAudio = probe.sourceAudio !== null;
 
   const docRef = useRef(doc);
 
@@ -913,14 +912,14 @@ function VideoWorkspace({
       tool: Exclude<VideoTool, "none">;
       action: KeybindAction;
       label: string;
-      mobileLabel: string;
+      mobileLabel?: string;
       icon: IconSvgElement;
     }) => {
       const open = doc.tool === args.tool;
       return (
         <HintButton
           label={open ? `Close ${args.label.toLowerCase()}` : args.label}
-          mobileLabel={args.mobileLabel}
+          mobileLabel={args.mobileLabel ?? args.label}
           icon={<Icon icon={args.icon} className="size-4" />}
           {...numberedHint(args.action)}
           platform={platform}
@@ -954,7 +953,6 @@ function VideoWorkspace({
           tool: "trim",
           action: "video.trimTool",
           label: "Trim",
-          mobileLabel: "Trim",
           icon: SecondBracketIcon,
         })}
         {toolButton({
@@ -968,7 +966,6 @@ function VideoWorkspace({
           tool: "speed",
           action: "video.speedTool",
           label: "Speed",
-          mobileLabel: "Speed",
           icon: GaugeIcon,
         })}
         {toolButton({
@@ -1177,60 +1174,61 @@ function VideoWorkspace({
     </div>
   );
 
-  const audioTray = hasAudio ? (
-    <TrayRow>
-      {scopeSwitch}
-      <PhoneScroller>
-        <div className="flex items-center gap-3 max-sm:gap-2">
-          <HintButton
-            label={shownMuted ? "Unmute" : "Mute"}
-            showLabel
-            labelClassName="max-sm:hidden"
-            icon={<Icon icon={shownMuted ? VolumeOffIcon : VolumeHighIcon} className="size-4" />}
-            combo={comboFor("video.mute")}
-            platform={platform}
-            pressed={shownMuted}
-            variant={shownMuted ? "secondary" : "ghost"}
-            disabled={exporting}
-            onClick={commands.toggleMute}
-          />
-          <InlineSlider
-            label={scope === "clip" ? `${clipLabel} volume` : "Volume"}
-            value={Math.round(shownVolume * 100)}
-            min={0}
-            max={200}
-            unit="%"
-            className="w-52 shrink-0 max-sm:w-36"
-            labelClassName="min-w-0! text-xs! font-normal! text-ink-muted! max-sm:sr-only"
-            onChange={(percent) =>
-              setDraftVolume((draft) => ({
-                value: percent / 100,
-                // Keep the clip the drag started on even if the playhead moves meanwhile.
-                target: draft?.target ?? adjustTargetRef.current,
-              }))
-            }
-            onCommit={(percent) => {
-              const target = draftVolume?.target ?? adjustTargetRef.current;
-              setDraftVolume(null);
-              commit((s) => setSegmentVolume(s, target, percent / 100));
-            }}
-          />
-          <DockDivider className="max-sm:hidden" />
-          {fadeControl("in")}
-          {fadeControl("out")}
-        </div>
-      </PhoneScroller>
-      {narrow ? doneButton : null}
-    </TrayRow>
-  ) : (
-    <TrayRow>
-      <span className="flex items-center gap-2 px-1 text-xs whitespace-nowrap text-ink-muted max-sm:flex-1">
-        <Icon icon={VolumeOffIcon} className="size-4" />
-        This video has no audio track
-      </span>
-      {narrow ? doneButton : null}
-    </TrayRow>
-  );
+  const audioTray =
+    probe.sourceAudio !== null ? (
+      <TrayRow>
+        {scopeSwitch}
+        <PhoneScroller>
+          <div className="flex items-center gap-3 max-sm:gap-2">
+            <HintButton
+              label={shownMuted ? "Unmute" : "Mute"}
+              showLabel
+              labelClassName="max-sm:hidden"
+              icon={<Icon icon={shownMuted ? VolumeOffIcon : VolumeHighIcon} className="size-4" />}
+              combo={comboFor("video.mute")}
+              platform={platform}
+              pressed={shownMuted}
+              variant={shownMuted ? "secondary" : "ghost"}
+              disabled={exporting}
+              onClick={commands.toggleMute}
+            />
+            <InlineSlider
+              label={scope === "clip" ? `${clipLabel} volume` : "Volume"}
+              value={Math.round(shownVolume * 100)}
+              min={0}
+              max={200}
+              unit="%"
+              className="w-52 shrink-0 max-sm:w-36"
+              labelClassName="min-w-0! text-xs! font-normal! text-ink-muted! max-sm:sr-only"
+              onChange={(percent) =>
+                setDraftVolume((draft) => ({
+                  value: percent / 100,
+                  // Keep the clip the drag started on even if the playhead moves meanwhile.
+                  target: draft?.target ?? adjustTargetRef.current,
+                }))
+              }
+              onCommit={(percent) => {
+                const target = draftVolume?.target ?? adjustTargetRef.current;
+                setDraftVolume(null);
+                commit((s) => setSegmentVolume(s, target, percent / 100));
+              }}
+            />
+            <DockDivider className="max-sm:hidden" />
+            {fadeControl("in")}
+            {fadeControl("out")}
+          </div>
+        </PhoneScroller>
+        {narrow ? doneButton : null}
+      </TrayRow>
+    ) : (
+      <TrayRow>
+        <span className="flex items-center gap-2 px-1 text-xs whitespace-nowrap text-ink-muted max-sm:flex-1">
+          <Icon icon={VolumeOffIcon} className="size-4" />
+          This video has no audio track
+        </span>
+        {narrow ? doneButton : null}
+      </TrayRow>
+    );
 
   const tray = (() => {
     switch (doc.tool) {
