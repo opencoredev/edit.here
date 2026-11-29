@@ -565,15 +565,13 @@ export function App() {
           // The dialog closes itself on Escape; editors handle deselection.
           return;
         case "global.undo":
-          if (sheetOpen || current.undo === undefined) return;
+        case "global.redo": {
+          const step = action === "global.undo" ? current.undo : current.redo;
+          if (sheetOpen || step === undefined) return;
           event.preventDefault();
-          current.undo();
+          step();
           return;
-        case "global.redo":
-          if (sheetOpen || current.redo === undefined) return;
-          event.preventDefault();
-          current.redo();
-          return;
+        }
         case "global.export":
           if (sheetOpen || current.exportFile === undefined) return;
           event.preventDefault();
