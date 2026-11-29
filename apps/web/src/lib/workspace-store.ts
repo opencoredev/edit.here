@@ -339,13 +339,9 @@ const revisions = new Map<string, string>();
 
 const deleteMarkerKey = (id: string): string => `deleted:${id}`;
 
-async function readEpoch(pointers: IDBObjectStore): Promise<number> {
-  const value = await requestValue(pointers.get(CLEAR_EPOCH));
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-async function readDeleteMarker(pointers: IDBObjectStore, id: string): Promise<number> {
-  const value = await requestValue(pointers.get(deleteMarkerKey(id)));
+/** A counter under `pointers` (the clear epoch or a delete marker); absent reads as 0. */
+async function readCounter(pointers: IDBObjectStore, key: string): Promise<number> {
+  const value = await requestValue(pointers.get(key));
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
@@ -429,7 +425,7 @@ async function readProjectInTx(
   const header = decodeHeader(await requestValue(projects.get(id)));
   if (Option.isNone(header)) return null;
   const pointers = tx.objectStore(POINTERS);
-  const epoch = await readEpoch(pointers);
+  const epoch = await readCounter(pointers, CLEAR_EPOCH);
   const blobs = tx.objectStore(BLOBS);
   const stored = await requestValue(blobs.get(fileKey(id)));
   if (!isBlob(stored)) {
@@ -470,26 +466,22 @@ async function readProjectInTx(
 async function readProject(db: IDBDatabase, id: string): Promise<RestoredWorkspace | null> {
   // Use one atomic readwrite transaction so pre-writeId stamping (or cleanup of a header missing
   // its blob) never opens a gap between reading and writing. Already-stamped records do no writes.
+  let result: ReadProjectResult | null;
   try {
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
     const done = transactionDone(tx);
-    const result = await readProjectInTx(tx, id, true);
+    result = await readProjectInTx(tx, id, true);
     await done;
-    if (result === null) return null;
-    seen.set(id, result.epoch);
-    if (result.writeId !== undefined) revisions.set(id, result.writeId);
-    else revisions.delete(id);
-    return result.restored;
   } catch {
     // Full disk or read-only storage: fall back to a readonly read without claiming ownership.
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readonly");
-    const result = await readProjectInTx(tx, id, false);
-    if (result === null) return null;
-    seen.set(id, result.epoch);
-    if (result.writeId !== undefined) revisions.set(id, result.writeId);
-    else revisions.delete(id);
-    return result.restored;
+    result = await readProjectInTx(tx, id, false);
   }
+  if (result === null) return null;
+  seen.set(id, result.epoch);
+  if (result.writeId !== undefined) revisions.set(id, result.writeId);
+  else revisions.delete(id);
+  return result.restored;
 }
 
 /** Saved projects, newest first. */
@@ -598,7 +590,7 @@ async function forgetOwnProject(db: IDBDatabase, id: string): Promise<void> {
     const done = transactionDone(tx);
     const pointers = tx.objectStore(POINTERS);
     const existing = decodeHeader(await requestValue(tx.objectStore(PROJECTS).get(id)));
-    const epoch = await readEpoch(pointers);
+    const epoch = await readCounter(pointers, CLEAR_EPOCH);
     const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
     const revision = revisions.get(id);
     const seenEpoch = seen.get(id);
@@ -649,8 +641,8 @@ async function evictProject(db: IDBDatabase, id: string): Promise<Eviction> {
     const values = await requestValue(blobStore.getAll(projectBlobRange(id)));
     const pointers = tx.objectStore(POINTERS);
     const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
-    const clearEpoch = await readEpoch(pointers);
-    const deleteMarker = await readDeleteMarker(pointers, id);
+    const clearEpoch = await readCounter(pointers, CLEAR_EPOCH);
+    const deleteMarker = await readCounter(pointers, deleteMarkerKey(id));
     if (!exists) {
       // Deleted by another tab since the save listed it: its space is already free.
       await done;
@@ -688,8 +680,8 @@ async function restoreEvicted(db: IDBDatabase, evicted: readonly EvictedProject[
       const done = transactionDone(tx);
       const projects = tx.objectStore(PROJECTS);
       const pointers = tx.objectStore(POINTERS);
-      const epoch = await readEpoch(pointers);
-      const deleteMarker = await readDeleteMarker(pointers, project.id);
+      const epoch = await readCounter(pointers, CLEAR_EPOCH);
+      const deleteMarker = await readCounter(pointers, deleteMarkerKey(project.id));
       const currentKey = await requestValue(projects.getKey(project.id));
       const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
       if (
@@ -729,7 +721,7 @@ async function writeProject(
   const raw = await requestValue(projects.get(id));
   const existing = decodeHeader(raw);
   const stored = Option.isSome(existing) ? existing.value : null;
-  const epoch = await readEpoch(pointers);
+  const epoch = await readCounter(pointers, CLEAR_EPOCH);
   const seenEpoch = seen.get(id);
   if (seenEpoch !== undefined && (raw === undefined || epoch !== seenEpoch)) {
     // Deleted from Home or cleared, here or in another tab: writing would bring it back.
@@ -935,7 +927,7 @@ export function deleteWorkspaceById(id: string): Promise<void> {
       const done = transactionDone(tx);
       const pointers = tx.objectStore(POINTERS);
       const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
-      const marker = await readDeleteMarker(pointers, id);
+      const marker = await readCounter(pointers, deleteMarkerKey(id));
       deleteInTransaction(tx, id, pointer);
       // Mark the delete so an in-flight quota rollback in another tab doesn't put this project back.
       pointers.put(marker + 1, deleteMarkerKey(id));
@@ -957,7 +949,7 @@ export function clearAllWorkspaces(): Promise<void> {
     const done = transactionDone(tx);
     const pointers = tx.objectStore(POINTERS);
     // A tab still editing a cleared project sees the epoch move on and stops saving it.
-    const epoch = await readEpoch(pointers);
+    const epoch = await readCounter(pointers, CLEAR_EPOCH);
     for (const name of [PROJECTS, BLOBS, POINTERS]) tx.objectStore(name).clear();
     pointers.put(epoch + 1, CLEAR_EPOCH);
     await done;
