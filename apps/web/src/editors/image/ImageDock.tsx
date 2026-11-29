@@ -290,6 +290,11 @@ export const ImageToolBar = memo(function ImageToolBar({
   );
 });
 
+/** The tool a keyboard action picks, if it picks one. */
+export function toolForAction(action: KeybindAction): ImageTool | undefined {
+  return [...DRAW_TOOLS, ...IMAGE_TOOLS].find((button) => button.action === action)?.tool;
+}
+
 /** Label for the options row of the active tool. */
 export function imageOptionsLabel(tool: ImageTool): string {
   return TRAY_LABELS[tool];

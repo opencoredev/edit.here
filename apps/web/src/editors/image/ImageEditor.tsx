@@ -48,6 +48,7 @@ import {
   type ImageHistory,
   type ImageLayer,
   type ImageTool,
+  type KeybindAction,
   type RedactionStyle,
 } from "@edit-here/core";
 import { AlertCircleIcon } from "@hugeicons/core-free-icons";
@@ -80,6 +81,7 @@ import {
   ImageOptions,
   ImageToolBar,
   imageOptionsLabel,
+  toolForAction,
   type CropTargetOption,
 } from "./ImageDock";
 import { PreviewStage } from "./PreviewStage";
@@ -738,100 +740,46 @@ function ImageWorkspace({
         return;
       }
       const action = matchKeybind(event, "image");
+      if (action === null) return;
+      const tool = toolForAction(action);
+      if (tool !== undefined) {
+        event.preventDefault();
+        h.setTool(tool);
+        return;
+      }
+      const command: Partial<Record<KeybindAction, () => void>> = {
+        "image.transparent": h.toggleTransparent,
+        "image.rotate": h.rotate,
+        "image.flip": h.flip,
+        "image.reset": h.reset,
+        "image.zoomIn": () => viewportRef.current?.zoomIn(),
+        "image.zoomOut": () => viewportRef.current?.zoomOut(),
+        "image.zoomReset": () => viewportRef.current?.fit(),
+        "image.zoomActual": () => viewportRef.current?.actual(),
+      };
+      const onSelection: Partial<Record<KeybindAction, () => void>> = {
+        "image.duplicate": h.duplicateSelected,
+        "image.bringForward": h.bringForward,
+        "image.sendBackward": h.sendBackward,
+      };
+      const run = command[action] ?? onSelection[action];
+      if (run !== undefined) {
+        if (action in onSelection && selectedAnnotation(h.present) === null) return;
+        event.preventDefault();
+        run();
+        return;
+      }
       switch (action) {
-        case "image.select":
-          event.preventDefault();
-          h.setTool("select");
-          return;
-        case "image.pen":
-          event.preventDefault();
-          h.setTool("pen");
-          return;
-        case "image.highlighter":
-          event.preventDefault();
-          h.setTool("highlighter");
-          return;
-        case "image.arrow":
-          event.preventDefault();
-          h.setTool("arrow");
-          return;
-        case "image.rectangle":
-          event.preventDefault();
-          h.setTool("rectangle");
-          return;
-        case "image.text":
-          event.preventDefault();
-          h.setTool("text");
-          return;
-        case "image.crop":
-          event.preventDefault();
-          h.setTool("crop");
-          return;
         case "image.done":
           // Enter finishes the crop; elsewhere it still presses a focused button.
           if (h.present.tool !== "crop" || isControl(event.target)) return;
           event.preventDefault();
           finishCropRef.current();
           return;
-        case "image.redact":
-          event.preventDefault();
-          h.setTool("redact");
-          return;
-        case "image.frame":
-          event.preventDefault();
-          h.setTool("frame");
-          return;
-        case "image.transparent":
-          event.preventDefault();
-          h.toggleTransparent();
-          return;
-        case "image.rotate":
-          event.preventDefault();
-          h.rotate();
-          return;
-        case "image.flip":
-          event.preventDefault();
-          h.flip();
-          return;
-        case "image.reset":
-          event.preventDefault();
-          h.reset();
-          return;
-        case "image.zoomIn":
-          event.preventDefault();
-          viewportRef.current?.zoomIn();
-          return;
-        case "image.zoomOut":
-          event.preventDefault();
-          viewportRef.current?.zoomOut();
-          return;
-        case "image.zoomReset":
-          event.preventDefault();
-          viewportRef.current?.fit();
-          return;
-        case "image.zoomActual":
-          event.preventDefault();
-          viewportRef.current?.actual();
-          return;
         case "image.deleteRedaction":
           if (!hasSelection(h.present)) return;
           event.preventDefault();
           h.deleteSelected();
-          return;
-        case "image.duplicate":
-          if (selectedAnnotation(h.present) === null) return;
-          event.preventDefault();
-          h.duplicateSelected();
-          return;
-        case "image.bringForward":
-          if (selectedAnnotation(h.present) === null) return;
-          event.preventDefault();
-          h.bringForward();
-          return;
-        case "image.sendBackward":
-          if (selectedAnnotation(h.present) === null) return;
-          event.preventDefault();
-          h.sendBackward();
           return;
         case "global.escape":
           // First clear the selection, then leave the tool for select mode.
