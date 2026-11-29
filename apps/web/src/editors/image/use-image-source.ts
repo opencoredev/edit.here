@@ -51,33 +51,25 @@ const earlyDecodes = new WeakMap<File, Promise<DecodedImage>>();
 /** Files an early decode was started for, so later renders don't start another. */
 const earlyStarted = new WeakSet<File>();
 
-function startEarlyDecode(file: File): void {
-  if (earlyStarted.has(file)) return;
-  earlyStarted.add(file);
-  const decoding = decodeImage(file);
-  // A failure is reported when the effect takes the decode over; until then it is handled.
-  decoding.catch(() => undefined);
-  earlyDecodes.set(file, decoding);
-}
-
-/** The early decode of `file`, once; later calls (a StrictMode rerun, a reopen) decode anew. */
-function takeDecode(file: File, signal: AbortSignal): Promise<DecodedImage> {
-  const early = earlyDecodes.get(file);
-  if (early === undefined) return decodeImage(file, signal);
-  earlyDecodes.delete(file);
-  return early;
-}
-
 /** Decodes `file` once and frees the bitmaps when the file changes or the editor closes. */
 export function useImageSource(file: File): ImageSourceState {
-  startEarlyDecode(file);
+  if (!earlyStarted.has(file)) {
+    earlyStarted.add(file);
+    const decoding = decodeImage(file);
+    // A failure is reported when the effect takes the decode over; until then it is handled.
+    decoding.catch(() => undefined);
+    earlyDecodes.set(file, decoding);
+  }
   const [state, setState] = useState<ImageSourceState>({ kind: "loading" });
   useEffect(() => {
     const controller = new AbortController();
     let decoded: DecodedImage | null = null;
     // oxlint-disable-next-line react/set-state-in-effect -- resets for a new file before decoding
     setState({ kind: "loading" });
-    takeDecode(file, controller.signal).then(
+    // The early decode of `file`, once; later runs (a StrictMode rerun, a reopen) decode anew.
+    const early = earlyDecodes.get(file);
+    earlyDecodes.delete(file);
+    (early ?? decodeImage(file, controller.signal)).then(
       (image) => {
         if (controller.signal.aborted) {
           closeDecodedImage(image);
