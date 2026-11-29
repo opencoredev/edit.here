@@ -56,13 +56,14 @@ export function getKeptRanges(segments: readonly VideoSegment[]): readonly KeptR
 export function getExportRanges(
   state: Pick<VideoDocumentState, "segments" | "speed" | "volume" | "muted">,
 ): readonly ExportRange[] {
-  const ranges: ExportRange[] = [];
+  // Built here and handed out only at the end, so extending the last range in place is safe.
+  const ranges: { -readonly [K in keyof ExportRange]: ExportRange[K] }[] = [];
   for (const segment of state.segments) {
     if (segment.deleted || segment.end - segment.start <= EPSILON) continue;
     const speed = effectiveSegmentSpeed(segment, state);
     const volume = effectiveSegmentVolume(segment, state);
     const muted = effectiveSegmentMuted(segment, state);
-    const last = ranges.at(-1);
+    const last = ranges[ranges.length - 1];
     if (
       last !== undefined &&
       segment.start - last.end <= EPSILON &&
@@ -70,7 +71,7 @@ export function getExportRanges(
       last.volume === volume &&
       last.muted === muted
     ) {
-      ranges[ranges.length - 1] = { ...last, end: segment.end };
+      last.end = segment.end;
     } else {
       ranges.push({ start: segment.start, end: segment.end, speed, volume, muted });
     }
