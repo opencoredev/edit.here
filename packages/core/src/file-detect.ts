@@ -27,7 +27,10 @@ export const FILE_INPUT_ACCEPT = [
 ].join(",");
 
 function kindFromMimeType(mimeType: string): MediaKind | null {
-  const type = mimeType.toLowerCase().split(";")[0]?.trim() ?? "";
+  if (mimeType === "") return null;
+  const lower = mimeType.toLowerCase();
+  const semicolon = lower.indexOf(";");
+  const type = (semicolon < 0 ? lower : lower.slice(0, semicolon)).trim();
   // SVG is an image MIME type but a document format the raster editor can't open safely.
   if (type === "image/svg+xml") return null;
   if (type.startsWith("image/")) return "image";
