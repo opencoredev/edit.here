@@ -518,17 +518,21 @@ export function hitsAnnotation(args: {
   });
   const reach = strokeWidthOf(annotation, context.source, scale) / 2 + tolerance;
   const p = toPx(point);
-  const shown = annotationToView(annotation, context.geometry);
-  switch (shown.kind) {
+  // Each case maps only the geometry it measures to view pixels, the same way annotationToView
+  // would, without copying the annotation first.
+  const { geometry } = context;
+  const viewPx = (q: NormalizedPoint): PixelPoint => toPx(sourcePointToView(q, geometry));
+  switch (annotation.kind) {
     case "pen":
     case "highlighter":
-      return distanceToPolyline(p, shown.points.map(toPx)) <= reach;
+      return distanceToPolyline(p, annotation.points.map(viewPx)) <= reach;
     case "arrow":
       return (
-        distanceToPolyline(p, [toPx(shown.from), toPx(shown.to)]) <= Math.max(reach, tolerance * 2)
+        distanceToPolyline(p, [viewPx(annotation.from), viewPx(annotation.to)]) <=
+        Math.max(reach, tolerance * 2)
       );
     case "rectangle": {
-      const { x, y, width, height } = shown.rect;
+      const { x, y, width, height } = sourceRectToView(annotation.rect, geometry);
       const corners = [
         { x, y },
         { x: x + width, y },
@@ -551,7 +555,7 @@ export function hitsAnnotation(args: {
       );
     }
     default: {
-      const _exhaustive: never = shown;
+      const _exhaustive: never = annotation;
       return _exhaustive;
     }
   }
