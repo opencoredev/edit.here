@@ -34,7 +34,7 @@ function browserStores(): StarPromptStores {
   return { local: window.localStorage, session: window.sessionStorage };
 }
 
-const decodeVisitState = Schema.decodeUnknownOption(VisitStateSchema);
+export const decodeVisitState = Schema.decodeUnknownOption(VisitStateSchema);
 
 /** Reads the stored state; anything missing, malformed or out of range starts over. */
 export function parseVisitState(raw: string | null): VisitState {

@@ -156,9 +156,9 @@ const ExtraSchema = Schema.Struct({
   blob: Schema.instanceOf(Blob),
 });
 
-const decodeHeader = Schema.decodeUnknownOption(HeaderSchema);
-const decodeLegacyHeader = Schema.decodeUnknownOption(LegacyHeaderSchema);
-const decodeExtra = Schema.decodeUnknownOption(ExtraSchema);
+export const decodeHeader = Schema.decodeUnknownOption(HeaderSchema);
+export const decodeLegacyHeader = Schema.decodeUnknownOption(LegacyHeaderSchema);
+export const decodeExtra = Schema.decodeUnknownOption(ExtraSchema);
 const isBlob = (value: unknown): value is Blob => value instanceof Blob;
 
 const fileKey = (id: string) => `${id}:file`;
