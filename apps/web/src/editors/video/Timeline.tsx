@@ -317,6 +317,7 @@ const TrimHandles = memo(function TrimHandles(props: {
     pointerId: number;
     offset: number;
     startX: number;
+    startTime: number;
   } | null>(null);
 
   const limit = (edge: TrimEdge, time: number): number =>
@@ -335,10 +336,12 @@ const TrimHandles = memo(function TrimHandles(props: {
     event.currentTarget.setPointerCapture(event.pointerId);
     event.currentTarget.focus({ preventScroll: true });
     // Keep the grab point under the pointer instead of jumping the edge to it.
-    const offset = (edge === "in" ? trim.in : trim.out) - timeAt(event.clientX);
-    drag.current = { edge, pointerId: event.pointerId, offset, startX: event.clientX };
+    const startTime = edge === "in" ? trim.in : trim.out;
+    const offset = startTime - timeAt(event.clientX);
+    drag.current = { edge, pointerId: event.pointerId, offset, startX: event.clientX, startTime };
     setDragging(edge);
-    onTrim(edge, limit(edge, timeAt(event.clientX) + offset), "start");
+    // The press itself previews the committed edge, even when it sits between frames.
+    onTrim(edge, startTime, "start");
   };
   const move = (event: ReactPointerEvent<HTMLDivElement>) => {
     const current = drag.current;
@@ -353,9 +356,7 @@ const TrimHandles = memo(function TrimHandles(props: {
     // A press without motion keeps the edge where it is, even when it sits between frames.
     const time =
       event.clientX === current.startX
-        ? current.edge === "in"
-          ? trim.in
-          : trim.out
+        ? current.startTime
         : limit(current.edge, timeAt(event.clientX) + current.offset);
     onTrim(current.edge, time, "end");
   };
