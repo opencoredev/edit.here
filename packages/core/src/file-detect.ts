@@ -26,6 +26,8 @@ const IMAGE_MIME_TYPES = [
   "image/gif",
   "image/avif",
   "image/bmp",
+  "image/heic",
+  "image/heif",
 ] as const;
 
 /**

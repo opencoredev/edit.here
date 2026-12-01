@@ -65,6 +65,29 @@ describe("invariant counterexamples", () => {
     expect(lastKeptTime(afterOut)).toBeGreaterThanOrEqual(outTime);
   });
 
+  it("CEX-TL-01: a segment too short to split 50 ms from its edge stays whole and restores nothing", () => {
+    const segments = [
+      { id: "a", start: 0, end: 4.98, deleted: true },
+      { id: "b", start: 4.98, end: 5, deleted: false },
+      { id: "c", start: 5, end: 10, deleted: false },
+    ];
+    expect(setVideoInPoint({ segments, time: 599 / 120, newId: "x" })).toEqual(segments);
+    const short = [
+      { id: "a", start: 0, end: 295 / 60, deleted: false },
+      { id: "b", start: 295 / 60, end: 5, deleted: false },
+      { id: "c", start: 5, end: 10, deleted: false },
+    ];
+    expect(
+      setVideoInPoint({ segments: short, time: 299 / 60, newId: "x" }).map((s) => s.deleted),
+    ).toEqual([true, false, false]);
+    const tail = [
+      { id: "a", start: 0, end: 5, deleted: false },
+      { id: "b", start: 5, end: 5.02, deleted: false },
+      { id: "c", start: 5.02, end: 10, deleted: true },
+    ];
+    expect(setVideoOutPoint({ segments: tail, time: 5.01, newId: "y" })).toEqual(tail);
+  });
+
   // 4098x4095 is just over SAFE_CANVAS_PIXELS. The exact area scale (0.99988) rounds back up to
   // 4098x4095, so the export's iOS retry asked for the same oversized canvas. The retry now uses
   // scaleLayoutToFitArea, which checks the rounded layout.
@@ -155,6 +178,15 @@ describe("invariant counterexamples", () => {
     const starts = parseVideoDocumentState(stored, 10)?.segments.map((s) => s.start) ?? [];
     expect(starts.every((start, i) => i === 0 || start > (starts[i - 1] ?? -Infinity))).toBe(true);
     expect(parseVideoDocumentState(stored, 10)).toBeNull();
+    const backtracking = {
+      ...createInitialVideoState(10),
+      segments: [
+        { id: "a", start: 0, end: 1, deleted: false },
+        { id: "b", start: 0.9991, end: 0.9992, deleted: false },
+        { id: "c", start: 0.9992, end: 10, deleted: false },
+      ],
+    };
+    expect(parseVideoDocumentState(backtracking, 10)).toBeNull();
   });
 
   it("CEX-FD-01: a file whose MIME type is image/svg+xml never opens, whatever its name", () => {
@@ -167,6 +199,9 @@ describe("invariant counterexamples", () => {
   // `image/*` in the accept list let the picker offer SVGs, which detection then rejects.
   it("CEX-FD-02: every file the picker's accept list admits is one detection opens", () => {
     const svg = { name: "logo.svg", type: "image/svg+xml", size: 1 };
+    const heic = { name: "IMG_4581.HEIC", type: "image/heic", size: 1 };
+    expect(acceptAdmits(FILE_INPUT_ACCEPT, heic)).toBe(true);
+    expect(detectMediaKindSync(heic)).toBe("image");
     expect(!acceptAdmits(FILE_INPUT_ACCEPT, svg) || detectMediaKindSync(svg) !== null).toBe(true);
     for (const token of FILE_INPUT_ACCEPT.split(",").filter((t) => !t.startsWith("."))) {
       const type = token.endsWith("/*") ? `${token.slice(0, -1)}x-any` : token;

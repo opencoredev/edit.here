@@ -249,11 +249,15 @@ export function setVideoInPoint(args: {
     edge: previousIn,
   });
   // Too close to its segment's end to split there, the in point backs off to the latest split
-  // allowed: it keeps up to MIN_SEGMENT_DURATION of extra media instead of the whole segment.
+  // allowed: it keeps up to MIN_SEGMENT_DURATION of extra media instead of the whole segment. A
+  // segment too short for that split stays whole rather than losing frames before the point.
   const containing = segments.find((s) => requested > s.start && requested < s.end);
+  const backedOff = containing === undefined ? requested : containing.end - MIN_SEGMENT_DURATION;
   const time =
-    containing !== undefined && containing.end - requested < MIN_SEGMENT_SPAN
-      ? containing.end - MIN_SEGMENT_DURATION
+    containing !== undefined &&
+    containing.end - requested < MIN_SEGMENT_SPAN &&
+    backedOff - containing.start >= MIN_SEGMENT_SPAN
+      ? backedOff
       : requested;
   const split = splitVideoAtTime({ segments, time, newId: args.newId });
   return split.map((s) => {
@@ -279,9 +283,12 @@ export function setVideoOutPoint(args: {
     edge: previousOut,
   });
   const containing = segments.find((s) => requested > s.start && requested < s.end);
+  const backedOff = containing === undefined ? requested : containing.start + MIN_SEGMENT_DURATION;
   const time =
-    containing !== undefined && requested - containing.start < MIN_SEGMENT_SPAN
-      ? containing.start + MIN_SEGMENT_DURATION
+    containing !== undefined &&
+    requested - containing.start < MIN_SEGMENT_SPAN &&
+    containing.end - backedOff >= MIN_SEGMENT_SPAN
+      ? backedOff
       : requested;
   const split = splitVideoAtTime({ segments, time, newId: args.newId });
   return split.map((s) => {

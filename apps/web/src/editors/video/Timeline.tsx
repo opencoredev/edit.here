@@ -312,7 +312,12 @@ const TrimHandles = memo(function TrimHandles(props: {
 }) {
   const { segments, trim, duration, frameRate, trackRef, onTrim } = props;
   const [dragging, setDragging] = useState<TrimEdge | null>(null);
-  const drag = useRef<{ edge: TrimEdge; pointerId: number; offset: number } | null>(null);
+  const drag = useRef<{
+    edge: TrimEdge;
+    pointerId: number;
+    offset: number;
+    startX: number;
+  } | null>(null);
 
   const limit = (edge: TrimEdge, time: number): number =>
     snapTrimEdge({ edge, time, trim, duration, fps: frameRate });
@@ -331,7 +336,7 @@ const TrimHandles = memo(function TrimHandles(props: {
     event.currentTarget.focus({ preventScroll: true });
     // Keep the grab point under the pointer instead of jumping the edge to it.
     const offset = (edge === "in" ? trim.in : trim.out) - timeAt(event.clientX);
-    drag.current = { edge, pointerId: event.pointerId, offset };
+    drag.current = { edge, pointerId: event.pointerId, offset, startX: event.clientX };
     setDragging(edge);
     onTrim(edge, limit(edge, timeAt(event.clientX) + offset), "start");
   };
@@ -345,7 +350,14 @@ const TrimHandles = memo(function TrimHandles(props: {
     if (current === null || current.pointerId !== event.pointerId) return;
     drag.current = null;
     setDragging(null);
-    onTrim(current.edge, limit(current.edge, timeAt(event.clientX) + current.offset), "end");
+    // A press without motion keeps the edge where it is, even when it sits between frames.
+    const time =
+      event.clientX === current.startX
+        ? current.edge === "in"
+          ? trim.in
+          : trim.out
+        : limit(current.edge, timeAt(event.clientX) + current.offset);
+    onTrim(current.edge, time, "end");
   };
   const nudge = (edge: TrimEdge) => (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
