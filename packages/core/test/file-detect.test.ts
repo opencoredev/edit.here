@@ -49,7 +49,8 @@ describe("detectMediaKind", () => {
   });
 
   it("builds an accept attribute covering every extension", () => {
-    expect(FILE_INPUT_ACCEPT).toContain("image/*");
+    expect(FILE_INPUT_ACCEPT).toContain("image/png");
+    expect(FILE_INPUT_ACCEPT).not.toContain("image/*");
     expect(FILE_INPUT_ACCEPT).toContain(".mkv");
     expect(FILE_INPUT_ACCEPT).not.toContain("pdf");
   });

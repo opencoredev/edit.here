@@ -253,6 +253,7 @@ export function parseVideoDocumentState(
     const next = state.segments[i + 1];
     if (segment === undefined || segment.end <= segment.start) return null;
     if (next !== undefined && Math.abs(next.start - segment.end) > epsilon) return null;
+    if (next !== undefined && (next.start <= segment.start || next.end <= segment.end)) return null;
   }
   if (state.crop.width <= 0 || state.crop.height <= 0) return null;
   return { ...state, crop: clampNormalizedRect(state.crop) };
