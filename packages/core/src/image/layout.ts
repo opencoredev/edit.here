@@ -267,6 +267,27 @@ export function scaleToFitArea(size: ImageSize, maxPixels: number): number {
   return area <= maxPixels ? 1 : Math.sqrt(maxPixels / area);
 }
 
+/**
+ * Scale (≤ 1) at which the layout `layoutAt` builds stays under `maxPixels`. Every part of a
+ * layout rounds to whole pixels, so the exact `scaleToFitArea` scale can round back over the
+ * limit; this steps down a pixel along the longest edge until the rounded output fits.
+ */
+export function scaleLayoutToFitArea(args: {
+  readonly layoutAt: (scale: number) => Pick<ImageLayout, "output">;
+  readonly maxPixels: number;
+}): number {
+  const { layoutAt, maxPixels } = args;
+  const full = layoutAt(1).output;
+  const step = 1 / Math.max(full.width, full.height);
+  const fits = (scale: number) => {
+    const { output } = layoutAt(scale);
+    return output.width * output.height <= maxPixels;
+  };
+  let scale = scaleToFitArea(full, maxPixels);
+  while (scale > step && !fits(scale)) scale -= step;
+  return scale;
+}
+
 /** Largest canvas area iOS Safari will allocate. Desktop browsers allow far more. */
 export const SAFE_CANVAS_PIXELS = 16_777_216;
 

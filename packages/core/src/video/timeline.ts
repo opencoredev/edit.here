@@ -240,10 +240,21 @@ export function setVideoInPoint(args: {
   readonly newId: string;
 }): readonly VideoSegment[] {
   const duration = args.segments.at(-1)?.end ?? 0;
-  const time = clamp(args.time, 0, duration);
-  if (duration - time < MIN_SEGMENT_SPAN) return args.segments;
+  const requested = clamp(args.time, 0, duration);
+  if (duration - requested < MIN_SEGMENT_SPAN) return args.segments;
   const previousIn = firstKeptTime(args.segments) ?? duration;
-  const segments = moveNearbyBoundary({ segments: args.segments, time, edge: previousIn });
+  const segments = moveNearbyBoundary({
+    segments: args.segments,
+    time: requested,
+    edge: previousIn,
+  });
+  // Too close to its segment's end to split there, the in point backs off to the latest split
+  // allowed: it keeps up to MIN_SEGMENT_DURATION of extra media instead of the whole segment.
+  const containing = segments.find((s) => requested > s.start && requested < s.end);
+  const time =
+    containing !== undefined && containing.end - requested < MIN_SEGMENT_SPAN
+      ? containing.end - MIN_SEGMENT_DURATION
+      : requested;
   const split = splitVideoAtTime({ segments, time, newId: args.newId });
   return split.map((s) => {
     if (s.end <= time + EPSILON) return s.deleted ? s : { ...s, deleted: true };
@@ -259,10 +270,19 @@ export function setVideoOutPoint(args: {
   readonly newId: string;
 }): readonly VideoSegment[] {
   const duration = args.segments.at(-1)?.end ?? 0;
-  const time = clamp(args.time, 0, duration);
-  if (time < MIN_SEGMENT_SPAN) return args.segments;
+  const requested = clamp(args.time, 0, duration);
+  if (requested < MIN_SEGMENT_SPAN) return args.segments;
   const previousOut = lastKeptTime(args.segments) ?? 0;
-  const segments = moveNearbyBoundary({ segments: args.segments, time, edge: previousOut });
+  const segments = moveNearbyBoundary({
+    segments: args.segments,
+    time: requested,
+    edge: previousOut,
+  });
+  const containing = segments.find((s) => requested > s.start && requested < s.end);
+  const time =
+    containing !== undefined && requested - containing.start < MIN_SEGMENT_SPAN
+      ? containing.start + MIN_SEGMENT_DURATION
+      : requested;
   const split = splitVideoAtTime({ segments, time, newId: args.newId });
   return split.map((s) => {
     if (s.start >= time - EPSILON) return s.deleted ? s : { ...s, deleted: true };

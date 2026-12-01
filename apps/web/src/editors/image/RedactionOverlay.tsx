@@ -3,6 +3,7 @@ import {
   createRedaction,
   dragRect,
   isUsableDraw,
+  minViewRectSize,
   RECT_HANDLES,
   rectFromPoints,
   sourceRectToView,
@@ -162,6 +163,7 @@ export function RedactionOverlay({
       handle: gesture.handle,
       dx: point.x - gesture.start.x,
       dy: point.y - gesture.start.y,
+      minSize: minViewRectSize(from),
     });
     setDraft({
       ...from,
