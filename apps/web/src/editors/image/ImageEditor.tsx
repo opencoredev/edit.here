@@ -793,15 +793,9 @@ function ImageWorkspace({
     [update],
   );
 
-  const onIntensity = useCallback(
-    (intensity: number, phase: "live" | "commit") => {
-      const apply = (s: ImageDocumentState): ImageDocumentState =>
-        s.selectedRedactionId === null
-          ? s
-          : {
-              ...s,
-              redactions: updateRedaction(s.redactions, s.selectedRedactionId, { intensity }),
-            };
+  /** Shows `apply` while a control drags; its final value makes one undo step. */
+  const preview = useCallback(
+    (apply: (s: ImageDocumentState) => ImageDocumentState, phase: "live" | "commit") => {
       if (phase === "live") {
         setDraft(apply(presentRef.current));
         return;
@@ -810,47 +804,43 @@ function ImageWorkspace({
       update(apply);
     },
     [update],
+  );
+
+  const onIntensity = useCallback(
+    (intensity: number, phase: "live" | "commit") =>
+      preview(
+        (s) =>
+          s.selectedRedactionId === null
+            ? s
+            : {
+                ...s,
+                redactions: updateRedaction(s.redactions, s.selectedRedactionId, { intensity }),
+              },
+        phase,
+      ),
+    [preview],
   );
 
   const onFrame = useCallback(
-    (patch: Partial<FrameConfig>, phase: "live" | "commit") => {
-      if (phase === "live") {
-        setDraft(updateImageFrame(presentRef.current, patch));
-        return;
-      }
-      setDraft(null);
-      update((s) => updateImageFrame(s, patch));
-    },
-    [update],
+    (patch: Partial<FrameConfig>, phase: "live" | "commit") =>
+      preview((s) => updateImageFrame(s, patch), phase),
+    [preview],
   );
 
+  // The color picker reports every drag step; only its final value makes an undo step.
   const onAnnotationStyle = useCallback(
-    (patch: Partial<AnnotationStyle>, phase: "live" | "commit") => {
-      // The color picker reports every drag step; only its final value makes an undo step.
-      if (phase === "live") {
-        setDraft(applyAnnotationStyle(presentRef.current, patch));
-        return;
-      }
-      setDraft(null);
-      update((s) => applyAnnotationStyle(s, patch));
-    },
-    [update],
+    (patch: Partial<AnnotationStyle>, phase: "live" | "commit") =>
+      preview((s) => applyAnnotationStyle(s, patch), phase),
+    [preview],
   );
 
   const onLayerRadius = useCallback(
-    (radius: number, phase: "live" | "commit") => {
-      const apply = (s: ImageDocumentState): ImageDocumentState => {
+    (radius: number, phase: "live" | "commit") =>
+      preview((s) => {
         const selected = selectedAnnotation(s);
         return selected?.kind === "image" ? replaceImageAnnotation(s, { ...selected, radius }) : s;
-      };
-      if (phase === "live") {
-        setDraft(apply(presentRef.current));
-        return;
-      }
-      setDraft(null);
-      update(apply);
-    },
-    [update],
+      }, phase),
+    [preview],
   );
 
   // --- crop target ----------------------------------------------------------------------------
