@@ -228,14 +228,23 @@ export function isUsableDraw(args: {
   return args.rect.width * args.viewWidth >= min && args.rect.height * args.viewHeight >= min;
 }
 
-function nudgeEdge(start: number, pixels: number, size: number): number {
-  return pixels === 0 ? start : (Math.round(start * size) + pixels) / size;
+/** One axis of `nudgeCrop`: the span `imageCropPixels` exports, moved as a unit. */
+function nudgeSpan(
+  start: number,
+  extent: number,
+  pixels: number,
+  size: number,
+): readonly [number, number] {
+  if (pixels === 0) return [start, extent];
+  const from = clamp(Math.round(start * size), 0, size - 1);
+  const span = clamp(Math.round(extent * size), 1, size - from);
+  return [clamp(from + pixels, 0, size - span) / size, span / size];
 }
 
 /**
- * Moves a crop by whole oriented-image pixels, keeping it inside the image. A moved edge lands on
- * the pixel grid, counted from the pixel `imageCropPixels` exports it at, so every press moves
- * the export by exactly that many pixels.
+ * Moves the image crop by whole oriented-image pixels, keeping it inside the image. The moved
+ * axis snaps to the pixel span `imageCropPixels` exports and moves that span as a unit, so every
+ * press moves the export by exactly that many pixels and never resizes it.
  */
 export function nudgeCrop(args: {
   readonly crop: NormalizedRect;
@@ -244,10 +253,26 @@ export function nudgeCrop(args: {
   readonly dyPixels: number;
 }): NormalizedRect {
   const { crop, oriented } = args;
+  const [x, width] = nudgeSpan(crop.x, crop.width, args.dxPixels, oriented.width);
+  const [y, height] = nudgeSpan(crop.y, crop.height, args.dyPixels, oriented.height);
+  return clampNormalizedRect({ x, y, width, height });
+}
+
+/**
+ * Moves a picture layer's crop by whole source pixels, keeping it inside the picture. Layers are
+ * sampled at fractional source pixels, so the crop moves by exactly that much with no snapping.
+ */
+export function nudgeLayerCrop(args: {
+  readonly crop: NormalizedRect;
+  readonly oriented: ImageSize;
+  readonly dxPixels: number;
+  readonly dyPixels: number;
+}): NormalizedRect {
+  const { crop, oriented } = args;
   return clampNormalizedRect({
     ...crop,
-    x: clamp(nudgeEdge(crop.x, args.dxPixels, oriented.width), 0, 1 - crop.width),
-    y: clamp(nudgeEdge(crop.y, args.dyPixels, oriented.height), 0, 1 - crop.height),
+    x: clamp(crop.x + args.dxPixels / oriented.width, 0, 1 - crop.width),
+    y: clamp(crop.y + args.dyPixels / oriented.height, 0, 1 - crop.height),
   });
 }
 

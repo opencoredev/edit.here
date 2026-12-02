@@ -21,6 +21,7 @@ import {
   MIN_SEGMENT_DURATION,
   moveAnnotation,
   nudgeCrop,
+  nudgeLayerCrop,
   parseVideoDocumentState,
   replaceImageAnnotation,
   resizeCrop,
@@ -259,6 +260,29 @@ describe("invariant counterexamples, second climb", () => {
     expect(xs).toEqual([2, 3, 4]);
     const down = nudgeCrop({ crop, oriented, dxPixels: 0, dyPixels: 1 });
     expect(imageCropPixels(down, oriented)).toEqual({ ...imageCropPixels(crop, oriented), y: 3 });
+  });
+
+  // x 49.5 px and width 50.5 px export as 50..100, clipped by the right edge; Left must move that
+  // 50 px span to 49..99, not grow it to 51 px.
+  it("CEX-GEO-03: a nudge moves the exported pixel span without resizing it", () => {
+    const oriented = { width: 100, height: 100 };
+    const crop = { x: 0.495, y: 0, width: 0.505, height: 1 };
+    expect(imageCropPixels(crop, oriented)).toEqual({ x: 50, y: 0, width: 50, height: 100 });
+    const left = nudgeCrop({ crop, oriented, dxPixels: -1, dyPixels: 0 });
+    expect(imageCropPixels(left, oriented)).toEqual({ x: 49, y: 0, width: 50, height: 100 });
+  });
+
+  // A picture layer's crop is sampled at fractional source pixels, so its nudge stays a plain
+  // one-pixel translation: Right then Left comes back to where it started.
+  it("CEX-GEO-03: a picture layer crop nudges by exactly one source pixel, fractions kept", () => {
+    const oriented = { width: 100, height: 100 };
+    const crop = { x: 0.015, y: 0.2, width: 0.3, height: 0.5 };
+    const right = nudgeLayerCrop({ crop, oriented, dxPixels: 1, dyPixels: 0 });
+    expect(right.x * 100).toBeCloseTo(2.5, 9);
+    expect(right.width).toBe(crop.width);
+    const back = nudgeLayerCrop({ crop: right, oriented, dxPixels: -1, dyPixels: 0 });
+    expect(back.x).toBeCloseTo(crop.x, 12);
+    expect(back.y).toBe(crop.y);
   });
 
   // With a red pen selected, clicking the red swatch (or leaving the custom color input without

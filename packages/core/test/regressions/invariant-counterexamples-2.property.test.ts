@@ -97,18 +97,21 @@ describe("invariant counterexamples, second climb", () => {
       fc.property(
         fc.integer({ min: 2, max: 4000 }),
         fc.integer({ min: 0, max: 7998 }),
-        fc.integer({ min: 1, max: 4000 }),
+        fc.integer({ min: 2, max: 8000 }),
         fc.constantFrom(-1, 1),
         fc.boolean(),
-        (size, halfPixels, widthPixels, step, vertical) => {
+        (size, halfPixels, widthHalfPixels, step, vertical) => {
           const start = halfPixels / 2;
-          fc.pre(widthPixels / size >= MIN_RECT_SIZE);
-          fc.pre(start + Math.min(0, step) >= 0 && start + Math.max(0, step) + widthPixels <= size);
+          const extent = widthHalfPixels / 2;
+          fc.pre(start + extent <= size && extent / size >= MIN_RECT_SIZE);
           const oriented = { width: size, height: size };
           const crop = vertical
-            ? { x: 0, y: start / size, width: 1, height: widthPixels / size }
-            : { x: start / size, y: 0, width: widthPixels / size, height: 1 };
+            ? { x: 0, y: start / size, width: 1, height: extent / size }
+            : { x: start / size, y: 0, width: extent / size, height: 1 };
           const before = imageCropPixels(crop, oriented);
+          const from = vertical ? before.y : before.x;
+          const span = vertical ? before.height : before.width;
+          fc.pre(span / size >= MIN_RECT_SIZE && from + step >= 0 && from + step + span <= size);
           const after = imageCropPixels(
             nudgeCrop({
               crop,
@@ -123,7 +126,12 @@ describe("invariant counterexamples, second climb", () => {
           );
         },
       ),
-      { examples: [[7, 3, 3, 1, false]] },
+      {
+        examples: [
+          [7, 3, 6, 1, false],
+          [100, 99, 101, -1, false],
+        ],
+      },
     );
   });
 
