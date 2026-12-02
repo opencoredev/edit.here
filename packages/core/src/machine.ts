@@ -49,6 +49,8 @@ export type EditorContext = {
   readonly toastSeq: number;
   readonly keybindsOpen: boolean;
   readonly error: string | null;
+  /** The open whose file failed to decode, while `error` is about it; else null. */
+  readonly failedId: string | null;
   readonly exportLabel: string | null;
 };
 
@@ -59,6 +61,7 @@ export const initialEditorContext: EditorContext = {
   toastSeq: 0,
   keybindsOpen: false,
   error: null,
+  failedId: null,
   exportLabel: null,
 };
 
@@ -138,7 +141,12 @@ export const editorMachine = setup({
       on: {
         "file.open": ({ context, event }) => ({
           target: "detecting",
-          context: { ...context, pending: { id: event.id, file: event.file }, error: null },
+          context: {
+            ...context,
+            pending: { id: event.id, file: event.file },
+            error: null,
+            failedId: null,
+          },
         }),
       },
     },
@@ -158,6 +166,7 @@ export const editorMachine = setup({
                 session: toMeta(pending, result.mediaKind),
                 pending: null,
                 error: null,
+                failedId: null,
                 toast: plainToast(context.toast),
               },
             };
@@ -166,12 +175,18 @@ export const editorMachine = setup({
             enq.raise({ type: "toast.show", message: result.message, tone: "error" });
             return { target: "editing", context: { ...context, pending: null } };
           }
-          return { target: "error", context: { ...context, pending: null, error: result.message } };
+          return {
+            target: "error",
+            context: { ...context, pending: null, error: result.message, failedId: null },
+          };
         },
         onError: ({ context }) => {
           const message = `Could not read ${context.pending?.file.name ?? "the file"}.`;
           return context.session === null
-            ? { target: "error", context: { ...context, pending: null, error: message } }
+            ? {
+                target: "error",
+                context: { ...context, pending: null, error: message, failedId: null },
+              }
             : { target: "editing", context: { ...context, pending: null } };
         },
       },
@@ -190,6 +205,7 @@ export const editorMachine = setup({
               session: null,
               keybindsOpen: false,
               error: event.message,
+              failedId: event.id,
               toast: plainToast(context.toast),
             },
           };
@@ -221,6 +237,7 @@ export const editorMachine = setup({
               session: null,
               keybindsOpen: false,
               error: event.message,
+              failedId: event.id,
               toast: plainToast(context.toast),
             },
           };
@@ -253,11 +270,16 @@ export const editorMachine = setup({
       on: {
         "file.open": ({ context, event }) => ({
           target: "detecting",
-          context: { ...context, pending: { id: event.id, file: event.file }, error: null },
+          context: {
+            ...context,
+            pending: { id: event.id, file: event.file },
+            error: null,
+            failedId: null,
+          },
         }),
         "error.dismiss": ({ context }) => ({
           target: "idle",
-          context: { ...context, error: null },
+          context: { ...context, error: null, failedId: null },
         }),
       },
     },

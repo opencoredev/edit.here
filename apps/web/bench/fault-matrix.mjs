@@ -48,6 +48,7 @@ import { createServer as createHttpServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { deflateSync, crc32 } from "node:zlib";
+import { resolveServedPath, servedFileInside } from "./serve-path.mjs";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const webRoot = path.resolve(here, "..");
@@ -793,14 +794,15 @@ function serveDist(dist) {
   };
   const server = createHttpServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
-    let file = path.join(dist, decodeURIComponent(url.pathname));
-    if (!file.startsWith(dist)) return res.writeHead(403).end();
+    let file = resolveServedPath(dist, url.pathname);
+    if (file === null) return res.writeHead(403).end();
     if (existsSync(file) && statSync(file).isDirectory()) file = path.join(file, "index.html");
     if (!existsSync(file)) {
       if (existsSync(file + ".html")) file = file + ".html";
       else if (path.extname(url.pathname) === "") file = path.join(dist, "index.html");
       else return res.writeHead(404).end();
     }
+    if (!servedFileInside(dist, file)) return res.writeHead(403).end();
     res.writeHead(200, {
       "content-type": types[path.extname(file)] ?? "application/octet-stream",
       "cache-control": "no-store",

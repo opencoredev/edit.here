@@ -44,6 +44,8 @@ type DropzoneHomeProps = {
   onDeleteRecent: (id: string) => void;
   onClearRecents: () => void;
   onDismissError: () => void;
+  /** Removes the file the error is about from Recent on this device; null when it isn't there. */
+  onRemoveFailed: (() => void) | null;
 };
 
 const FORMATS = ["PNG", "JPG", "WebP", "MP4", "WebM"] as const;
@@ -80,6 +82,7 @@ export function DropzoneHome({
   onDeleteRecent,
   onClearRecents,
   onDismissError,
+  onRemoveFailed,
 }: DropzoneHomeProps) {
   // The whole plate opens the picker; the button inside stays the keyboard path.
   const onPlateClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -147,7 +150,18 @@ export function DropzoneHome({
             className="flex w-full max-w-[640px] items-start gap-3 rounded-md bg-danger/10 px-4 py-3 text-start text-sm text-ink shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--cte-danger)_35%,transparent)]"
           >
             <Icon icon={AlertCircleIcon} className="mt-0.5 size-4 shrink-0 text-danger" />
-            <p className="flex-1">{error}</p>
+            <div className="flex min-w-0 flex-1 flex-col items-start gap-2 sm:flex-row sm:gap-3">
+              <p className="max-w-full min-w-0 flex-1 wrap-anywhere">{error}</p>
+              {onRemoveFailed === null ? null : (
+                <Button
+                  variant="secondary"
+                  className="h-7! shrink-0 sm:-my-1"
+                  onClick={onRemoveFailed}
+                >
+                  Remove from recents
+                </Button>
+              )}
+            </div>
             <button
               type="button"
               onClick={onDismissError}

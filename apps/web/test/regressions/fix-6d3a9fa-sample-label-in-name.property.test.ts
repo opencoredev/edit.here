@@ -67,6 +67,7 @@ async function home(state: HomeState): Promise<ReactElement> {
     onDeleteRecent: noop,
     onClearRecents: noop,
     onDismissError: noop,
+    onRemoveFailed: null,
   } satisfies ComponentProps<typeof DropzoneHomeComponent>;
   return createElement(
     LazyMotion,

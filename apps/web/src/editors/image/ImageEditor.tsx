@@ -69,6 +69,7 @@ import {
   imageExportOutput,
 } from "../../lib/image-encoders";
 import { randomId } from "../../lib/new-id";
+import { capturedPngAction } from "../../lib/png-fallback";
 import { detectPlatform, isEditableTarget } from "../../lib/platform";
 import { usePersist } from "../../lib/use-persist";
 import type { EditorCommonProps, ExportedFile } from "../types";
@@ -608,31 +609,36 @@ function ImageWorkspace({
 
   /** Copies the result as a PNG; settles when the clipboard took it (the header then says so). */
   const copy = useCallback((): Promise<void> => {
-    const fallback = {
-      label: "Download PNG",
-      run: () => {
-        exportFile("image/png").catch(() => onStatus("The PNG couldn't be saved.", "error"));
-      },
-    };
-    if (typeof ClipboardItem === "undefined" || navigator.clipboard?.write === undefined) {
-      onStatus(CLIPBOARD_MISSING, "error", fallback);
-      return Promise.reject(new Error("Clipboard images are not supported."));
-    }
-    // Hand the clipboard a promise right away so Safari keeps the user gesture.
-    const png = exportImage({
+    const encode: Parameters<typeof exportImage>[0] = {
       source: image.full,
       sourceSize: image.size,
       state: presentRef.current,
       layers: fullLayers,
       format: "image/png",
+    };
+    // Hand the clipboard a promise right away so Safari keeps the user gesture.
+    const png = exportImage(encode);
+    const fallback = capturedPngAction({
+      png,
+      encodeAgain: () => exportImage(encode),
+      save: (blob) =>
+        downloadBlob(
+          blob,
+          imageExportOutput({ sourceName: file.name, blob, requested: "image/png" }).fileName,
+        ),
+      onFailed: () => onStatus("The PNG couldn't be saved.", "error"),
     });
+    if (typeof ClipboardItem === "undefined" || navigator.clipboard?.write === undefined) {
+      onStatus(CLIPBOARD_MISSING, "error", fallback);
+      return Promise.reject(new Error("Clipboard images are not supported."));
+    }
     return navigator.clipboard
       .write([new ClipboardItem({ "image/png": png })])
       .catch((cause: unknown) => {
         onStatus(CLIPBOARD_REFUSED, "error", fallback);
         throw cause;
       });
-  }, [image, fullLayers, onStatus, exportFile]);
+  }, [image, fullLayers, onStatus, file.name]);
 
   // A saved WebP choice opened in Safari, which can't encode WebP, exports and reads as PNG.
   const exportFormat = encodableImageFormat(present.exportFormat);
