@@ -101,9 +101,13 @@ function readStoredColorMode(): ColorMode {
 }
 
 // Sample generators pull in mediabunny, so they load on first use.
-const SAMPLE_FACTORIES: Record<MediaKind, () => Promise<File>> = {
-  image: () => import("./lib/sample-generators").then((m) => m.createSampleImageFile()),
-  video: () => import("./lib/sample-generators").then((m) => m.createSampleVideoFile()),
+const loadSampleGenerators = () => import("./lib/sample-generators");
+const SAMPLE_FACTORIES: Record<
+  MediaKind,
+  (generators: Awaited<ReturnType<typeof loadSampleGenerators>>) => Promise<File>
+> = {
+  image: (generators) => generators.createSampleImageFile(),
+  video: (generators) => generators.createSampleVideoFile(),
 };
 
 // Each editor is its own chunk so a visitor only downloads the one they open.
@@ -282,10 +286,20 @@ export function App() {
   const chooseFile = useCallback(() => fileInputRef.current?.click(), []);
 
   const openSample = useCallback(
-    async (kind: MediaKind) => {
+    async function open(kind: MediaKind) {
       setLoadingSample(kind);
       try {
-        openFile(await SAMPLE_FACTORIES[kind](), randomId(), "sample");
+        const generators = await loadSampleGenerators().catch(() => null);
+        if (generators === null) {
+          send({
+            type: "toast.show",
+            message: "The sample couldn't load. Check your connection and try again.",
+            tone: "error",
+            action: { label: "Try again", run: () => void open(kind) },
+          });
+          return;
+        }
+        openFile(await SAMPLE_FACTORIES[kind](generators), randomId(), "sample");
       } catch (cause) {
         send({
           type: "toast.show",
