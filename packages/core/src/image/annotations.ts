@@ -48,13 +48,6 @@ export const ANNOTATION_COLORS: ReadonlyArray<{ readonly label: string; readonly
   { label: "Black", hex: "#1c1c1e" },
 ];
 
-/** Stroke presets as fractions of the long edge. */
-export const ANNOTATION_SIZES: ReadonlyArray<{ readonly label: string; readonly value: number }> = [
-  { label: "Small", value: 0.0025 },
-  { label: "Medium", value: 0.005 },
-  { label: "Large", value: 0.01 },
-];
-
 /** Smallest and largest `size` the size slider and resize handles allow (fractions of the long edge). */
 export const ANNOTATION_SIZE_MIN = 0.001;
 export const ANNOTATION_SIZE_MAX = 0.03;

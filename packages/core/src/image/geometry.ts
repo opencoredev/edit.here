@@ -28,8 +28,6 @@ export type ImageGeometry = ImageOrientation & {
   readonly crop: NormalizedRect;
 };
 
-export const IDENTITY_ORIENTATION: ImageOrientation = { rotation: 0, flipX: false };
-
 export function orientedSize(size: ImageSize, rotation: ImageRotation): ImageSize {
   return rotation === 90 || rotation === 270 ? { width: size.height, height: size.width } : size;
 }

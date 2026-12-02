@@ -126,8 +126,6 @@ export type ImageLayer = {
 /** Everything on the canvas above the base image, in paint order (last is on top). */
 export type ImageAnnotation = StrokeAnnotation | ImageLayer;
 
-export type ImageAnnotationKind = ImageAnnotation["kind"];
-
 export type ImageRotation = 0 | 90 | 180 | 270;
 
 export type BackgroundPreset =
