@@ -172,64 +172,45 @@ export function DropzoneHome({
           <ul className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
             {SAMPLES.map((sample) => (
               <li key={sample.kind} className="flex">
-                <SampleCard
-                  sample={sample}
-                  loading={loadingSample === sample.kind}
+                <button
+                  type="button"
+                  onClick={() => onSample(sample.kind)}
                   disabled={loadingSample !== null}
-                  onOpen={() => onSample(sample.kind)}
-                />
+                  aria-busy={loadingSample === sample.kind || undefined}
+                  className="sample-pill group flex w-full items-center gap-2.5 rounded-md py-2 pr-2.5 pl-2 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-default"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-sm bg-n3 text-ink-muted transition-colors duration-150 group-[:not(:disabled)]:group-hover:text-brand"
+                  >
+                    <Icon icon={sample.glyph} className="size-4" />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="sr-only">Open sample </span>
+                    <span className="text-sm leading-5 font-medium text-ink">{sample.title}</span>
+                    <span className="truncate text-xs leading-4 text-ink-muted">
+                      {sample.actions}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={[
+                      "flex size-3.5 shrink-0 items-center justify-center text-ink-muted transition-[opacity,translate] duration-150 ease-alloy [&_.themed-button-content]:inline-flex",
+                      loadingSample === sample.kind
+                        ? "opacity-100"
+                        : "opacity-0 -translate-x-1 group-focus-visible:translate-x-0 group-focus-visible:opacity-100 group-[:not(:disabled)]:group-hover:translate-x-0 group-[:not(:disabled)]:group-hover:opacity-100 max-sm:translate-x-0 max-sm:opacity-60",
+                    ].join(" ")}
+                  >
+                    <ButtonContent loading={loadingSample === sample.kind} contentKey={sample.kind}>
+                      <Icon icon={ArrowRight01Icon} className="size-3.5" />
+                    </ButtonContent>
+                  </span>
+                </button>
               </li>
             ))}
           </ul>
         </div>
       </section>
     </div>
-  );
-}
-
-function SampleCard({
-  sample,
-  loading,
-  disabled,
-  onOpen,
-}: {
-  sample: Sample;
-  loading: boolean;
-  disabled: boolean;
-  onOpen: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      disabled={disabled}
-      aria-busy={loading || undefined}
-      className="sample-pill group flex w-full items-center gap-2.5 rounded-md py-2 pr-2.5 pl-2 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-default"
-    >
-      <span
-        aria-hidden="true"
-        className="flex size-7 shrink-0 items-center justify-center rounded-sm bg-n3 text-ink-muted transition-colors duration-150 group-[:not(:disabled)]:group-hover:text-brand"
-      >
-        <Icon icon={sample.glyph} className="size-4" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="sr-only">Open sample </span>
-        <span className="text-sm leading-5 font-medium text-ink">{sample.title}</span>
-        <span className="truncate text-xs leading-4 text-ink-muted">{sample.actions}</span>
-      </span>
-      <span
-        aria-hidden="true"
-        className={[
-          "flex size-3.5 shrink-0 items-center justify-center text-ink-muted transition-[opacity,translate] duration-150 ease-alloy [&_.themed-button-content]:inline-flex",
-          loading
-            ? "opacity-100"
-            : "opacity-0 -translate-x-1 group-focus-visible:translate-x-0 group-focus-visible:opacity-100 group-[:not(:disabled)]:group-hover:translate-x-0 group-[:not(:disabled)]:group-hover:opacity-100 max-sm:translate-x-0 max-sm:opacity-60",
-        ].join(" ")}
-      >
-        <ButtonContent loading={loading} contentKey={sample.kind}>
-          <Icon icon={ArrowRight01Icon} className="size-3.5" />
-        </ButtonContent>
-      </span>
-    </button>
   );
 }
