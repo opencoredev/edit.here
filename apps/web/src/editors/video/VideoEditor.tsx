@@ -17,9 +17,9 @@ import {
   flipVideoX,
   formatDurationLabel,
   formatTimecode,
+  correctFrameSeek,
   frameAt,
   frameEnd,
-  frameMidpoint,
   frameStart,
   FULL_RECT,
   getActiveCrop,
@@ -53,6 +53,7 @@ import {
   SHUTTLE_PAUSED,
   sourceToOutputTime,
   splitVideoAtTime,
+  startFrameSeek,
   stepFrameTime,
   toggleDeleteVideoSegment,
   toggleVideoCrop,
@@ -65,6 +66,7 @@ import {
   videoExportFileName,
   videoFrameFileName,
   videoSegmentsEqual,
+  type FrameSeek,
   type FrameSize,
   type KeybindAction,
   type NormalizedRect,
@@ -369,15 +371,62 @@ function VideoWorkspace({
   // Every write to the element's time goes through the seeker, which holds the latest time the
   // user wants until it lands, whether playback runs or not (see `seeker.ts`).
   const seekerRef = useRef<Seeker | null>(null);
+  /**
+   * A frame-accurate seek in flight: the frame wanted, whether its seek has landed, and how many
+   * frames the video had presented when it was asked for.
+   */
+  const frameSeekRef = useRef<{
+    readonly seek: FrameSeek;
+    readonly presentedBefore: number;
+    readonly landed: boolean;
+  } | null>(null);
+  /** Frames the video has presented, counted to tell a frame shown after a seek from older ones. */
+  const presentedCountRef = useRef(0);
   useEffect(() => {
     if (videoElement === null) return;
-    const seeker = createSeeker(videoElement, (time) => playhead.set(time));
+    let presented: { readonly mediaTime: number; readonly count: number } | null = null;
+    // Once the seek has landed and its frame is on screen, check it is the frame asked for and
+    // seek again inside that frame when the browser showed a neighbour.
+    const check = () => {
+      const pending = frameSeekRef.current;
+      if (pending === null || !pending.landed || !videoElement.paused) return;
+      if (presented === null || presented.count <= pending.presentedBefore) return;
+      const next = correctFrameSeek({ frames, seek: pending.seek, presented: presented.mediaTime });
+      if (next === null) {
+        frameSeekRef.current = null;
+        return;
+      }
+      frameSeekRef.current = {
+        seek: next,
+        presentedBefore: presentedCountRef.current,
+        landed: false,
+      };
+      seeker.seek(next.time);
+      playhead.set(next.time);
+    };
+    const seeker = createSeeker(videoElement, (time) => {
+      playhead.set(time);
+      const pending = frameSeekRef.current;
+      if (pending === null || pending.landed) return;
+      frameSeekRef.current = { ...pending, landed: true };
+      check();
+    });
     seekerRef.current = seeker;
+    let callback = 0;
+    const onFrame = (_now: number, metadata: VideoFrameCallbackMetadata) => {
+      presentedCountRef.current += 1;
+      presented = { mediaTime: metadata.mediaTime, count: presentedCountRef.current };
+      check();
+      callback = videoElement.requestVideoFrameCallback(onFrame);
+    };
+    const watchesFrames = "requestVideoFrameCallback" in videoElement;
+    if (watchesFrames) callback = videoElement.requestVideoFrameCallback(onFrame);
     return () => {
+      if (watchesFrames) videoElement.cancelVideoFrameCallback(callback);
       seeker.dispose();
       if (seekerRef.current === seeker) seekerRef.current = null;
     };
-  }, [videoElement, playhead]);
+  }, [videoElement, playhead, frames]);
 
   const commit = useCallback((update: (state: VideoDocumentState) => VideoDocumentState) => {
     setHistory((h) => commitVideoState(h, update(h.present)));
@@ -387,6 +436,7 @@ function VideoWorkspace({
   const seekExact = useCallback(
     (time: number) => {
       const t = clamp(time, 0, duration);
+      frameSeekRef.current = null;
       seekerRef.current?.seek(t);
       playhead.set(t);
     },
@@ -395,7 +445,15 @@ function VideoWorkspace({
 
   /** Seeks to the middle of the frame at `time` so the browser shows exactly that frame. */
   const seek = useCallback(
-    (time: number) => seekExact(frameMidpoint(frames, frameAt(frames, time))),
+    (time: number) => {
+      const target = startFrameSeek(frames, frameAt(frames, time));
+      seekExact(target.time);
+      frameSeekRef.current = {
+        seek: target,
+        presentedBefore: presentedCountRef.current,
+        landed: false,
+      };
+    },
     [frames, seekExact],
   );
 

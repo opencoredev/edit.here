@@ -4,7 +4,9 @@ import {
   frameEnd,
   frameMidpoint,
   frameStart,
+  correctFrameSeek,
   frameTimesFromTimestamps,
+  startFrameSeek,
   stepFrameTime,
   uniformFrameTimes,
   type FrameTimes,
@@ -36,6 +38,43 @@ describe("frame times from a file", () => {
   it("drops timestamps at or past the end, and is null without any frame", () => {
     expect(times([0, 0.5, 1], 1).starts).toEqual([0, 0.5]);
     expect(frameTimesFromTimestamps({ timestamps: [Number.NaN, 2], end: 1 })).toBeNull();
+  });
+});
+
+describe("steering a seek onto the wanted frame", () => {
+  const vfr = times([3.4, 3.4333, 3.5, 3.5333], 3.6);
+
+  it("stops when the browser shows the wanted frame", () => {
+    const seek = startFrameSeek(vfr, 1);
+    expect(seek.time).toBeCloseTo(3.46665);
+    expect(correctFrameSeek({ frames: vfr, seek, presented: 3.4333 })).toBeNull();
+  });
+
+  it("halves toward the wanted frame until the browser shows it", () => {
+    let seek = startFrameSeek(vfr, 1);
+    // The browser keeps frame 0 up to 3.4656 and shows frame 2 from 3.4667.
+    const browser = (t: number) => (t < 3.4656 ? 3.4 : t < 3.4667 ? 3.4333 : 3.5);
+    for (let i = 0; i < 12; i++) {
+      const next = correctFrameSeek({ frames: vfr, seek, presented: browser(seek.time) });
+      if (next === null) break;
+      expect(next.time).toBeGreaterThanOrEqual(3.4333);
+      expect(next.time).toBeLessThan(3.5);
+      seek = next;
+    }
+    expect(browser(seek.time)).toBe(3.4333);
+  });
+
+  it("leaves a time it can't match to a frame alone", () => {
+    expect(
+      correctFrameSeek({ frames: vfr, seek: startFrameSeek(vfr, 1), presented: 3.45 }),
+    ).toBeNull();
+  });
+
+  it("accepts either frame of a shared timestamp", () => {
+    const shared = times([1.08, 1.12, 1.12, 1.2], 1.3);
+    expect(
+      correctFrameSeek({ frames: shared, seek: startFrameSeek(shared, 2), presented: 1.12 }),
+    ).toBeNull();
   });
 });
 

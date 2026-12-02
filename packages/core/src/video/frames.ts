@@ -7,10 +7,12 @@ import { clamp } from "../operations";
 
 /**
  * A video's frames in presentation order. `starts` is when each one starts showing, strictly
- * ascending; `end` is when the last one stops.
+ * ascending; `end` is when the last one stops. `timestamps` is each frame's own timestamp in
+ * the file, the time a browser reports for it; frames that share one show one after another.
  */
 export type FrameTimes = {
   readonly starts: readonly [number, ...number[]];
+  readonly timestamps: readonly number[];
   readonly end: number;
 };
 
@@ -18,13 +20,17 @@ export type FrameTimes = {
 const EPSILON = 1e-6;
 
 /** Frames at a constant `fps` from 0, for a file whose own frame times can't be read. */
-export function uniformFrameTimes(args: { readonly fps: number; readonly duration: number }): FrameTimes {
+export function uniformFrameTimes(args: {
+  readonly fps: number;
+  readonly duration: number;
+}): FrameTimes {
   const { fps, duration } = args;
   const count = Math.max(1, Math.ceil(duration * fps - EPSILON));
-  return {
-    starts: [0, ...Array.from({ length: count - 1 }, (_, i) => (i + 1) / fps)],
-    end: duration,
-  };
+  const starts: [number, ...number[]] = [
+    0,
+    ...Array.from({ length: count - 1 }, (_, i) => (i + 1) / fps),
+  ];
+  return { starts, timestamps: starts, end: duration };
 }
 
 /**
@@ -49,10 +55,11 @@ export function frameTimesFromTimestamps(args: {
     if (t !== undefined && t - begin <= EPSILON) continue;
     const next = t ?? args.end;
     const count = i - runStart;
-    for (let k = runStart === 0 ? 1 : 0; k < count; k++) starts.push(begin + ((next - begin) * k) / count);
+    for (let k = runStart === 0 ? 1 : 0; k < count; k++)
+      starts.push(begin + ((next - begin) * k) / count);
     runStart = i;
   }
-  return { starts, end: args.end };
+  return { starts, timestamps: sorted, end: args.end };
 }
 
 /** Index of the frame shown at `time`: the last one starting at or before it, else the first. */
@@ -95,4 +102,50 @@ export function stepFrameTime(args: {
   const { frames } = args;
   const target = clamp(frameAt(frames, args.time) + args.direction, 0, frames.starts.length - 1);
   return frameMidpoint(frames, target);
+}
+
+/** Close enough to call two reported frame times the same (browsers round them to microseconds). */
+const SAME_FRAME = 1e-4;
+
+/**
+ * A seek aimed at showing frame `index`: the time to seek to, inside `low` to `high` where the
+ * frame should show.
+ */
+export type FrameSeek = {
+  readonly index: number;
+  readonly time: number;
+  readonly low: number;
+  readonly high: number;
+};
+
+/** The first seek for frame `index`: its middle. */
+export function startFrameSeek(frames: FrameTimes, index: number): FrameSeek {
+  const low = frameStart(frames, index);
+  const high = frameEnd(frames, index);
+  return { index, time: (low + high) / 2, low, high };
+}
+
+/**
+ * The next seek when the browser presented the frame with timestamp `presented` after `seek`.
+ * Browsers don't all show the frame whose time span holds the seek time (Chrome can keep the
+ * previous frame of a variable-rate H.264 file far past its end), so this halves the span toward
+ * the wanted frame. Null when the wanted frame shows, the span is used up, or `presented` matches
+ * no frame (the browser counts time differently, so there is nothing to steer by).
+ */
+export function correctFrameSeek(args: {
+  readonly frames: FrameTimes;
+  readonly seek: FrameSeek;
+  readonly presented: number;
+}): FrameSeek | null {
+  const { frames, seek, presented } = args;
+  const shown = frames.timestamps[frameAt(frames, presented)];
+  const wanted = frames.timestamps[seek.index];
+  if (shown === undefined || wanted === undefined) return null;
+  if (Math.abs(shown - presented) > SAME_FRAME || Math.abs(wanted - presented) <= SAME_FRAME) {
+    return null;
+  }
+  const next =
+    presented < wanted ? { low: seek.time, high: seek.high } : { low: seek.low, high: seek.time };
+  if (next.high - next.low < SAME_FRAME) return null;
+  return { index: seek.index, time: (next.low + next.high) / 2, ...next };
 }
