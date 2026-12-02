@@ -54,15 +54,26 @@ export function HintButton({
 }: HintButtonProps) {
   const narrow = useIsNarrow();
   if (narrow && mobileLabel !== undefined) {
+    // Phone tool tile: icon over a one-word caption, sized for a thumb. The active tool gets a
+    // brand-tinted pill, like the selected tool in iOS Markup.
+    const accessibleLabel =
+      label === mobileLabel
+        ? undefined
+        : label.toLowerCase().includes(mobileLabel.toLowerCase())
+          ? label
+          : `${mobileLabel}, ${label.toLowerCase()}`;
     return (
-      <ToolTile
-        label={label}
-        mobileLabel={mobileLabel}
-        icon={icon}
+      <button
+        type="button"
         onClick={onClick}
         disabled={disabled}
-        pressed={pressed}
-      />
+        aria-pressed={pressed}
+        aria-label={accessibleLabel}
+        className="flex h-[50px] min-w-[52px] shrink-0 touch-manipulation flex-col items-center justify-center gap-1 rounded-md px-1.5 text-[10px] leading-none font-medium text-ink-muted transition-colors duration-150 select-none [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand active:bg-n3 disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-brand/15 aria-pressed:text-brand [&_svg]:size-5"
+      >
+        {icon}
+        <span aria-hidden={accessibleLabel === undefined ? undefined : true}>{mobileLabel}</span>
+      </button>
     );
   }
   const labelled = showLabel && labelClassName === undefined;
@@ -118,45 +129,5 @@ export function HintButton({
         </Tooltip.Positioner>
       </Tooltip.Portal>
     </Tooltip.Root>
-  );
-}
-
-/**
- * Phone tool tile: icon over a one-word caption, sized for a thumb. The active tool gets a
- * brand-tinted pill, like the selected tool in iOS Markup.
- */
-export function ToolTile({
-  label,
-  mobileLabel,
-  icon,
-  onClick,
-  disabled = false,
-  pressed,
-}: {
-  label: string;
-  mobileLabel: string;
-  icon: ReactNode;
-  onClick: () => void;
-  disabled?: boolean;
-  pressed?: boolean | undefined;
-}) {
-  const accessibleLabel =
-    label === mobileLabel
-      ? undefined
-      : label.toLowerCase().includes(mobileLabel.toLowerCase())
-        ? label
-        : `${mobileLabel}, ${label.toLowerCase()}`;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={pressed}
-      aria-label={accessibleLabel}
-      className="flex h-[50px] min-w-[52px] shrink-0 touch-manipulation flex-col items-center justify-center gap-1 rounded-md px-1.5 text-[10px] leading-none font-medium text-ink-muted transition-colors duration-150 select-none [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand active:bg-n3 disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-brand/15 aria-pressed:text-brand [&_svg]:size-5"
-    >
-      {icon}
-      <span aria-hidden={accessibleLabel === undefined ? undefined : true}>{mobileLabel}</span>
-    </button>
   );
 }
