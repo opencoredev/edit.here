@@ -107,6 +107,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type RefObject,
 } from "react";
 import {
   DockBar,
@@ -130,7 +131,6 @@ import { useObjectUrl } from "../../lib/use-object-url";
 import { useIsNarrow } from "../../lib/use-is-narrow";
 import type { EditorCommonProps, EditorToolbarActions, ExportedFile } from "../types";
 import { InlineSlider, Segmented } from "../image/controls";
-import { useElementSize } from "../image/use-element-size";
 import { CropOverlay } from "./CropOverlay";
 import { downloadBlob, exportVideo } from "./export-video";
 import {
@@ -255,6 +255,24 @@ function comboFor(action: KeybindAction): string {
   return KEYBIND_CATALOG[action].keys[0];
 }
 
+/** Fits a box of `aspect` (width / height) inside the element's content box. */
+function useFittedSize(ref: RefObject<HTMLElement | null>, aspect: number): FrameSize {
+  const [size, setSize] = useState<FrameSize>({ width: 0, height: 0 });
+  useEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry === undefined) return;
+      const { width, height } = entry.contentRect;
+      const fitWidth = Math.min(width, height * aspect);
+      setSize({ width: Math.floor(fitWidth), height: Math.floor(fitWidth / aspect) });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, aspect]);
+  return size;
+}
+
 /** The kept span the trim handles sit on, or null when every segment is cut. */
 function trimBoundsOf(segments: readonly VideoSegment[]): TrimBounds | null {
   const start = firstKeptTime(segments);
@@ -327,9 +345,7 @@ function VideoWorkspace({
     previewCrop === null
       ? oriented.width / oriented.height
       : (previewCrop.width * oriented.width) / (previewCrop.height * oriented.height);
-  const stage = useElementSize(stageRef);
-  const fitWidth = Math.min(stage.width, stage.height * previewAspect);
-  const box = { width: Math.floor(fitWidth), height: Math.floor(fitWidth / previewAspect) };
+  const box = useFittedSize(stageRef, previewAspect);
   const exporting = exportProgress !== null;
 
   const docRef = useRef(doc);

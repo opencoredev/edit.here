@@ -21,7 +21,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useElementSize } from "../image/use-element-size";
 import { useFilmstrip, useWaveform } from "./media-previews";
 import { usePlayhead, usePlayheadSelector, type PlayheadStore } from "./playhead";
 
@@ -66,6 +65,20 @@ type TimelineProps = {
   readonly onTrim: (edge: TrimEdge, time: number, phase: ScrubPhase) => void;
   readonly onToggleSegment: (id: string) => void;
 };
+
+function useElementWidth(ref: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry !== undefined) setWidth(Math.round(entry.contentRect.width));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
+}
 
 function percent(time: number, duration: number): string {
   return `${(clamp(time / duration, 0, 1) * 100).toFixed(4)}%`;
@@ -431,7 +444,7 @@ const TrimHandles = memo(function TrimHandles(props: {
 export function Timeline(props: TimelineProps) {
   const { duration, frameRate, segments, playhead, onScrub, onToggleSegment } = props;
   const trackRef = useRef<HTMLDivElement>(null);
-  const width = Math.round(useElementSize(trackRef).width);
+  const width = useElementWidth(trackRef);
   // The slider's value follows the playhead without re-rendering the timeline every frame.
   useLayoutEffect(() => {
     const track = trackRef.current;
