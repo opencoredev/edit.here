@@ -462,13 +462,9 @@ export function Timeline(props: TimelineProps) {
     onScrub(timeAt(event.clientX), "start");
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!scrubbing.current) {
-      if (event.pointerType === "mouse") {
-        setHoveredId(findSegmentAt(segments, timeAt(event.clientX))?.id ?? null);
-      }
-      return;
-    }
-    onScrub(timeAt(event.clientX), "move");
+    if (scrubbing.current) onScrub(timeAt(event.clientX), "move");
+    else if (event.pointerType === "mouse")
+      setHoveredId(findSegmentAt(segments, timeAt(event.clientX))?.id ?? null);
   };
   const onPointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!scrubbing.current) return;
