@@ -49,22 +49,13 @@ function rotateRectBy(rect: NormalizedRect, rotation: ImageRotation): Normalized
   return out;
 }
 
-function inverseRotation(rotation: ImageRotation): ImageRotation {
-  switch (rotation) {
-    case 0:
-      return 0;
-    case 90:
-      return 270;
-    case 180:
-      return 180;
-    case 270:
-      return 90;
-    default: {
-      const _exhaustive: never = rotation;
-      return _exhaustive;
-    }
-  }
-}
+/** The turn that undoes each turn. */
+export const INVERSE_TURN: Record<ImageRotation, ImageRotation> = {
+  0: 0,
+  90: 270,
+  180: 180,
+  270: 90,
+};
 
 /** Source space → oriented space. */
 export function orientRect(rect: NormalizedRect, orientation: ImageOrientation): NormalizedRect {
@@ -74,7 +65,7 @@ export function orientRect(rect: NormalizedRect, orientation: ImageOrientation):
 
 /** Oriented space → source space. */
 export function unorientRect(rect: NormalizedRect, orientation: ImageOrientation): NormalizedRect {
-  const unrotated = rotateRectBy(rect, inverseRotation(orientation.rotation));
+  const unrotated = rotateRectBy(rect, INVERSE_TURN[orientation.rotation]);
   return orientation.flipX ? mirrorRectX(unrotated) : unrotated;
 }
 
@@ -137,7 +128,7 @@ export function flipGeometryX<T extends ImageGeometry>(geometry: T): T {
   return {
     ...geometry,
     flipX: !geometry.flipX,
-    rotation: inverseRotation(geometry.rotation),
+    rotation: INVERSE_TURN[geometry.rotation],
     crop: mirrorRectX(geometry.crop),
   };
 }
