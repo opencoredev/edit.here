@@ -208,15 +208,8 @@ export function decodeHeader(input: unknown): Header | null {
 }
 
 /** The version 1 header under `active` of the `workspace` store. */
-type LegacyHeader = {
-  readonly id: string;
-  readonly meta: LoadedMediaMeta;
-  readonly fileName: string;
-  readonly fileType: string;
-  readonly state: unknown;
-  readonly extraFileIds: readonly string[];
+type LegacyHeader = Omit<Header, "fileToken" | "extraTokens" | "thumbnail" | "writeId"> & {
   readonly blobTokens?: Readonly<Record<string, string>> | undefined;
-  readonly updatedAt: number;
 };
 
 export function decodeLegacyHeader(input: unknown): LegacyHeader | null {
@@ -231,14 +224,7 @@ export function decodeLegacyHeader(input: unknown): LegacyHeader | null {
   return { ...base, ...(hasTokens ? { blobTokens } : {}), updatedAt };
 }
 
-type StoredExtra = {
-  readonly id: string;
-  readonly name: string;
-  readonly type: string;
-  readonly blob: Blob;
-};
-
-export function decodeExtra(input: unknown): StoredExtra | null {
+export function decodeExtra(input: unknown): StoredExtraFile | null {
   if (!isFields(input)) return null;
   const { id, name, type, blob } = input;
   if (!isString(id) || !isString(name) || !isString(type) || !(blob instanceof Blob)) {
