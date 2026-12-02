@@ -179,32 +179,29 @@ type Header = {
   readonly writeId?: string | undefined;
 };
 
-export function decodeHeader(input: unknown): Header | null {
-  if (!isFields(input) || !("state" in input)) return null;
-  const { id, fileName, fileType, state, fileToken, thumbnail, updatedAt } = input;
+/** The fields both header versions start with, or null. */
+function decodeHeaderBase(input: Fields) {
+  if (!("state" in input)) return null;
+  const { id, fileName, fileType, state } = input;
   const meta = decodeMeta(input.meta);
   if (!isString(id) || meta === undefined || !isString(fileName) || !isString(fileType)) {
     return null;
   }
   const extraFileIds = stringArray(input.extraFileIds);
-  if (extraFileIds === undefined || !isString(fileToken)) return null;
+  return extraFileIds === undefined ? null : { id, meta, fileName, fileType, state, extraFileIds };
+}
+
+export function decodeHeader(input: unknown): Header | null {
+  if (!isFields(input)) return null;
+  const base = decodeHeaderBase(input);
+  const { fileToken, thumbnail, updatedAt } = input;
+  if (base === null || !isString(fileToken)) return null;
   const extraTokens = stringRecord(input.extraTokens);
   if (extraTokens === undefined || (thumbnail !== null && !isString(thumbnail))) {
     return null;
   }
   if (!isFiniteNumber(updatedAt)) return null;
-  const header: Header = {
-    id,
-    meta,
-    fileName,
-    fileType,
-    state,
-    extraFileIds,
-    fileToken,
-    extraTokens,
-    thumbnail,
-    updatedAt,
-  };
+  const header: Header = { ...base, fileToken, extraTokens, thumbnail, updatedAt };
   if (!("writeId" in input)) return header;
   const { writeId } = input;
   return writeId === undefined || isString(writeId) ? { ...header, writeId } : null;
@@ -223,29 +220,15 @@ type LegacyHeader = {
 };
 
 export function decodeLegacyHeader(input: unknown): LegacyHeader | null {
-  if (!isFields(input) || !("state" in input)) return null;
-  const { id, fileName, fileType, state } = input;
-  const meta = decodeMeta(input.meta);
-  if (!isString(id) || meta === undefined || !isString(fileName) || !isString(fileType)) {
-    return null;
-  }
-  const extraFileIds = stringArray(input.extraFileIds);
-  if (extraFileIds === undefined) return null;
+  if (!isFields(input)) return null;
+  const base = decodeHeaderBase(input);
+  if (base === null) return null;
   const hasTokens = "blobTokens" in input;
   const blobTokens = input.blobTokens === undefined ? undefined : stringRecord(input.blobTokens);
   if (input.blobTokens !== undefined && blobTokens === undefined) return null;
   const { updatedAt } = input;
   if (!isFiniteNumber(updatedAt)) return null;
-  return {
-    id,
-    meta,
-    fileName,
-    fileType,
-    state,
-    extraFileIds,
-    ...(hasTokens ? { blobTokens } : {}),
-    updatedAt,
-  };
+  return { ...base, ...(hasTokens ? { blobTokens } : {}), updatedAt };
 }
 
 type StoredExtra = {
