@@ -535,6 +535,10 @@ export function PreviewStage({
     willChange: dragging ? "transform" : undefined,
     "--stage-zoom": viewport.zoom,
   };
+  const contentBox = {
+    ...placeRect(layout.content, layout.output),
+    borderRadius: layout.radius * k,
+  };
   // A drafting dot grid behind the canvas that pans and zooms with it.
   const spacing = dotGridSpacing(viewport.zoom);
   const gridStyle: CSSProperties = {
@@ -557,13 +561,7 @@ export function PreviewStage({
             style={backgroundStyle(background)}
           >
             <FrameShadowShapes layout={layout} k={k} />
-            <div
-              className="absolute overflow-hidden"
-              style={{
-                ...placeRect(layout.content, layout.output),
-                borderRadius: layout.radius * k,
-              }}
-            >
+            <div className="absolute overflow-hidden" style={contentBox}>
               <canvas ref={canvasRef} role="img" aria-label={label} className="block size-full" />
             </div>
             {layout.hairline > 0 ? (
@@ -571,8 +569,7 @@ export function PreviewStage({
                 aria-hidden="true"
                 className="pointer-events-none absolute"
                 style={{
-                  ...placeRect(layout.content, layout.output),
-                  borderRadius: layout.radius * k,
+                  ...contentBox,
                   boxShadow: `inset 0 0 0 ${layout.hairline * k}px ${HAIRLINE_COLOR}`,
                 }}
               />
