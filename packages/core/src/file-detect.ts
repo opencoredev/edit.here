@@ -19,17 +19,38 @@ const EXTENSION_KINDS: Readonly<Record<string, MediaKind>> = {
 
 export const SUPPORTED_EXTENSIONS: readonly string[] = Object.keys(EXTENSION_KINDS);
 
-/** Value for an `<input type="file" accept>` attribute. */
+const IMAGE_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "image/bmp",
+  "image/heic",
+  "image/heif",
+] as const;
+
+/**
+ * Value for an `<input type="file" accept>` attribute. Images are listed by type rather than
+ * `image/*`, which would offer SVGs that detection then refuses.
+ */
 export const FILE_INPUT_ACCEPT = [
-  "image/*",
+  ...IMAGE_MIME_TYPES,
   "video/*",
   ...SUPPORTED_EXTENSIONS.map((ext) => `.${ext}`),
 ].join(",");
 
-function kindFromMimeType(mimeType: string): MediaKind | null {
-  const type = mimeType.toLowerCase().split(";")[0]?.trim() ?? "";
-  // SVG is an image MIME type but a document format the raster editor can't open safely.
-  if (type === "image/svg+xml") return null;
+/** SVG is an image MIME type but a document format the raster editor can't open safely. */
+const REFUSED_MIME_TYPE = "image/svg+xml";
+
+function mimeEssence(mimeType: string): string {
+  if (mimeType === "") return "";
+  const lower = mimeType.toLowerCase();
+  const semicolon = lower.indexOf(";");
+  return (semicolon < 0 ? lower : lower.slice(0, semicolon)).trim();
+}
+
+function kindFromMimeType(type: string): MediaKind | null {
   if (type.startsWith("image/")) return "image";
   if (type.startsWith("video/")) return "video";
   return null;
@@ -42,9 +63,14 @@ function kindFromExtension(fileName: string): MediaKind | null {
   return EXTENSION_KINDS[ext] ?? null;
 }
 
-/** Pure detection: MIME type first, then file extension (pasted files often lack a MIME type). */
+/**
+ * Pure detection: MIME type first, then file extension (pasted files often lack a MIME type). An
+ * SVG type refuses the file outright, so a raster-looking name can't overrule it.
+ */
 export function detectMediaKindSync(file: FileLike): MediaKind | null {
-  return kindFromMimeType(file.type) ?? kindFromExtension(file.name);
+  const type = mimeEssence(file.type);
+  if (type === REFUSED_MIME_TYPE) return null;
+  return kindFromMimeType(type) ?? kindFromExtension(file.name);
 }
 
 export function detectMediaKind(file: FileLike): Effect.Effect<MediaKind, UnsupportedFileError> {

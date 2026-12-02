@@ -5,8 +5,15 @@ import { themeContainer, themeFamily, themePart } from "./component-theme";
 import { MenuItemContent } from "./menu-item-content";
 
 // Split out of primitives.tsx and consumer.tsx so menus load apart from the other families.
+// Spreading the whole Base UI namespace would keep every part (filter menus included), so the
+// base lists only the unthemed parts the app renders.
 
-export const ThemedMenu = themeFamily(BaseMenu, () => ({
+export const ThemedMenu = themeFamily({
+  Root: BaseMenu.Root,
+  Portal: BaseMenu.Portal,
+  Group: BaseMenu.Group,
+  RadioGroup: BaseMenu.RadioGroup,
+}, () => ({
   Trigger: themePart(BaseMenu.Trigger, 'menu', 'trigger', 'ui-button'),
   Positioner: themeContainer(BaseMenu.Positioner, 'ui-positioner'),
   Popup: themePart(

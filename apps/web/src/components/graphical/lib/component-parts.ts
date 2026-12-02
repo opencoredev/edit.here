@@ -183,12 +183,14 @@ export function getComponentParts(
   component: ComponentId,
 ): readonly ComponentPart[] {
   const parts = isCatalogComponent(component)
-    ? CATALOG[component].parts
+    ? CATALOG[component]!.parts
     : component === 'button'
       ? BUTTON_PARTS
       : component === 'combobox'
         ? COMBOBOX_PARTS
         : CONTROL_PARTS[component];
+  if (!parts)
+    throw new Error(`${component} has no entry in the trimmed Graphical catalog`);
   return parts.map((part) => {
     const properties: ComponentProperty[] = [...part.properties];
     if (!properties.includes('shadows')) properties.push('shadows');
@@ -205,7 +207,7 @@ export function getComponentParts(
 }
 
 export function defaultComponentPart(component: ComponentId): ComponentPartId {
-  if (isCatalogComponent(component)) return CATALOG[component].parts[0]!.id;
+  if (isCatalogComponent(component)) return CATALOG[component]!.parts[0]!.id;
   return component === 'combobox' ? 'input' : 'control';
 }
 
@@ -262,7 +264,7 @@ export function resolveComponentPartTokens(
   if (!definition.states.includes(state)) state = 'rest';
   const base = resolveComponentTokens(document, component, 'rest', variant);
   if (isCatalogComponent(component)) {
-    const authored = CATALOG[component].parts.find((item) => item.id === part)!;
+    const authored = CATALOG[component]!.parts.find((item) => item.id === part)!;
     const authoredState = { ...authored.stateDefaults?.[state] };
     // Borderless controls need their own fill against the surrounding surface.
     // Keep this below authored edits so existing theme customizations stay literal.

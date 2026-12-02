@@ -8,6 +8,7 @@ import {
 } from "@edit-here/core";
 import type { Cropper as CropperApi, CropValue } from "@zriz/react";
 import * as Cropper from "@zriz/react/cropper";
+import "@zriz/react/styles.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { aspectRatioOf, type AspectPreset } from "./aspect";
 

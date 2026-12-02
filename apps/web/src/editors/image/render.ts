@@ -32,7 +32,7 @@ import {
   redactionCellSize,
   resolveExportBackground,
   SAFE_CANVAS_PIXELS,
-  scaleToFitArea,
+  scaleLayoutToFitArea,
   sourceRectToView,
   textAnnotationBox,
   viewRectToCanvasPixels,
@@ -1001,8 +1001,11 @@ export async function exportImageBlob(args: {
   try {
     return await canvasToBlob(renderAtScale({ ...args, scale: 1 }), args.format, quality);
   } catch (cause) {
-    const full = layoutForState({ sourceSize: args.sourceSize, state: args.state });
-    const scale = scaleToFitArea(full.output, SAFE_CANVAS_PIXELS);
+    const scale = scaleLayoutToFitArea({
+      layoutAt: (at) =>
+        layoutForState({ sourceSize: args.sourceSize, state: args.state, scale: at }),
+      maxPixels: SAFE_CANVAS_PIXELS,
+    });
     if (scale >= 1) throw cause;
     return canvasToBlob(renderAtScale({ ...args, scale }), args.format, quality);
   }

@@ -90,6 +90,18 @@ export function sourceRectToView(rect: NormalizedRect, geometry: ImageGeometry):
   };
 }
 
+/**
+ * The view-space size of a source rect `MIN_RECT_SIZE` on each side. Edge drags stop here, so a
+ * box resized under a tight crop never needs growing back in source space, which would move the
+ * edge the user isn't dragging.
+ */
+export function minViewRectSize(geometry: ImageGeometry): ImageSize {
+  return {
+    width: MIN_RECT_SIZE / geometry.crop.width,
+    height: MIN_RECT_SIZE / geometry.crop.height,
+  };
+}
+
 /** View space → source space. */
 export function viewRectToSource(rect: NormalizedRect, geometry: ImageGeometry): NormalizedRect {
   const { crop } = geometry;
@@ -164,33 +176,44 @@ export function rectFromPoints(
 }
 
 /**
+ * Moves one edge-aligned span of `size` by `delta`, keeping it inside the unit square. A span
+ * that starts past that range (wider than the view, or poking out of it) may stay where it is or
+ * move back in, but never jumps, so a drag along the other axis leaves it alone.
+ */
+function moveSpan(start: number, delta: number, size: number): number {
+  return clamp(start + delta, Math.min(0, 1 - size, start), Math.max(0, 1 - size, start));
+}
+
+/**
  * Applies a drag of (dx, dy) to `rect` through `handle`. Moves keep the size and stay inside
- * the unit square; edge drags stop at the opposite edge minus `minSize`.
+ * the unit square; edge drags stop at the opposite edge minus `minSize` (one value for both
+ * axes, or a width and height).
  */
 export function dragRect(args: {
   readonly rect: NormalizedRect;
   readonly handle: RectHandle;
   readonly dx: number;
   readonly dy: number;
-  readonly minSize?: number;
+  readonly minSize?: number | ImageSize;
 }): NormalizedRect {
   const { rect, handle, dx, dy } = args;
-  const min = args.minSize ?? MIN_RECT_SIZE;
+  const minSize = args.minSize ?? MIN_RECT_SIZE;
+  const min = typeof minSize === "number" ? { width: minSize, height: minSize } : minSize;
   if (handle === "move") {
     return {
       ...rect,
-      x: clamp(rect.x + dx, 0, 1 - rect.width),
-      y: clamp(rect.y + dy, 0, 1 - rect.height),
+      x: moveSpan(rect.x, dx, rect.width),
+      y: moveSpan(rect.y, dy, rect.height),
     };
   }
   let x0 = rect.x;
   let y0 = rect.y;
   let x1 = rect.x + rect.width;
   let y1 = rect.y + rect.height;
-  if (handle.includes("w")) x0 = clamp(x0 + dx, 0, x1 - min);
-  if (handle.includes("e")) x1 = clamp(x1 + dx, x0 + min, 1);
-  if (handle.includes("n")) y0 = clamp(y0 + dy, 0, y1 - min);
-  if (handle.includes("s")) y1 = clamp(y1 + dy, y0 + min, 1);
+  if (handle.includes("w")) x0 = clamp(x0 + dx, 0, x1 - min.width);
+  if (handle.includes("e")) x1 = clamp(x1 + dx, x0 + min.width, 1);
+  if (handle.includes("n")) y0 = clamp(y0 + dy, 0, y1 - min.height);
+  if (handle.includes("s")) y1 = clamp(y1 + dy, y0 + min.height, 1);
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 

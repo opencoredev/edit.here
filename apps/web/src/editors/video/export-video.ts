@@ -17,10 +17,12 @@ import {
   isCopyExact,
   mapIntervalToRanges,
   resolveVideoExportFormat,
+  scrubMp4EncodedMetadata,
   softClipSample,
   timeScaleChannel,
   videoEncodeCandidates,
   type AudioExportChoice,
+  type EncodedMetadataScrub,
   type ExportAudioCodec,
   type ExportRange,
   type ExportVideoCodec,
@@ -268,12 +270,24 @@ function audioOptions(args: {
   }
 }
 
+/** Copied audio still carries source data the scrub can't remove; encode the audio instead. */
+class AudioNotCopyable extends Error {}
+
 type Converted = {
   readonly buffer: ArrayBuffer;
+  /** Whether source data inside the copied packets is gone; an unscrubbable copy must re-encode. */
+  readonly encodedMetadata: EncodedMetadataScrub;
   readonly mimeType: string;
   readonly warnings: string[];
 };
 
+/**
+ * Writes the converted file with none of the source's metadata: mediabunny copies the input's tags
+ * (title, comment, artist, date, location, cover art, raw atoms) and each track's name, language
+ * and disposition unless told otherwise, and copied packets keep the encoder and camera data
+ * inside them (scrubbed from MP4 here; WebM's copyable codecs carry none). An export must not
+ * carry any of it out of the editor.
+ */
 async function convert(args: {
   readonly input: Input;
   readonly format: VideoExportFormat;
@@ -297,8 +311,14 @@ async function convert(args: {
     trim: args.trim,
     video: args.video,
     audio: args.audio,
+    tags: {},
     showWarnings: false,
   });
+  for (const track of output.tracks) {
+    delete track.metadata.name;
+    delete track.metadata.languageCode;
+    delete track.metadata.disposition;
+  }
   const videoDiscarded = conversion.discardedTracks.find((d) => d.track.isVideoTrack());
   if (!conversion.isValid || videoDiscarded !== undefined) {
     const reason = videoDiscarded?.reason ?? conversion.discardedTracks[0]?.reason ?? "unknown";
@@ -319,6 +339,10 @@ async function convert(args: {
   if (buffer === null) throw new Error("The encoder produced no data.");
   return {
     buffer,
+    encodedMetadata:
+      args.format === "mp4"
+        ? scrubMp4EncodedMetadata(new Uint8Array(buffer))
+        : { kind: "clean", scrubbed: 0 },
     mimeType: await output.getMimeType(),
     warnings: audioDiscards.map((d) => describeDiscard(d.reason, "audio")),
   };
@@ -356,6 +380,10 @@ async function tryCopyTrim(args: {
     keyHints: exportArgs.keyHints,
     onProgress: exportArgs.onProgress,
   });
+  if (copied.encodedMetadata.kind === "unscrubbable") {
+    if (copied.encodedMetadata.track === "audio") throw new AudioNotCopyable();
+    return null;
+  }
   const span = await videoSpan(copied.buffer);
   const exact =
     span !== null &&
@@ -387,7 +415,7 @@ async function reencode(args: {
   });
   if (encoder.kind === "unsupported") throw new Error(encoder.message);
   const { retime } = args;
-  return convert({
+  const converted = await convert({
     input: args.input,
     format: plan.format,
     trim: args.trim,
@@ -406,9 +434,31 @@ async function reencode(args: {
     keyHints: args.exportArgs.keyHints,
     onProgress: args.exportArgs.onProgress,
   });
+  const scrub = converted.encodedMetadata;
+  if (scrub.kind === "unscrubbable") {
+    if (scrub.track === "audio") throw new AudioNotCopyable();
+    throw new Error(`Couldn't remove the source's encoder data from the export (${scrub.reason}).`);
+  }
+  return converted;
 }
 
+/**
+ * Exports `selected`, copying the source audio where it can. Audio whose copied packets keep data
+ * the scrub can't remove (an AAC program config element) is exported again, encoded.
+ */
 export async function exportVideo(selected: ExportArgs): Promise<ExportResult> {
+  try {
+    return await exportWith(selected);
+  } catch (cause) {
+    if (!(cause instanceof AudioNotCopyable) || selected.sourceAudio === null) throw cause;
+    return exportWith({
+      ...selected,
+      sourceAudio: { codec: null, decodable: selected.sourceAudio.decodable },
+    });
+  }
+}
+
+async function exportWith(selected: ExportArgs): Promise<ExportResult> {
   const ranges: readonly ExportRange[] =
     selected.plan.kind === "trim" ? [selected.plan.range] : selected.plan.ranges;
   const first = ranges[0];

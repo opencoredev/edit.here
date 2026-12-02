@@ -139,7 +139,7 @@ import {
   usePlayheadSelector,
   type PlayheadStore,
 } from "./playhead";
-import { writeFrameToClipboard } from "./copy-frame";
+import { encodeFramePng, writeFrameToClipboard } from "./copy-frame";
 import { attachPreviewAudio, releasePreviewAudio, setPreviewGain } from "./preview-audio";
 import { probeVideo, type ProbeResult, type VideoProbe } from "./probe";
 import { createSeeker, type Seeker } from "./seeker";
@@ -745,38 +745,12 @@ function VideoWorkspace({
       onStatus("This browser can't copy images to the clipboard.", "error");
       return;
     }
-    const state = docRef.current;
-    const source = { width: video.videoWidth, height: video.videoHeight };
-    const turned = orientedFrameSize(source, state.rotation);
-    // Turn, then mirror, then crop: the same order as the export.
-    const full = document.createElement("canvas");
-    full.width = turned.width;
-    full.height = turned.height;
-    const fullCtx = full.getContext("2d");
-    if (fullCtx === null) {
+    // Pass the PNG as a promise so Safari keeps the user gesture while it encodes.
+    const png = encodeFramePng(video, docRef.current);
+    if (png === null) {
       onStatus("This browser can't copy images to the clipboard.", "error");
       return;
     }
-    fullCtx.translate(turned.width / 2, turned.height / 2);
-    if (state.flipX) fullCtx.scale(-1, 1);
-    fullCtx.rotate((state.rotation * Math.PI) / 180);
-    fullCtx.drawImage(video, -source.width / 2, -source.height / 2, source.width, source.height);
-    const crop = getActiveCrop(state);
-    const px =
-      crop === null ? { left: 0, top: 0, ...turned } : cropToPixels({ rect: crop, frame: turned });
-    const canvas = document.createElement("canvas");
-    canvas.width = px.width;
-    canvas.height = px.height;
-    canvas
-      .getContext("2d")
-      ?.drawImage(full, px.left, px.top, px.width, px.height, 0, 0, px.width, px.height);
-    // Pass the PNG as a promise so Safari keeps the user gesture while it encodes.
-    const png = new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (blob) => (blob === null ? reject(new Error("PNG encoding failed.")) : resolve(blob)),
-        "image/png",
-      );
-    });
     return writeFrameToClipboard({
       png,
       clipboard: navigator.clipboard,

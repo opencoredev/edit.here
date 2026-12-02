@@ -49,7 +49,6 @@ import {
   sortRecent,
   type LoadedMediaMeta,
 } from "@edit-here/core";
-import { Option, Schema } from "effect";
 import { randomId } from "./new-id";
 
 const DB_NAME = "edit-here-db";
@@ -108,57 +107,163 @@ export type RecentWorkspace = {
   readonly updatedAt: number;
 };
 
-const MetaSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  mimeType: Schema.String,
-  size: Schema.Finite,
+/*
+ * Stored records are untrusted: an older build, another tab or a cut-short write may have left
+ * anything. Each decoder returns a fresh copy holding only the fields it knows, in this order,
+ * or null. They accept and reject exactly what the Effect Schema version did
+ * (test/stored-records-parity.test.ts) without loading Schema on Home.
+ */
+type Fields = { readonly [key: string]: unknown };
+
+const isFields = (input: unknown): input is Fields =>
+  typeof input === "object" && input !== null && !Array.isArray(input);
+const isString = (input: unknown): input is string => typeof input === "string";
+const isFiniteNumber = (input: unknown): input is number =>
+  typeof input === "number" && Number.isFinite(input);
+
+function stringArray(input: unknown): readonly string[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const out: string[] = [];
+  for (let i = 0; i < input.length; i += 1) {
+    const item: unknown = input[i];
+    if (!isString(item)) return undefined;
+    out.push(item);
+  }
+  return out;
+}
+
+function stringRecord(input: unknown): Readonly<Record<string, string>> | undefined {
+  if (!isFields(input)) return undefined;
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(input)) {
+    const value = input[key];
+    if (!isString(value)) return undefined;
+    if (key === "__proto__")
+      Object.defineProperty(out, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    else out[key] = value;
+  }
+  return out;
+}
+
+function decodeMeta(input: unknown): LoadedMediaMeta | undefined {
+  if (!isFields(input)) return undefined;
+  const { id, name, mimeType, size, kind } = input;
+  if (!isString(id) || !isString(name) || !isString(mimeType) || !isFiniteNumber(size)) {
+    return undefined;
+  }
   // PDF projects saved by earlier builds no longer decode, so they are left out of the list and
   // never reopened.
-  kind: Schema.Literals(["image", "video"]),
-});
+  if (kind !== "image" && kind !== "video") return undefined;
+  return { id, name, mimeType, size, kind };
+}
 
-const HeaderSchema = Schema.Struct({
-  id: Schema.String,
-  meta: MetaSchema,
-  fileName: Schema.String,
-  fileType: Schema.String,
-  state: Schema.Unknown,
-  extraFileIds: Schema.Array(Schema.String),
+type Header = {
+  readonly id: string;
+  readonly meta: LoadedMediaMeta;
+  readonly fileName: string;
+  readonly fileType: string;
+  readonly state: unknown;
+  readonly extraFileIds: readonly string[];
   /** Token of the blob under `<id>:file`. */
-  fileToken: Schema.String,
+  readonly fileToken: string;
   /** Extra file id to the token of the blob under `<id>:extra:<extra id>`. */
-  extraTokens: Schema.Record(Schema.String, Schema.String),
-  thumbnail: Schema.NullOr(Schema.String),
-  updatedAt: Schema.Finite,
+  readonly extraTokens: Readonly<Record<string, string>>;
+  readonly thumbnail: string | null;
+  readonly updatedAt: number;
   /** Random per write, so a tab can tell its own revision from another tab's. Absent before. */
-  writeId: Schema.optional(Schema.String),
-});
+  readonly writeId?: string | undefined;
+};
 
-type Header = typeof HeaderSchema.Type;
+export function decodeHeader(input: unknown): Header | null {
+  if (!isFields(input) || !("state" in input)) return null;
+  const { id, fileName, fileType, state, fileToken, thumbnail, updatedAt } = input;
+  const meta = decodeMeta(input.meta);
+  if (!isString(id) || meta === undefined || !isString(fileName) || !isString(fileType)) {
+    return null;
+  }
+  const extraFileIds = stringArray(input.extraFileIds);
+  if (extraFileIds === undefined || !isString(fileToken)) return null;
+  const extraTokens = stringRecord(input.extraTokens);
+  if (extraTokens === undefined || (thumbnail !== null && !isString(thumbnail))) {
+    return null;
+  }
+  if (!isFiniteNumber(updatedAt)) return null;
+  const header: Header = {
+    id,
+    meta,
+    fileName,
+    fileType,
+    state,
+    extraFileIds,
+    fileToken,
+    extraTokens,
+    thumbnail,
+    updatedAt,
+  };
+  if (!("writeId" in input)) return header;
+  const { writeId } = input;
+  return writeId === undefined || isString(writeId) ? { ...header, writeId } : null;
+}
 
 /** The version 1 header under `active` of the `workspace` store. */
-const LegacyHeaderSchema = Schema.Struct({
-  id: Schema.String,
-  meta: MetaSchema,
-  fileName: Schema.String,
-  fileType: Schema.String,
-  state: Schema.Unknown,
-  extraFileIds: Schema.Array(Schema.String),
-  blobTokens: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-  updatedAt: Schema.Finite,
-});
+type LegacyHeader = {
+  readonly id: string;
+  readonly meta: LoadedMediaMeta;
+  readonly fileName: string;
+  readonly fileType: string;
+  readonly state: unknown;
+  readonly extraFileIds: readonly string[];
+  readonly blobTokens?: Readonly<Record<string, string>> | undefined;
+  readonly updatedAt: number;
+};
 
-const ExtraSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  type: Schema.String,
-  blob: Schema.instanceOf(Blob),
-});
+export function decodeLegacyHeader(input: unknown): LegacyHeader | null {
+  if (!isFields(input) || !("state" in input)) return null;
+  const { id, fileName, fileType, state } = input;
+  const meta = decodeMeta(input.meta);
+  if (!isString(id) || meta === undefined || !isString(fileName) || !isString(fileType)) {
+    return null;
+  }
+  const extraFileIds = stringArray(input.extraFileIds);
+  if (extraFileIds === undefined) return null;
+  const hasTokens = "blobTokens" in input;
+  const blobTokens = input.blobTokens === undefined ? undefined : stringRecord(input.blobTokens);
+  if (input.blobTokens !== undefined && blobTokens === undefined) return null;
+  const { updatedAt } = input;
+  if (!isFiniteNumber(updatedAt)) return null;
+  return {
+    id,
+    meta,
+    fileName,
+    fileType,
+    state,
+    extraFileIds,
+    ...(hasTokens ? { blobTokens } : {}),
+    updatedAt,
+  };
+}
 
-const decodeHeader = Schema.decodeUnknownOption(HeaderSchema);
-const decodeLegacyHeader = Schema.decodeUnknownOption(LegacyHeaderSchema);
-const decodeExtra = Schema.decodeUnknownOption(ExtraSchema);
+type StoredExtra = {
+  readonly id: string;
+  readonly name: string;
+  readonly type: string;
+  readonly blob: Blob;
+};
+
+export function decodeExtra(input: unknown): StoredExtra | null {
+  if (!isFields(input)) return null;
+  const { id, name, type, blob } = input;
+  if (!isString(id) || !isString(name) || !isString(type) || !(blob instanceof Blob)) {
+    return null;
+  }
+  return { id, name, type, blob };
+}
+
 const isBlob = (value: unknown): value is Blob => value instanceof Blob;
 
 const fileKey = (id: string) => `${id}:file`;
@@ -183,18 +288,18 @@ function migrateLegacy(db: IDBDatabase, tx: IDBTransaction): void {
     }
     const header = decodeLegacyHeader(values.get("active"));
     const file = values.get("active:file");
-    if (Option.isSome(header) && isBlob(file)) {
-      const { id, meta, fileName, fileType, state, updatedAt } = header.value;
-      const tokens = header.value.blobTokens ?? {};
+    if (header !== null && isBlob(file)) {
+      const { id, meta, fileName, fileType, state, updatedAt } = header;
+      const tokens = header.blobTokens ?? {};
       const blobs = tx.objectStore(BLOBS);
       const fileToken = tokens["active:file"] ?? randomId();
       blobs.put(file, fileKey(id));
       const extraTokens: Record<string, string> = {};
       const extraFileIds: string[] = [];
-      for (const extraId of header.value.extraFileIds) {
+      for (const extraId of header.extraFileIds) {
         const extra = decodeExtra(values.get(`extra:${extraId}`));
-        if (Option.isNone(extra)) continue;
-        blobs.put(extra.value, extraKey(id, extraId));
+        if (extra === null) continue;
+        blobs.put(extra, extraKey(id, extraId));
         extraTokens[extraId] = tokens[`extra:${extraId}`] ?? randomId();
         extraFileIds.push(extraId);
       }
@@ -381,7 +486,7 @@ async function readHeaders(db: IDBDatabase): Promise<Header[]> {
   const headers: Header[] = [];
   for (const value of all) {
     const header = decodeHeader(value);
-    if (Option.isSome(header)) headers.push(header.value);
+    if (header !== null) headers.push(header);
   }
   return headers;
 }
@@ -408,7 +513,7 @@ async function readStoredEntries(
     const header = decodeHeader(values[index]);
     entries.push({
       id: key,
-      updatedAt: Option.isSome(header) ? header.value.updatedAt : Number.MIN_SAFE_INTEGER,
+      updatedAt: header?.updatedAt ?? Number.MIN_SAFE_INTEGER,
     });
   }
   return entries;
@@ -427,7 +532,7 @@ async function readProjectInTx(
 ): Promise<ReadProjectResult | null> {
   const projects = tx.objectStore(PROJECTS);
   const header = decodeHeader(await requestValue(projects.get(id)));
-  if (Option.isNone(header)) return null;
+  if (header === null) return null;
   const pointers = tx.objectStore(POINTERS);
   const epoch = await readEpoch(pointers);
   const blobs = tx.objectStore(BLOBS);
@@ -439,26 +544,26 @@ async function readProjectInTx(
     }
     return null;
   }
-  let writeId = header.value.writeId;
+  let writeId = header.writeId;
   if (writable && writeId === undefined) {
     // Stamp a pre-writeId header atomically in the same transaction that reads it, so neither
     // another tab's quota eviction nor a newer write by an older tab (which omits writeId) can
     // slip in between reading and stamping.
     writeId = randomId();
-    projects.put({ ...header.value, writeId }, id);
+    projects.put({ ...header, writeId }, id);
   }
-  const { meta, fileName, fileType, state, updatedAt, thumbnail } = header.value;
+  const { meta, fileName, fileType, state, updatedAt, thumbnail } = header;
   // Hand back Files, and give each the stored token, so saving them again skips the bytes.
   const file = new File([stored], fileName, { type: fileType });
-  blobTokens.set(file, header.value.fileToken);
+  blobTokens.set(file, header.fileToken);
   const extraFiles: (StoredExtraFile & { readonly blob: File })[] = [];
-  for (const extraId of header.value.extraFileIds) {
+  for (const extraId of header.extraFileIds) {
     const extra = decodeExtra(await requestValue(blobs.get(extraKey(id, extraId))));
-    if (Option.isNone(extra)) continue;
-    const blob = new File([extra.value.blob], extra.value.name, { type: extra.value.type });
-    const token = header.value.extraTokens[extraId];
+    if (extra === null) continue;
+    const blob = new File([extra.blob], extra.name, { type: extra.type });
+    const token = header.extraTokens[extraId];
     if (token !== undefined) blobTokens.set(blob, token);
-    extraFiles.push({ ...extra.value, blob });
+    extraFiles.push({ ...extra, blob });
   }
   return {
     restored: { id, meta, file, fileName, fileType, state, extraFiles, updatedAt, thumbnail },
@@ -603,9 +708,9 @@ async function forgetOwnProject(db: IDBDatabase, id: string): Promise<void> {
     const revision = revisions.get(id);
     const seenEpoch = seen.get(id);
     const own =
-      Option.isSome(existing) &&
+      existing !== null &&
       revision !== undefined &&
-      existing.value.writeId === revision &&
+      existing.writeId === revision &&
       (seenEpoch === undefined || seenEpoch === epoch);
     if (own) deleteInTransaction(tx, id, pointer);
     await done;
@@ -727,8 +832,7 @@ async function writeProject(
   // What another tab may have saved or deleted since this one last wrote: read it in this
   // transaction, so nothing can slip in between the check and the write.
   const raw = await requestValue(projects.get(id));
-  const existing = decodeHeader(raw);
-  const stored = Option.isSome(existing) ? existing.value : null;
+  const stored = decodeHeader(raw);
   const epoch = await readEpoch(pointers);
   const seenEpoch = seen.get(id);
   if (seenEpoch !== undefined && (raw === undefined || epoch !== seenEpoch)) {
@@ -893,7 +997,7 @@ export function saveWorkspaceThumbnail(id: string, thumbnail: Promise<string | n
     const done = transactionDone(tx);
     const projects = tx.objectStore(PROJECTS);
     const header = decodeHeader(await requestValue(projects.get(id)));
-    if (Option.isSome(header)) projects.put({ ...header.value, thumbnail: url }, id);
+    if (header !== null) projects.put({ ...header, thumbnail: url }, id);
     await done;
   }, undefined);
 }
