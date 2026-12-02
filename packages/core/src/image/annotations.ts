@@ -137,14 +137,10 @@ function mirrorPointX(point: NormalizedPoint): NormalizedPoint {
   return { x: 1 - point.x, y: point.y };
 }
 
-/** Turns a point 90° clockwise inside the unit square (matches `rotateRectCw`). */
-function rotatePointCw(point: NormalizedPoint): NormalizedPoint {
-  return { x: 1 - point.y, y: point.x };
-}
-
+/** Turns a point clockwise by `rotation` inside the unit square (matches `rotateRectCw`). */
 function rotatePointBy(point: NormalizedPoint, rotation: ImageRotation): NormalizedPoint {
   let out = point;
-  for (let turned = 0; turned < rotation; turned += 90) out = rotatePointCw(out);
+  for (let turned = 0; turned < rotation; turned += 90) out = { x: 1 - out.y, y: out.x };
   return out;
 }
 
@@ -418,10 +414,6 @@ function distanceToSegmentXY(
   return Math.hypot(p.x - (ax + t * dx), p.y - (ay + t * dy));
 }
 
-function distanceToSegment(p: PixelPoint, a: PixelPoint, b: PixelPoint): number {
-  return distanceToSegmentXY(p, a.x, a.y, b.x, b.y);
-}
-
 /**
  * `distanceToPolyline(p, points.map((q) => toPx(sourcePointToView(q, geometry))))` with the same
  * arithmetic on plain numbers, so a pen stroke's points cost no object each.
@@ -470,7 +462,9 @@ function distanceToPolyline(p: PixelPoint, points: readonly PixelPoint[]): numbe
   for (let i = 1; i < points.length; i += 1) {
     const a = points[i - 1];
     const b = points[i];
-    if (a !== undefined && b !== undefined) best = Math.min(best, distanceToSegment(p, a, b));
+    if (a !== undefined && b !== undefined) {
+      best = Math.min(best, distanceToSegmentXY(p, a.x, a.y, b.x, b.y));
+    }
   }
   return best;
 }
