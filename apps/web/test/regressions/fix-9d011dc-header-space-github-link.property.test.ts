@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ShellHeader as ShellHeaderComponent } from "../../src/components/ShellHeader";
 
-await vi.hoisted(async () => {
+const dom = await vi.hoisted(async () => {
   // happy-dom, set up from this package rather than by a `@vitest-environment` comment, which
   // resolves it from vitest's own install and so needs it in that commit's lockfile.
   const [{ GlobalWindow }, { populateGlobal }] = await Promise.all([
@@ -18,10 +18,20 @@ await vi.hoisted(async () => {
     console: globalThis.console,
     settings: { disableErrorCapturing: true },
   });
-  populateGlobal(globalThis, window, { bindFunctions: true });
+  const globals = populateGlobal(globalThis, window, { bindFunctions: true });
   // Without WAAPI, Motion animates on its own frame loop; happy-dom's cancelled animations reject.
   Reflect.deleteProperty(Element.prototype, "animate");
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+  return {
+    /** Closes the page and puts back the globals it replaced. */
+    async close(): Promise<void> {
+      await window.happyDOM.close();
+      for (const key of globals.keys) Reflect.deleteProperty(globalThis, key);
+      for (const [key, descriptor] of globals.originals) {
+        Object.defineProperty(globalThis, key, descriptor);
+      }
+    },
+  };
 });
 
 const noop = (): void => {};
@@ -74,8 +84,9 @@ async function mount(meta: LoadedMediaMeta | null): Promise<HTMLElement> {
   return container;
 }
 
-afterAll(() => {
+afterAll(async () => {
   for (const root of roots) act(() => root.unmount());
+  await dom.close();
 });
 
 function githubLinks(container: HTMLElement): HTMLAnchorElement[] {

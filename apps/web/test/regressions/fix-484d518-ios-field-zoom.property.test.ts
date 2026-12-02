@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AnnotationOverlay } from "../../src/editors/image/AnnotationOverlay";
 import { createCanvasDraftStore } from "../../src/editors/image/canvas-draft";
 
-await vi.hoisted(async () => {
+const dom = await vi.hoisted(async () => {
   // happy-dom, set up from this package rather than by a `@vitest-environment` comment, which
   // resolves it from vitest's own install and so needs it in that commit's lockfile.
   const [{ GlobalWindow }, { populateGlobal }] = await Promise.all([
@@ -24,7 +24,7 @@ await vi.hoisted(async () => {
     console: globalThis.console,
     settings: { disableErrorCapturing: true },
   });
-  populateGlobal(globalThis, window, {
+  const globals = populateGlobal(globalThis, window, {
     bindFunctions: true,
     additionalKeys: [
       "Request",
@@ -49,6 +49,16 @@ await vi.hoisted(async () => {
       forEach: () => {},
     }),
   });
+  return {
+    /** Closes the page and puts back the globals it replaced. */
+    async close(): Promise<void> {
+      await window.happyDOM.close();
+      for (const key of globals.keys) Reflect.deleteProperty(globalThis, key);
+      for (const [key, descriptor] of globals.originals) {
+        Object.defineProperty(globalThis, key, descriptor);
+      }
+    },
+  };
 });
 
 /** iOS Safari zooms the page into a focused field whose computed font size is under this. */
@@ -94,9 +104,10 @@ beforeAll(async () => {
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => surfaceWidth);
 });
 
-afterAll(() => {
+afterAll(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  await dom.close();
 });
 
 /** Opens a new text box with the Text tool and reads the field's font size and on-screen scale. */
