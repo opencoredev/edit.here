@@ -404,36 +404,20 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
         buffers.push(target);
       }
       const ctx = context2d(target.canvas);
+      // `ready` took any canvas needing nothing, so this is a partial or a full repaint: restore
+      // the base (all of it for a full one) and redo the boxes the plan names (all for a full one).
       const plan = planFrom(target.holds);
-      switch (plan.kind) {
-        case "none":
-          break;
-        case "full":
-          ctx.clearRect(0, 0, size.width, size.height);
-          // A 1:1 copy; nearest sampling keeps it exact under any smoothing quality.
-          ctx.imageSmoothingEnabled = false;
-          ctx.drawImage(base, 0, 0);
-          ctx.imageSmoothingEnabled = true;
-          for (const p of placed) applyRedaction({ ctx, canvas: target.canvas, ...p });
-          break;
-        case "partial": {
-          // Rect by rect: cheaper than a clip path, and overlaps just copy the same pixels again.
-          ctx.imageSmoothingEnabled = false;
-          for (const r of plan.region) {
-            ctx.clearRect(r.x, r.y, r.width, r.height);
-            ctx.drawImage(base, r.x, r.y, r.width, r.height, r.x, r.y, r.width, r.height);
-          }
-          ctx.imageSmoothingEnabled = true;
-          for (const index of plan.reapply) {
-            const p = placed[index];
-            if (p !== undefined) applyRedaction({ ctx, canvas: target.canvas, ...p });
-          }
-          break;
-        }
-        default: {
-          const _exhaustive: never = plan;
-          return _exhaustive;
-        }
+      const partial = plan.kind === "partial";
+      // A 1:1 copy; nearest sampling keeps it exact under any smoothing quality. Rect by rect:
+      // cheaper than a clip path, and overlaps just copy the same pixels again.
+      ctx.imageSmoothingEnabled = false;
+      for (const r of partial ? plan.region : [{ x: 0, y: 0, ...size }]) {
+        ctx.clearRect(r.x, r.y, r.width, r.height);
+        ctx.drawImage(base, r.x, r.y, r.width, r.height, r.x, r.y, r.width, r.height);
+      }
+      ctx.imageSmoothingEnabled = true;
+      for (const p of partial ? plan.reapply.map((index) => placed[index]) : placed) {
+        if (p !== undefined) applyRedaction({ ctx, canvas: target.canvas, ...p });
       }
       target.holds = content;
       last = target.canvas;
