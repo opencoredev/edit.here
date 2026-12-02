@@ -274,8 +274,9 @@ describe("fix e2b9a41: an opened image takes text only once Inter has settled", 
           }
         },
       ),
-      // A run boots the whole shell, so a counterexample is reported as found, unshrunk.
-      { numRuns: 3, endOnFailure: true },
+      // A run boots the whole shell, so a counterexample is reported as found, unshrunk. The
+      // example presses twice while Inter loads, as the counterexample at the fix's parent did.
+      { numRuns: 3, endOnFailure: true, examples: [[[3970, 355], 7, "loaded"]] },
     );
   }, 90_000);
 });

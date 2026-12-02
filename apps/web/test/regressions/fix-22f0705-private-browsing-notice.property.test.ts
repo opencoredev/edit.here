@@ -122,7 +122,7 @@ afterAll(async () => {
     else Object.defineProperty(target, key, was);
   }
   await stage.window.happyDOM.abort();
-  stage.window.close();
+  await stage.window.happyDOM.close();
   for (const key of stage.populated.keys) Reflect.deleteProperty(globalThis, key);
   for (const [key, descriptor] of stage.populated.originals) {
     Object.defineProperty(globalThis, key, descriptor);
@@ -211,7 +211,8 @@ describe("fix 22f0705: Private Browsing users learn once that their work won't b
           expect(await visit(names)).toEqual(refuses ? [NOTICE] : []);
         },
       ),
-      { numRuns: 10 },
+      // A refusing IndexedDB is the case the old shell got wrong; every run checks it.
+      { numRuns: 10, examples: [[true, ["photo.png"]]] },
     );
   }, 120_000);
 });

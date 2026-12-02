@@ -114,7 +114,7 @@ afterAll(async () => {
     else Object.defineProperty(target, key, was);
   }
   await stage.window.happyDOM.abort();
-  stage.window.close();
+  await stage.window.happyDOM.close();
   for (const key of stage.populated.keys) Reflect.deleteProperty(globalThis, key);
   for (const [key, descriptor] of stage.populated.originals) {
     Object.defineProperty(globalThis, key, descriptor);
@@ -231,7 +231,8 @@ describe("fix 671ce60: Copy from the More menu says whether it copied", () => {
           expect(label).toBe(lands ? "Copied" : COPY_LABEL);
         },
       ),
-      { numRuns: 12 },
+      // A landed menu copy is the case the old shell got wrong; every run checks it.
+      { numRuns: 12, examples: [["menu", true]] },
     );
   }, 120_000);
 });
