@@ -9,10 +9,6 @@ import { textFontReady } from "./text-fonts";
 
 type ExportArgs = Parameters<typeof exportImageBlob>[0];
 
-type Pending = {
-  readonly resolve: (response: ExportResponse) => void;
-};
-
 type WorkerState =
   | { readonly kind: "idle" }
   | { readonly kind: "running"; readonly worker: Worker }
@@ -21,27 +17,11 @@ type WorkerState =
 
 let state: WorkerState = { kind: "idle" };
 let nextId = 1;
-const pending = new Map<number, Pending>();
-
-function failAll(): void {
-  state = { kind: "broken" };
-  for (const [id, request] of pending) request.resolve({ id, kind: "unsupported" });
-  pending.clear();
-}
+/** Each export the worker has yet to answer, by request id. */
+const pending = new Map<number, (response: ExportResponse) => void>();
 
 function startWorker(): Worker | null {
-  switch (state.kind) {
-    case "running":
-      return state.worker;
-    case "broken":
-      return null;
-    case "idle":
-      break;
-    default: {
-      const _exhaustive: never = state;
-      return _exhaustive;
-    }
-  }
+  if (state.kind !== "idle") return state.kind === "running" ? state.worker : null;
   if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") {
     state = { kind: "broken" };
     return null;
@@ -53,20 +33,20 @@ function startWorker(): Worker | null {
     });
     worker.addEventListener("message", (event: MessageEvent<ExportResponse>) => {
       const response = event.data;
-      const request = pending.get(response.id);
-      if (request === undefined) return;
+      const resolve = pending.get(response.id);
+      if (resolve === undefined) return;
       pending.delete(response.id);
-      request.resolve(response);
+      resolve(response);
     });
     // The script did not load or threw on start: hand everything to the page.
-    worker.addEventListener("error", () => {
+    const fail = () => {
       worker.terminate();
-      failAll();
-    });
-    worker.addEventListener("messageerror", () => {
-      worker.terminate();
-      failAll();
-    });
+      state = { kind: "broken" };
+      for (const [id, resolve] of pending) resolve({ id, kind: "unsupported" });
+      pending.clear();
+    };
+    worker.addEventListener("error", fail);
+    worker.addEventListener("messageerror", fail);
     state = { kind: "running", worker };
     return worker;
   } catch {
@@ -98,15 +78,8 @@ async function exportInWorker(worker: Worker, args: ExportArgs): Promise<ExportR
     for (const [, bitmap] of layers) bitmap.close();
     return { id, kind: "unsupported" };
   }
-  const request: ExportRequest = {
-    id,
-    source,
-    sourceSize: args.sourceSize,
-    state: args.state,
-    layers,
-    format: args.format,
-  };
-  const response = new Promise<ExportResponse>((resolve) => pending.set(id, { resolve }));
+  const request: ExportRequest = { ...args, id, source, layers };
+  const response = new Promise<ExportResponse>((resolve) => pending.set(id, resolve));
   worker.postMessage(request, [source, ...layers.map(([, bitmap]) => bitmap)]);
   return response;
 }
