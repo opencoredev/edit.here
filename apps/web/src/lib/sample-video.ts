@@ -358,7 +358,8 @@ function withAlpha(ctx: CanvasRenderingContext2D, alpha: number, draw: () => voi
   ctx.restore();
 }
 
-function panel(
+/** A filled rounded rectangle, outlined 1px wide in `stroke` when given. */
+export function panel(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -366,12 +367,13 @@ function panel(
   h: number,
   r: number,
   fill: string,
-  stroke: string,
+  stroke?: string,
 ): void {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
   ctx.fillStyle = fill;
   ctx.fill();
+  if (stroke === undefined) return;
   ctx.strokeStyle = stroke;
   ctx.lineWidth = 1;
   ctx.stroke();

@@ -2,7 +2,7 @@
  * Local sample files so a first-time visitor can try every editor without uploading anything.
  * Everything here runs in the browser; nothing is fetched.
  */
-import { createCanvas, ensureFonts, MONO_FONT, UI_FONT } from "./sample-video";
+import { createCanvas, ensureFonts, MONO_FONT, panel, UI_FONT } from "./sample-video";
 
 const SAMPLE_API_TOKEN = "sk_demo_98a7f6e5d4c3b2a1f0e9d8c7b6a5";
 const SAMPLE_EMAIL = "alex@acme.dev";
@@ -24,30 +24,6 @@ const ALLOY = {
   warn: "#e5c279",
   error: "#f49fa5",
 } as const;
-
-function roundRect(args: {
-  ctx: CanvasRenderingContext2D;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  radius: number;
-  fill?: string;
-  stroke?: string;
-}): void {
-  const { ctx } = args;
-  ctx.beginPath();
-  ctx.roundRect(args.x, args.y, args.width, args.height, args.radius);
-  if (args.fill !== undefined) {
-    ctx.fillStyle = args.fill;
-    ctx.fill();
-  }
-  if (args.stroke !== undefined) {
-    ctx.strokeStyle = args.stroke;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-}
 
 function text(
   ctx: CanvasRenderingContext2D,
@@ -84,14 +60,14 @@ export async function createSampleImageFile(): Promise<File> {
   // Window
   ctx.fillStyle = "#0f0f11";
   ctx.fillRect(0, 0, W, H);
-  roundRect({ ctx, x: 0, y: 0, width: W, height: 52, radius: 0, fill: ALLOY.panel });
+  panel(ctx, 0, 0, W, 52, 0, ALLOY.panel);
   ["#f49fa5", "#e5c279", "#8fd5ad"].forEach((color, i) => {
     ctx.beginPath();
     ctx.arc(28 + i * 22, 26, 6.5, 0, Math.PI * 2);
     ctx.fillStyle = color;
     ctx.fill();
   });
-  roundRect({ ctx, x: 520, y: 12, width: 560, height: 28, radius: 8, fill: ALLOY.raised });
+  panel(ctx, 520, 12, 560, 28, 8, ALLOY.raised);
   text(ctx, "dashboard.acme.dev/settings/api-keys", 800, 31, {
     size: 14,
     color: ALLOY.muted,
@@ -101,14 +77,14 @@ export async function createSampleImageFile(): Promise<File> {
   // Sidebar
   ctx.fillStyle = "#141416";
   ctx.fillRect(0, 52, 260, H - 52);
-  roundRect({ ctx, x: 24, y: 80, width: 32, height: 32, radius: 8, fill: ALLOY.brand });
+  panel(ctx, 24, 80, 32, 32, 8, ALLOY.brand);
   text(ctx, "A", 40, 102, { size: 17, color: ALLOY.canvas, weight: 600, align: "center" });
   text(ctx, "Acme Cloud", 68, 102, { size: 17, color: ALLOY.bright, weight: 600 });
   const nav = ["Overview", "Deployments", "Logs", "API keys", "Webhooks", "Billing", "Team"];
   nav.forEach((item, i) => {
     const y = 160 + i * 44;
     if (item === "API keys") {
-      roundRect({ ctx, x: 16, y: y - 26, width: 228, height: 38, radius: 8, fill: ALLOY.raised });
+      panel(ctx, 16, y - 26, 228, 38, 8, ALLOY.raised);
       ctx.fillStyle = ALLOY.brand;
       ctx.fillRect(16, y - 26, 3, 38);
     }
@@ -118,7 +94,7 @@ export async function createSampleImageFile(): Promise<File> {
       weight: item === "API keys" ? 500 : 400,
     });
   });
-  roundRect({ ctx, x: 16, y: H - 84, width: 228, height: 60, radius: 10, fill: ALLOY.panel });
+  panel(ctx, 16, H - 84, 228, 60, 10, ALLOY.panel);
   ctx.beginPath();
   ctx.arc(46, H - 54, 16, 0, Math.PI * 2);
   ctx.fillStyle = ALLOY.sage;
@@ -139,7 +115,7 @@ export async function createSampleImageFile(): Promise<File> {
       color: ALLOY.muted,
     },
   );
-  roundRect({ ctx, x: 1404, y: 88, width: 160, height: 40, radius: 8, fill: ALLOY.brand });
+  panel(ctx, 1404, 88, 160, 40, 8, ALLOY.brand);
   text(ctx, "+ Create key", 1484, 114, {
     size: 15,
     color: ALLOY.canvas,
@@ -156,16 +132,7 @@ export async function createSampleImageFile(): Promise<File> {
   ];
   stats.forEach(([label, value, color], i) => {
     const x = 300 + i * 318;
-    roundRect({
-      ctx,
-      x,
-      y: 180,
-      width: 300,
-      height: 112,
-      radius: 12,
-      fill: ALLOY.panel,
-      stroke: ALLOY.line,
-    });
+    panel(ctx, x, 180, 300, 112, 12, ALLOY.panel, ALLOY.line);
     text(ctx, label, x + 20, 214, { size: 14, color: ALLOY.muted });
     text(ctx, value, x + 20, 258, { size: 30, color: ALLOY.bright, weight: 600 });
     for (let b = 0; b < 14; b++) {
@@ -178,16 +145,7 @@ export async function createSampleImageFile(): Promise<File> {
   });
 
   // Keys table
-  roundRect({
-    ctx,
-    x: 300,
-    y: 316,
-    width: 1264,
-    height: 300,
-    radius: 12,
-    fill: ALLOY.panel,
-    stroke: ALLOY.line,
-  });
+  panel(ctx, 300, 316, 1264, 300, 12, ALLOY.panel, ALLOY.line);
   const cols = [324, 560, 1140, 1330];
   ["NAME", "SECRET KEY", "CREATED", "LAST USED"].forEach((h, i) => {
     text(ctx, h, cols[i] ?? 0, 352, { size: 12, color: ALLOY.muted, weight: 600 });
@@ -203,7 +161,7 @@ export async function createSampleImageFile(): Promise<File> {
   rows.forEach(([name, key, created, used, revealed], i) => {
     const y = 412 + i * 54;
     if (revealed) {
-      roundRect({ ctx, x: 310, y: y - 30, width: 1244, height: 46, radius: 8, fill: "#2b2236" });
+      panel(ctx, 310, y - 30, 1244, 46, 8, "#2b2236");
     }
     text(ctx, name, cols[0] ?? 0, y, { size: 15, color: ALLOY.text, weight: 500 });
     text(ctx, key, cols[1] ?? 0, y, {
@@ -216,16 +174,7 @@ export async function createSampleImageFile(): Promise<File> {
   });
 
   // Terminal
-  roundRect({
-    ctx,
-    x: 300,
-    y: 640,
-    width: 1264,
-    height: 330,
-    radius: 12,
-    fill: "#0b0b0d",
-    stroke: ALLOY.line,
-  });
+  panel(ctx, 300, 640, 1264, 330, 12, "#0b0b0d", ALLOY.line);
   text(ctx, "zsh — alex@acme-mbp", 932, 668, { size: 13, color: ALLOY.muted, align: "center" });
   const lines: Array<[string, string]> = [
     ["$ ", `export ACME_SECRET_KEY=${SAMPLE_API_TOKEN}`],
