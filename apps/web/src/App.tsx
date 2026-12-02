@@ -610,26 +610,21 @@ export function App() {
       openFiles(pasted);
     };
 
-    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") === true;
-    const onDragEnter = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+    /** Drag handlers act only on drags that carry files. */
+    const withFiles = (handle: (event: DragEvent) => void) => (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files") === true) handle(event);
+    };
+    const onDragEnter = withFiles((event) => {
       event.preventDefault();
       setDragDepth((depth) => depth + 1);
-    };
-    const onDragOver = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
-      event.preventDefault();
-    };
-    const onDragLeave = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
-      setDragDepth((depth) => Math.max(0, depth - 1));
-    };
-    const onDrop = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+    });
+    const onDragOver = withFiles((event) => event.preventDefault());
+    const onDragLeave = withFiles(() => setDragDepth((depth) => Math.max(0, depth - 1)));
+    const onDrop = withFiles((event) => {
       event.preventDefault();
       setDragDepth(0);
       openFiles(Array.from(event.dataTransfer?.files ?? []));
-    };
+    });
 
     const listeners = new AbortController();
     const { signal } = listeners;
