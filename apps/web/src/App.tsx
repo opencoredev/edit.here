@@ -27,7 +27,12 @@ import { GraphicalProvider, theme, Tooltip } from "./components/graphical/index"
 import { ShellHeader } from "./components/ShellHeader";
 import { StarPromptHost } from "./components/StarPromptHost";
 import { ToastBar } from "./components/ToastBar";
-import type { EditorCommonProps, EditorToolbarActions, PersistSnapshot } from "./editors/types";
+import {
+  TryOtherFormatError,
+  type EditorCommonProps,
+  type EditorToolbarActions,
+  type PersistSnapshot,
+} from "./editors/types";
 import {
   reportError,
   trackEvent,
@@ -506,6 +511,8 @@ export function App() {
     if (accepted.length > 0) appendFiles(accepted);
   }, [actions, sessionId]);
 
+  // The error toast's "Export <format>" runs after later renders, so it reads the newest one.
+  const runExportRef = useRef<((format?: string) => Promise<void>) | null>(null);
   const runExport = useCallback(
     async (format?: string) => {
       const exportFile = actions.exportFile;
@@ -534,7 +541,23 @@ export function App() {
           trackEvent("export_completed", { kind, format: writtenFormat });
         }
       } catch (cause) {
-        send({ type: "export.failed", message: errorMessage(cause, "Export failed.") });
+        const message = errorMessage(cause, "Export failed.");
+        const other =
+          cause instanceof TryOtherFormatError
+            ? actions.exportFormats?.options.find((option) => option.id === cause.format)
+            : undefined;
+        send(
+          other === undefined
+            ? { type: "export.failed", message }
+            : {
+                type: "export.failed",
+                message,
+                action: {
+                  label: `Export ${other.label}`,
+                  run: () => void runExportRef.current?.(other.id),
+                },
+              },
+        );
         if (reportedFormat !== undefined)
           trackEvent("export_failed", { kind, format: reportedFormat });
         reportError(cause, { source: "export" });
@@ -542,6 +565,9 @@ export function App() {
     },
     [actions, send, session, snapshot],
   );
+  useLayoutEffect(() => {
+    runExportRef.current = runExport;
+  });
 
   /** `announce` toasts the copy, for a menu item that closes before it can say "Copied". */
   const runCopy = useCallback(

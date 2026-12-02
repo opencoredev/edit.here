@@ -51,6 +51,19 @@ export type EditorToolbarActions = {
   appendDetail?: string;
 };
 
+/**
+ * Thrown by `exportFile` when the browser can't write the format asked for but `format`, another
+ * `exportFormats` option, may work. The shell's error toast offers to export in it.
+ */
+export class TryOtherFormatError extends Error {
+  override readonly name = "TryOtherFormatError";
+  readonly format: string;
+  constructor(message: string, format: string) {
+    super(message);
+    this.format = format;
+  }
+}
+
 /** The file an export downloaded. */
 export type ExportedFile = {
   /** The name it was saved under, with the extension of the bytes it holds. */

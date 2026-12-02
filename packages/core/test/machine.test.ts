@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import { Effect } from "effect";
 import { send, waitFor as waitForEffect } from "@xstate/effect";
 import { createActor, SimulatedClock, waitFor } from "xstate";
@@ -187,7 +187,7 @@ describe("editorMachine", () => {
 
   it("keeps a toast with an action until it is dismissed", () => {
     const { actor, clock } = start();
-    const run = () => {};
+    const run = vi.fn<() => void>();
     actor.send({
       type: "toast.show",
       message: "Couldn't copy.",
@@ -196,6 +196,21 @@ describe("editorMachine", () => {
     });
     clock.increment(TOAST_DURATION_MS * 3);
     expect(actor.getSnapshot().context.toast?.action).toEqual({ label: "Download PNG", run });
+    actor.stop();
+  });
+
+  it("drops a toast's action with the file it acts on", async () => {
+    const { actor } = start();
+    actor.send({ type: "file.open", id: "a", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    const action = { label: "Download PNG", run: vi.fn<() => void>() };
+    actor.send({ type: "toast.show", message: "Couldn't copy.", tone: "error", action });
+    actor.send({ type: "session.close" });
+    expect(actor.getSnapshot().context.toast).toBeNull();
+    actor.send({ type: "toast.show", message: "Saved.", tone: "info", sticky: true });
+    actor.send({ type: "file.open", id: "b", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    expect(actor.getSnapshot().context.toast?.message).toBe("Saved.");
     actor.stop();
   });
 

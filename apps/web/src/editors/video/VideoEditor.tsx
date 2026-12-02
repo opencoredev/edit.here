@@ -708,15 +708,18 @@ function VideoWorkspace({
   /** Saves the current frame as a PNG, for when the clipboard won't take it. */
   const downloadFrame = (): void => {
     const video = videoRef.current;
-    const failed = () => onStatus("The frame couldn't be saved as a PNG.", "error");
     const png =
       video === null || video.videoWidth === 0 ? null : encodeFramePng(video, docRef.current);
-    if (png === null) return failed();
-    png.then((blob) => downloadBlob(blob, videoFrameFileName(meta.name)), failed);
+    (png ?? Promise.reject(new Error("No frame to save."))).then(
+      (blob) => downloadBlob(blob, videoFrameFileName(meta.name)),
+      () => onStatus("The frame couldn't be saved as a PNG.", "error"),
+    );
   };
 
-  const exportFile = async (): Promise<ExportedFile> => {
-    const plan = planVideoExport({ state: docRef.current, frame });
+  const exportFile = async (requested?: string): Promise<ExportedFile> => {
+    const state = docRef.current;
+    const exportFormat = VIDEO_FORMATS.find((f) => f === requested) ?? state.exportFormat;
+    const plan = planVideoExport({ state: { ...state, exportFormat }, frame });
     if (plan.kind === "empty") throw new Error("Every segment is cut. Restore one to export.");
     setShuttle(SHUTTLE_PAUSED);
     setExportProgress(0);
@@ -734,10 +737,13 @@ function VideoWorkspace({
       });
       const fileName = videoExportFileName(meta.name, result.format);
       downloadBlob(result.blob, fileName);
-      // WebM written in place of MP4 becomes the selection, so Export names what it writes. It
-      // is a setting, not an edit: undo and redo keep every real edit around it.
+      // The format written (WebM in place of MP4, or one asked for by name) becomes the selection,
+      // so Export names what it writes. It is a setting, not an edit: undo and redo keep every
+      // real edit around it.
       const written = result.format;
-      if (written !== plan.format) setHistory((h) => setVideoExportFormatEverywhere(h, written));
+      if (written !== state.exportFormat) {
+        setHistory((h) => setVideoExportFormatEverywhere(h, written));
+      }
       // After the shell's success toast, so the warning is the one left on screen.
       for (const warning of result.warnings) window.setTimeout(() => onStatus(warning, "info"), 0);
       return { fileName, format: written, note: result.notice };
@@ -757,7 +763,7 @@ function VideoWorkspace({
   const stableActions = useMemo(
     () => ({
       copy: () => latest.current.copyFrame(),
-      exportFile: () => latest.current.exportFile(),
+      exportFile: (format?: string) => latest.current.exportFile(format),
       undo: () => setHistory((h) => keepVideoTool(h, undoHistory(h))),
       redo: () => setHistory((h) => keepVideoTool(h, redoHistory(h))),
     }),

@@ -62,6 +62,11 @@ export const initialEditorContext: EditorContext = {
   exportLabel: null,
 };
 
+/** A toast's action acts on the file that was open, so it goes when that file does. */
+function plainToast(toast: ToastMessage | null): ToastMessage | null {
+  return toast?.action === undefined ? toast : null;
+}
+
 function toMeta(pending: PendingFile, kind: MediaKind): LoadedMediaMeta {
   return {
     id: pending.id,
@@ -81,7 +86,8 @@ export const editorMachine = setup({
       "session.fail": types<{ message: string }>(),
       "export.start": types<{ label?: string }>(),
       "export.done": types<{ message: string }>(),
-      "export.failed": types<{ message: string }>(),
+      /** `action` puts a way out on the error toast, such as exporting in another format. */
+      "export.failed": types<{ message: string; action?: ToastAction }>(),
       /** A sticky toast, or one with an action, stays until dismissed or replaced. */
       "toast.show": types<{
         message: string;
@@ -152,6 +158,7 @@ export const editorMachine = setup({
                 session: toMeta(pending, result.mediaKind),
                 pending: null,
                 error: null,
+                toast: plainToast(context.toast),
               },
             };
           }
@@ -184,12 +191,23 @@ export const editorMachine = setup({
         }),
         "session.close": ({ context }) => ({
           target: "idle",
-          context: { ...context, session: null, keybindsOpen: false },
+          context: {
+            ...context,
+            session: null,
+            keybindsOpen: false,
+            toast: plainToast(context.toast),
+          },
         }),
         // The editor could not load the file: back to Home, which shows why.
         "session.fail": ({ context, event }) => ({
           target: "error",
-          context: { ...context, session: null, keybindsOpen: false, error: event.message },
+          context: {
+            ...context,
+            session: null,
+            keybindsOpen: false,
+            error: event.message,
+            toast: plainToast(context.toast),
+          },
         }),
         "export.start": ({ context, event }) => ({
           target: "exporting",
@@ -204,7 +222,13 @@ export const editorMachine = setup({
           return { target: "editing", context: { ...context, exportLabel: null } };
         },
         "export.failed": ({ context, event }, enq) => {
-          enq.raise({ type: "toast.show", message: event.message, tone: "error" });
+          const { message, action } = event;
+          enq.raise({
+            type: "toast.show",
+            message,
+            tone: "error",
+            ...(action === undefined ? {} : { action }),
+          });
           return { target: "editing", context: { ...context, exportLabel: null } };
         },
       },
