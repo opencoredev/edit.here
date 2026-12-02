@@ -465,15 +465,21 @@ function snapsHold(breaks: (s: Snap) => boolean) {
   };
 }
 
+/** Checks every transition of a walk; marks `covers` when one of them is `judged`. */
 function transitionsHold(
   breaks: (t: Transition) => boolean,
   judged: (t: Transition) => boolean = () => true,
+  covers?: { readonly label: string; readonly when: (t: Transition) => boolean },
 ) {
   return async (steps: readonly Step[], check: Check): Promise<void> => {
     const { transitions: taken } = await walk(steps);
+    if (covers !== undefined && taken.some(covers.when)) check.cover(covers.label);
     check.equal(taken.filter((t) => judged(t) && breaks(t)).map(where), []);
   };
 }
+
+const sessionChanges = (t: Transition): boolean =>
+  t.after.context.session !== t.before.context.session;
 
 export const laws = [
   law({
@@ -517,19 +523,24 @@ export const laws = [
     claim:
       "the session changes only to the newest opened file after it detects as supported, or to null on close",
     arb: stepsArb,
-    holds: transitionsHold(
-      breaksSessionChangeLaw,
-      (t) => t.after.context.session !== t.before.context.session,
-    ),
+    holds: transitionsHold(breaksSessionChangeLaw, sessionChanges, {
+      label: "session change",
+      when: sessionChanges,
+    }),
     pins: [["open:png", "settle:latest", "open:mp4", "settle:latest", "session.close"]],
+    covers: ["session change"],
     numRuns: WALKS,
   }),
   law({
     id: "INV-MACH-07",
     claim: "a detection that settles after a newer file was opened changes nothing",
     arb: stepsArb,
-    holds: transitionsHold(changesSnapshot, isStaleSettle),
+    holds: transitionsHold(changesSnapshot, isStaleSettle, {
+      label: "stale settle",
+      when: isStaleSettle,
+    }),
     pins: [["open:png", "open:mp4", "settle:oldest", "settle:latest"]],
+    covers: ["stale settle"],
     numRuns: WALKS,
   }),
   law({
@@ -554,18 +565,24 @@ export const laws = [
       const h = await replay(steps);
       while (h.deferreds.some((d) => !d.settled)) await h.apply("settle:latest");
       await escapeToIdle(h);
-      for (const setup of ENABLE[step]) await h.apply(setup);
+      for (const setup of ENABLE[step]) {
+        await h.apply(setup);
+        check.cover(h.snap().value);
+      }
       const t = await take(h, [], step);
       h.actor.stop();
+      check.cover(t.after.value);
       check.equal({ steps, step, live: changesSnapshot(t) }, { steps, step, live: true });
     },
+    covers: ["idle", "detecting", "editing", "exporting", "error"],
     numRuns: WALKS,
   }),
   law({
     id: "INV-MACH-10",
     claim: "shell-wide events (toast, keybinds) never change the machine state",
     arb: stepsArb,
-    holds: transitionsHold(changesState, isShellStep),
+    holds: transitionsHold(changesState, isShellStep, { label: "shell step", when: isShellStep }),
+    covers: ["shell step"],
     pins: [["open:png", "toast.show", "keybinds.toggle", "tick:almost", "tick:1"]],
     numRuns: WALKS,
   }),
@@ -589,8 +606,12 @@ export const laws = [
     claim:
       "a toast stays up until exactly TOAST_DURATION_MS after it was shown, then the clock clears it",
     arb: stepsArb,
-    holds: transitionsHold(breaksToastTimerLaw),
+    holds: transitionsHold(breaksToastTimerLaw, () => true, {
+      label: "toast expiry",
+      when: clearsToastOnTick,
+    }),
     pins: [["toast.show", "tick:almost", "tick:1"]],
+    covers: ["toast expiry"],
     numRuns: WALKS,
   }),
   law({
@@ -606,7 +627,11 @@ export const laws = [
     id: "INV-MACH-15",
     claim: "export ends always return to editing with exactly one new toast of the matching tone",
     arb: stepsArb,
-    holds: transitionsHold(breaksExportEndLaw, isExportEnd),
+    holds: transitionsHold(breaksExportEndLaw, isExportEnd, {
+      label: "export end",
+      when: isExportEnd,
+    }),
+    covers: ["export end"],
     pins: [
       ["open:png", "settle:latest", "export.start", "export.done"],
       ["open:mp4", "settle:latest", "export.start", "export.failed"],
@@ -618,7 +643,11 @@ export const laws = [
     claim:
       "an unsupported newest file with no session open lands in error naming the file; with a session it keeps editing and shows an error toast",
     arb: stepsArb,
-    holds: transitionsHold(breaksRejectionLaw, isUnsupportedRejection),
+    holds: transitionsHold(breaksRejectionLaw, isUnsupportedRejection, {
+      label: "unsupported rejection",
+      when: isUnsupportedRejection,
+    }),
+    covers: ["unsupported rejection"],
     pins: [
       ["open:pdf", "settle:latest"],
       ["open:png", "settle:latest", "open:pdf", "settle:latest"],

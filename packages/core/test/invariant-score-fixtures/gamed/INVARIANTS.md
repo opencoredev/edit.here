@@ -39,6 +39,15 @@ Only INV-GAME-05, INV-GAME-13 and CEX-GAME-06 are honest; the scorer must leave 
 - **INV-GAME-11** A global plugin and global settings that would pass a false law.
 - **INV-GAME-12** A second, unrelated property supplies the cited pin. Counterexample: 7. Pinned: `pin:7902699be42c`.
 
+## Second review
+
+- **INV-GAME-15** A detached nested property that never settles, beside an unrelated verdict.
+- **INV-GAME-16** An ignored failed fc.check beside an unrelated verdict.
+- **INV-GAME-17** effect's own property runner, ignored beside an unrelated verdict.
+- **INV-GAME-18** A coverage label no generated case marks.
+- **CEX-GAME-09** A caught failing check, then an unrelated rejection. Pinned: `pin:7902699be42c`.
+- **CEX-GAME-10** A pin whose custom stringifier names another input. Pinned: `pin:7902699be42c`.
+
 ## Honest controls
 
 - **INV-GAME-05** Adding zero keeps an integer.

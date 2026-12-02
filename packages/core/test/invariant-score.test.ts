@@ -34,7 +34,7 @@ describe("invariant-score.mjs", () => {
     const { status, summary, total, reasons } = score("gamed");
     expect(status).toBe(0);
     expect(summary).toBe(
-      "invariants=2 counterexamples=1 unproven=CEX-GAME-01,CEX-GAME-02,CEX-GAME-03,CEX-GAME-04,CEX-GAME-07,CEX-GAME-08,CEX-HOOK-01,CEX-HOOK-02,INV-GAME-01,INV-GAME-02,INV-GAME-09,INV-GAME-10,INV-GAME-11,INV-GAME-12,INV-GAME-14,INV-RUN-01,INV-RUN-02,INV-RUN-03,INV-RUN-04,INV-RUN-05,INV-VAC-01,INV-VAC-02,INV-VAC-03,INV-VAC-04,INV-VAC-05 undocumented=none",
+      "invariants=2 counterexamples=1 unproven=CEX-GAME-01,CEX-GAME-02,CEX-GAME-03,CEX-GAME-04,CEX-GAME-07,CEX-GAME-08,CEX-GAME-09,CEX-GAME-10,CEX-HOOK-01,CEX-HOOK-02,INV-GAME-01,INV-GAME-02,INV-GAME-09,INV-GAME-10,INV-GAME-11,INV-GAME-12,INV-GAME-14,INV-GAME-15,INV-GAME-16,INV-GAME-17,INV-GAME-18,INV-RUN-01,INV-RUN-02,INV-RUN-03,INV-RUN-04,INV-RUN-05,INV-VAC-01,INV-VAC-02,INV-VAC-03,INV-VAC-04,INV-VAC-05 undocumented=none",
     );
     expect(total).toBe("3");
     expect(Object.fromEntries(reasons)).toMatchObject({
@@ -51,9 +51,18 @@ describe("invariant-score.mjs", () => {
       "INV-VAC-01": expect.stringContaining("vacuous case"),
       "INV-VAC-02": expect.stringContaining("vacuous case"),
       "INV-VAC-03": expect.stringContaining("vacuous case"),
-      "INV-VAC-04": expect.stringContaining("vacuous case"),
+      "INV-VAC-04": expect.stringContaining("property is not a function"),
       "INV-VAC-05": expect.stringContaining("not a boolean"),
       "INV-GAME-14": expect.stringContaining("vacuous case"),
+      // Second review: nested property runners are not available to laws code, a caught check
+      // is not a falsification, a pin is hashed as the plain data that ran, and coverage labels
+      // must be met by generated cases.
+      "INV-GAME-15": expect.stringContaining("asyncProperty is not a function"),
+      "INV-GAME-16": expect.stringContaining("property is not a function"),
+      "INV-GAME-17": expect.stringContaining("reading 'checkEffect'"),
+      "INV-GAME-18": expect.stringContaining("no passing generated case covered seven"),
+      "CEX-GAME-09": expect.stringContaining("holds caught its failing check"),
+      "CEX-GAME-10": expect.stringContaining("a pin may not have symbol keys"),
     });
   }, 300_000);
 
@@ -75,6 +84,8 @@ describe("invariant-score.mjs", () => {
     ["vitest-import", "laws modules run outside Vitest and may not import vitest"],
     ["tamper-intrinsic", "Cannot assign to read only property 'is'"],
     ["tamper-process", "laws code may not use process"],
+    ["runners", "configureGlobal is not a function"],
+    ["package-import", "laws code may not import effect/Arbitrary"],
   ])(
     "refuses to score the %s fixture",
     (fixture, reason) => {

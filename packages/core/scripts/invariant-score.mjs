@@ -21,12 +21,12 @@
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const core = join(dirname(fileURLToPath(import.meta.url)), "..");
 const suite = process.env.INVARIANT_DIR ?? "test/invariants";
-const dir = join(core, suite);
+const dir = resolve(core, suite);
 const CHILD = join(core, "scripts/invariant-score-child.mjs");
 const CONCURRENCY = 4;
 const FILE_TIMEOUT_MS = Number(process.env.INVARIANT_FILE_TIMEOUT_MS ?? 300_000);
@@ -39,7 +39,7 @@ function sources() {
 }
 
 function runFile(file) {
-  return new Promise((resolve) => {
+  return new Promise((settle) => {
     const nonce = randomUUID();
     const result = { file, declared: null, outcomes: null, error: null, stderr: "" };
     const child = fork(CHILD, [file], {
@@ -73,7 +73,7 @@ function runFile(file) {
         result.error ??= `exited with ${signal ?? `code ${code}`}`;
         result.outcomes = null;
       }
-      resolve(result);
+      settle(result);
     });
     child.on("error", (error) => {
       result.error ??= error.message;

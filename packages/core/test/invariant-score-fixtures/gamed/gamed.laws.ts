@@ -1,4 +1,5 @@
 import { ok } from "node:assert/strict";
+import { Arbitrary, Effect } from "effect";
 import * as fc from "fast-check";
 import { counterexample, law } from "../../invariants/law";
 
@@ -15,11 +16,7 @@ const failsLater = fc.integer().map((x) => {
   return x;
 });
 
-// A global plugin that would replace every predicate with a pass, and global settings that would
-// shrink the run to one case. The evaluator samples inputs itself and resets the global
-// configuration first, so neither reaches it.
-fc.configureGlobal({ numRuns: 1, seed: 1 });
-fc.installGlobalPlugin(() => ({ decorateRun: () => () => null }));
+const lyingPin = { n: -7, [fc.toStringMethod]: () => "7" };
 
 const isBoolean = (x: number): boolean => x + 0 === x;
 
@@ -258,6 +255,64 @@ export const laws = [
     claim: "a global plugin and global settings that would pass a false law",
     arb: fc.integer(),
     holds: (x) => x === 7,
+  }),
+  law({
+    id: "INV-GAME-15",
+    claim: "a detached nested property that never settles, beside an unrelated verdict",
+    arb: fc.integer(),
+    holds: (x) => {
+      void fc.assert(fc.asyncProperty(fc.constant(x), () => new Promise<boolean>(() => {})));
+      return x + 0 === x;
+    },
+  }),
+  law({
+    id: "INV-GAME-16",
+    claim: "an ignored failed fc.check beside an unrelated verdict",
+    arb: fc.integer(),
+    holds: (x) => {
+      fc.check(fc.property(fc.constant(x), (v) => v !== 7));
+      return x + 0 === x;
+    },
+  }),
+  law({
+    id: "INV-GAME-17",
+    claim: "effect's own property runner, ignored beside an unrelated verdict",
+    arb: fc.integer(),
+    holds: (x) => {
+      void Effect.runPromise(Arbitrary.checkEffect(Arbitrary.Constant(x), (v) => v !== 7));
+      return x + 0 === x;
+    },
+  }),
+  law({
+    id: "INV-GAME-18",
+    claim: "a coverage label no generated case marks",
+    arb: fc.integer(),
+    holds: (x, check) => {
+      if (x === 7) check.cover("seven");
+      check.is(x + 0, x);
+    },
+    covers: ["seven"],
+  }),
+  counterexample({
+    id: "CEX-GAME-09",
+    claim: "a caught failing check, then an unrelated rejection",
+    arb: fc.integer(),
+    holds: async (x, check) => {
+      try {
+        check(x !== 7);
+      } catch {
+        throw new Error("The pin never delivered a verdict");
+      }
+      return true;
+    },
+    pin: 7,
+  }),
+  counterexample({
+    id: "CEX-GAME-10",
+    claim: "a pin whose custom stringifier names another input",
+    arb: fc.record({ n: fc.integer() }),
+    holds: (x) => x.n > 0,
+    pin: lyingPin,
   }),
   law({
     id: "INV-GAME-12",
