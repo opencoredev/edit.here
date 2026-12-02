@@ -127,13 +127,6 @@ export function createRedaction(args: {
   };
 }
 
-export function addRedaction(
-  redactions: readonly RedactionBox[],
-  redaction: RedactionBox,
-): readonly RedactionBox[] {
-  return [...redactions.filter((r) => r.id !== redaction.id), redaction];
-}
-
 export function updateRedaction(
   redactions: readonly RedactionBox[],
   id: string,
@@ -149,13 +142,6 @@ export function updateRedaction(
         })
       : r,
   );
-}
-
-export function removeRedaction(
-  redactions: readonly RedactionBox[],
-  id: string,
-): readonly RedactionBox[] {
-  return redactions.filter((r) => r.id !== id);
 }
 
 // ---------------------------------------------------------------------------
@@ -326,7 +312,7 @@ export function addImageRedaction(
 ): ImageDocumentState {
   return {
     ...state,
-    redactions: addRedaction(state.redactions, redaction),
+    redactions: [...state.redactions.filter((r) => r.id !== redaction.id), redaction],
     selectedRedactionId: redaction.id,
   };
 }
@@ -334,7 +320,7 @@ export function addImageRedaction(
 export function removeImageRedaction(state: ImageDocumentState, id: string): ImageDocumentState {
   return {
     ...state,
-    redactions: removeRedaction(state.redactions, id),
+    redactions: state.redactions.filter((r) => r.id !== id),
     selectedRedactionId: state.selectedRedactionId === id ? null : state.selectedRedactionId,
   };
 }
