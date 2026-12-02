@@ -172,14 +172,14 @@ function placeRedactions(pass: RedactionPass, within: NormalizedRect | null): Pl
   return placed;
 }
 
-/** Applies the redactions to the canvas, limited to `within` (view space) when given. */
+/** Applies the redactions at exact quality, limited to `within` (view space) when given. */
 function applyRedactions(
-  ctx: Ctx,
-  canvas: AnyCanvas,
-  pass: RedactionPass,
+  args: Omit<RedactionPass, "drafts"> & { readonly ctx: Ctx; readonly canvas: AnyCanvas },
   within: NormalizedRect | null,
 ): void {
-  for (const placed of placeRedactions(pass, within)) applyRedaction({ ctx, canvas, ...placed });
+  for (const placed of placeRedactions({ ...args, drafts: NO_DRAFTS }, within)) {
+    applyRedaction({ ctx: args.ctx, canvas: args.canvas, ...placed });
+  }
 }
 
 /**
@@ -209,24 +209,14 @@ export function renderImageCanvas(args: {
   ctx.drawImage(args.source, 0, 0, sourceSize.width, sourceSize.height);
   ctx.restore();
 
-  const pass: RedactionPass = {
-    redactions: args.redactions,
-    geometry,
-    layout,
-    sourceSize,
-    drafts: NO_DRAFTS,
-  };
-  applyRedactions(ctx, canvas, pass, null);
+  applyRedactions({ ...args, ctx, canvas }, null);
   if (args.annotations !== undefined && args.annotations.length > 0) {
     drawAnnotations({
+      ...args,
       ctx,
       canvas,
       annotations: args.annotations,
-      geometry,
-      sourceSize,
-      layout,
       layers: args.layers ?? NO_LAYERS,
-      redactions: args.redactions,
     });
   }
   return canvas;
@@ -369,14 +359,7 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
         );
       }
       const size = { width: base.width, height: base.height };
-      const pass: RedactionPass = {
-        redactions: args.redactions,
-        geometry,
-        layout,
-        sourceSize,
-        drafts: args.drafts,
-      };
-      const placed = placeRedactions(pass, null);
+      const placed = placeRedactions(args, null);
       const content: RedactedContent = {
         source: args.source,
         baseKey: key,
@@ -525,12 +508,7 @@ export function drawAnnotations(args: {
         rect.height,
       );
       ctx.restore();
-      applyRedactions(
-        ctx,
-        args.canvas,
-        { redactions: args.redactions, geometry, layout, sourceSize, drafts: NO_DRAFTS },
-        sourceRectToView(annotation.rect, geometry),
-      );
+      applyRedactions(args, sourceRectToView(annotation.rect, geometry));
       continue;
     }
     const view = annotationToView(annotation, geometry);
@@ -728,7 +706,7 @@ export function paintComposition(args: {
   layers: LayerSources;
   redactions: readonly RedactionBox[];
 }): void {
-  const { ctx, canvas, under, underAt } = args;
+  const { ctx, under, underAt } = args;
   const r = args.region ?? { x: 0, y: 0, width: args.size.width, height: args.size.height };
   ctx.save();
   if (args.region !== null) {
@@ -742,18 +720,7 @@ export function paintComposition(args: {
   } else {
     ctx.drawImage(under, underAt.x, underAt.y);
   }
-  if (args.annotations.length > 0) {
-    drawAnnotations({
-      ctx,
-      canvas,
-      annotations: args.annotations,
-      geometry: args.geometry,
-      sourceSize: args.sourceSize,
-      layout: args.layout,
-      layers: args.layers,
-      redactions: args.redactions,
-    });
-  }
+  if (args.annotations.length > 0) drawAnnotations(args);
   ctx.restore();
 }
 
