@@ -626,17 +626,7 @@ export function annotationAt(args: {
 }): ImageAnnotation | null {
   for (let i = args.annotations.length - 1; i >= 0; i -= 1) {
     const annotation = args.annotations[i];
-    if (annotation === undefined) continue;
-    if (
-      hitsAnnotation({
-        annotation,
-        point: args.point,
-        context: args.context,
-        ...(args.tolerance === undefined ? {} : { tolerance: args.tolerance }),
-      })
-    ) {
-      return annotation;
-    }
+    if (annotation !== undefined && hitsAnnotation({ ...args, annotation })) return annotation;
   }
   return null;
 }
