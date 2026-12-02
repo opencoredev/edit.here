@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createReportLimiter } from "../../../../middleware";
 
 describe("report limiter on a fractional clock (fix 9c0c00d)", () => {
-  it("refills a token within a millisecond or two of a second passing, whatever the clock's fractions", () => {
+  it("refills a token once a second has passed and not before, whatever the clock's fractions", () => {
     fc.assert(
       fc.property(
         fc.double({ min: 0, max: 1e9, noNaN: true }),
@@ -18,6 +18,9 @@ describe("report limiter on a fractional clock (fix 9c0c00d)", () => {
             refilled = allow();
           }
           expect(refilled).toBe(true);
+          // A token a second: none came back while less than a second (give or take the
+          // millisecond the clock is floored to) had passed.
+          expect(time - start).toBeGreaterThanOrEqual(999);
         },
       ),
       { numRuns: 200 },
