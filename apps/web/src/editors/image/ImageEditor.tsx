@@ -72,7 +72,7 @@ import { randomId } from "../../lib/new-id";
 import { detectPlatform, isEditableTarget } from "../../lib/platform";
 import { usePersist } from "../../lib/use-persist";
 import type { EditorCommonProps, ExportedFile } from "../types";
-import { aspectFits, turnAspect, type AspectPreset } from "./aspect";
+import { aspectFits, TURNED_ASPECT, type AspectPreset } from "./aspect";
 import { CropStage } from "./CropStage";
 import { EditorFrame } from "../../components/EditorFrame";
 import { AnnotationOverlay } from "./AnnotationOverlay";
@@ -344,7 +344,7 @@ function ImageWorkspace({
 
   const rotate = useCallback(() => {
     update(rotateGeometryCw);
-    setAspect(turnAspect);
+    setAspect((current) => TURNED_ASPECT[current]);
   }, [update]);
   const flip = useCallback(() => update(flipGeometryX), [update]);
   const reset = useCallback(() => {
