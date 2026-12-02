@@ -861,12 +861,7 @@ export function annotationChangeRegion(args: {
       return { kind: "none" };
     case "other":
       return { kind: "full" };
-    case "appended": {
-      const added = after[change.index];
-      rect = added === undefined ? null : footprint(added);
-      above = change.index + 1;
-      break;
-    }
+    case "appended":
     case "replaced": {
       const was = before[change.index];
       const now = after[change.index];
