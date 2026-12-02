@@ -318,11 +318,6 @@ export function softClipSample(value: number): number {
   return Math.sign(value) * bent;
 }
 
-/** Output frame count for `inputFrames` played at `speed`. */
-export function timeScaledFrameCount(inputFrames: number, speed: number): number {
-  return Math.max(0, Math.round(inputFrames / clampVideoSpeed(speed)));
-}
-
 /**
  * Resamples one channel so it plays `speed` times faster (pitch follows, like tape). Output
  * frame `i` reads the input at `i * speed` with linear interpolation; reads past the end hold
@@ -330,7 +325,7 @@ export function timeScaledFrameCount(inputFrames: number, speed: number): number
  */
 export function timeScaleChannel(input: Float32Array, speed: number): Float32Array {
   const rate = clampVideoSpeed(speed);
-  const out = new Float32Array(timeScaledFrameCount(input.length, rate));
+  const out = new Float32Array(Math.max(0, Math.round(input.length / rate)));
   const last = input.length - 1;
   if (last < 0) return out;
   for (let i = 0; i < out.length; i++) {
