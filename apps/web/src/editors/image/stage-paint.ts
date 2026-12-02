@@ -141,12 +141,7 @@ function footprint(annotation: ImageAnnotation, paint: StagePaint): PixelRect | 
   ) {
     return cached.rect;
   }
-  const rect = annotationPaintRect({
-    annotation,
-    geometry: paint.geometry,
-    sourceSize: paint.sourceSize,
-    layout: paint.layout,
-  });
+  const rect = annotationPaintRect({ ...paint, annotation });
   footprints.set(annotation, {
     layout: paint.layout,
     geometry: paint.geometry,
