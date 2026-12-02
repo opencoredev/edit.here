@@ -333,24 +333,24 @@ function decodeSegment(input: unknown): VideoSegment | Invalid {
   return segment;
 }
 
-type StoredVideoState = Omit<
-  VideoDocumentState,
-  "rotation" | "flipX" | "speed" | "volume" | "fadeIn" | "fadeOut"
-> &
-  Partial<
-    Pick<VideoDocumentState, "rotation" | "flipX" | "speed" | "volume" | "fadeIn" | "fadeOut">
-  >;
-
-function decodeVideoState(input: unknown): StoredVideoState | Invalid {
-  if (!isFields(input)) return INVALID;
+/**
+ * A stored video document for a video of `duration` seconds, or null. The segments must still
+ * tile the whole timeline in order, so a file whose length changed starts fresh. Fields a
+ * stored state lacks take their defaults, and numbers are clamped to their ranges.
+ */
+export function parseVideoDocumentState(
+  input: unknown,
+  duration: number,
+): VideoDocumentState | null {
+  if (!isFields(input)) return null;
   // Builds before the tool trays stored only "trim" or "crop"; both still decode.
-  const { tool, duration, cropEnabled, cropAspect, muted, exportFormat } = input;
-  if (!isVideoTool(tool) || !isFinite(duration)) return INVALID;
+  const { tool, duration: storedDuration, cropEnabled, cropAspect, muted, exportFormat } = input;
+  if (!isVideoTool(tool) || !isFinite(storedDuration)) return null;
   const segments = decodeArray(input.segments, decodeSegment);
   const crop = decodeRect(input.crop);
-  if (segments === INVALID || crop === INVALID || !isBoolean(cropEnabled)) return INVALID;
+  if (segments === INVALID || crop === INVALID || !isBoolean(cropEnabled)) return null;
   if (!isCropAspect(cropAspect) || !isBoolean(muted) || !isVideoExportFormat(exportFormat)) {
-    return INVALID;
+    return null;
   }
   // Added with rotate, speed and audio controls; older saves leave them out.
   const rotation = optionalField(input, "rotation", isRotation);
@@ -367,53 +367,24 @@ function decodeVideoState(input: unknown): StoredVideoState | Invalid {
     fadeIn === INVALID ||
     fadeOut === INVALID
   ) {
-    return INVALID;
+    return null;
   }
-  return {
+  const defaults = createInitialVideoState(duration);
+  const state: VideoDocumentState = {
     tool,
-    duration,
+    duration: storedDuration,
     segments,
     crop,
     cropEnabled,
     cropAspect,
+    rotation: rotation ?? defaults.rotation,
+    flipX: flipX ?? defaults.flipX,
+    speed: clampVideoSpeed(speed ?? defaults.speed),
+    volume: clampVideoVolume(volume ?? defaults.volume),
     muted,
+    fadeIn: clampVideoFade(fadeIn ?? defaults.fadeIn),
+    fadeOut: clampVideoFade(fadeOut ?? defaults.fadeOut),
     exportFormat,
-    ...(rotation === undefined ? {} : { rotation }),
-    ...(flipX === undefined ? {} : { flipX }),
-    ...(speed === undefined ? {} : { speed }),
-    ...(volume === undefined ? {} : { volume }),
-    ...(fadeIn === undefined ? {} : { fadeIn }),
-    ...(fadeOut === undefined ? {} : { fadeOut }),
-  };
-}
-
-/**
- * A stored video document for a video of `duration` seconds, or null. The segments must still
- * tile the whole timeline in order, so a file whose length changed starts fresh. Fields a
- * stored state lacks take their defaults, and numbers are clamped to their ranges.
- */
-export function parseVideoDocumentState(
-  input: unknown,
-  duration: number,
-): VideoDocumentState | null {
-  const stored = decodeVideoState(input);
-  if (stored === INVALID) return null;
-  const defaults = createInitialVideoState(duration);
-  const state: VideoDocumentState = {
-    tool: stored.tool,
-    duration: stored.duration,
-    segments: stored.segments,
-    crop: stored.crop,
-    cropEnabled: stored.cropEnabled,
-    cropAspect: stored.cropAspect,
-    rotation: stored.rotation ?? defaults.rotation,
-    flipX: stored.flipX ?? defaults.flipX,
-    speed: clampVideoSpeed(stored.speed ?? defaults.speed),
-    volume: clampVideoVolume(stored.volume ?? defaults.volume),
-    muted: stored.muted,
-    fadeIn: clampVideoFade(stored.fadeIn ?? defaults.fadeIn),
-    fadeOut: clampVideoFade(stored.fadeOut ?? defaults.fadeOut),
-    exportFormat: stored.exportFormat,
   };
   const epsilon = 1e-3;
   if (Math.abs(state.duration - duration) > epsilon) return null;
