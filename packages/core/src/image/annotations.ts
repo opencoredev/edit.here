@@ -24,6 +24,7 @@ import type {
   StrokeAnnotation,
 } from "../types";
 import {
+  INVERSE_TURN,
   orientedSize,
   sourceRectToView,
   viewRectToSource,
@@ -168,15 +169,7 @@ export function unorientPoint(
   point: NormalizedPoint,
   orientation: ImageOrientation,
 ): NormalizedPoint {
-  const back: ImageRotation =
-    orientation.rotation === 0
-      ? 0
-      : orientation.rotation === 180
-        ? 180
-        : orientation.rotation === 90
-          ? 270
-          : 90;
-  const unrotated = rotatePointBy(point, back);
+  const unrotated = rotatePointBy(point, INVERSE_TURN[orientation.rotation]);
   return orientation.flipX ? mirrorPointX(unrotated) : unrotated;
 }
 
