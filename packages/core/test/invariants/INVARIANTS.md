@@ -1,16 +1,20 @@
 # Core invariants
 
-Each entry names a property of `packages/core` that the code relies on without stating it. An
-`INV` entry is checked by a fast-check property that holds (exhaustive checks may sit beside it). A
-`CEX` entry is a property the code is expected to keep but does not: its test is a fast-check
-property with the smallest counterexample found pinned in `examples`, marked `it.fails`, so it
-passes while the bug stands and turns red once the behavior is fixed. Then flip it to an `INV`
-that keeps the pinned example and says "Counterexample (fixed in …)".
+Each entry names a property of `packages/core` that the code relies on without stating it, and
+each is declared as data in a `*.laws.ts` module beside this file, with `law()` or
+`counterexample()` from `law.ts`. An `INV` entry is a law: a fast-check arbitrary and a `holds`
+predicate that must pass on every pinned input and on at least 50 generated ones. A `CEX` entry
+is a property the code is expected to keep but does not: its `pin` is the smallest counterexample
+found, `holds` must fail on it and pass on some generated input. Once the behavior is fixed, flip
+it to an `INV` that keeps the pin and says "Counterexample (fixed in …)". Pins are cited as
+`pin:<hash>`, the first 12 hex digits of the SHA-256 of `fc.stringify` of the pinned input.
 
-Score: `node packages/core/scripts/invariant-score.mjs` counts the documented IDs whose tests pass
-with that fast-check backing, as `test/invariants/fc-ledger.ts` records it: an `INV` needs every
-run to hold with at least 50 cases (and its pinned example when the entry names a counterexample);
-a `CEX` needs a run that fails with an assertion on a pinned example.
+Score: `node packages/core/scripts/invariant-score.mjs` runs every laws module itself, outside
+Vitest, and counts the documented IDs it proves; `law.ts` says how each case is judged. A case
+passes only on what its own `holds` reports: a `true` result, or at least one `check` and no
+failing one. A case that checks nothing, throws, never settles or checks late earns nothing, and
+neither does a test hook or anything else in a `*.test.ts` file. The `*.test.ts` wrappers run the
+same evaluator under Vitest for feedback and are not scored.
 
 ## Undo history (`operations.ts`: createHistory, pushHistory, undoHistory, redoHistory, canUndo, canRedo)
 

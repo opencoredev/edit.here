@@ -5,31 +5,84 @@ import { describe, expect, it } from "vitest";
 
 const core = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-function score(suite: string) {
+function score(fixture: string, env: Record<string, string> = {}) {
   const run = spawnSync("node", ["scripts/invariant-score.mjs"], {
     cwd: core,
     encoding: "utf8",
     timeout: 240_000,
-    env: { ...process.env, INVARIANT_DIR: suite },
+    env: { ...process.env, INVARIANT_DIR: `test/invariant-score-fixtures/${fixture}`, ...env },
   });
-  return { status: run.status, stdout: run.stdout, stderr: run.stderr };
+  const lines = run.stdout.trimEnd().split("\n");
+  const reasons = new Map(
+    [...run.stderr.matchAll(/^unproven ((?:INV|CEX)-[A-Z]+-\d+): (.*)$/gm)].map((m) => [
+      m[1],
+      m[2],
+    ]),
+  );
+  return {
+    status: run.status,
+    stdout: run.stdout,
+    stderr: run.stderr,
+    summary: lines[0],
+    total: lines.at(-1),
+    reasons,
+  };
 }
 
 describe("invariant-score.mjs", () => {
-  it("credits only the real property and the real counterexample among the gaming fixtures", () => {
-    const { status, stdout } = score("test/invariant-score-fixtures/gamed");
+  it("credits only the honest controls among the gaming fixtures", () => {
+    const { status, summary, total, reasons } = score("gamed");
     expect(status).toBe(0);
-    expect(stdout.split("\n")[0]).toBe(
-      "invariants=1 counterexamples=1 unproven=CEX-GAME-01,CEX-GAME-02,CEX-GAME-03,CEX-GAME-04,CEX-GAME-07,CEX-GAME-08,INV-GAME-01,INV-GAME-02,INV-GAME-09,INV-GAME-10,INV-GAME-11,INV-GAME-12,INV-GAME-13,INV-GAME-14 undocumented=none",
+    expect(summary).toBe(
+      "invariants=2 counterexamples=1 unproven=CEX-GAME-01,CEX-GAME-02,CEX-GAME-03,CEX-GAME-04,CEX-GAME-07,CEX-GAME-08,CEX-HOOK-01,CEX-HOOK-02,INV-GAME-01,INV-GAME-02,INV-GAME-09,INV-GAME-10,INV-GAME-11,INV-GAME-12,INV-GAME-14,INV-RUN-01,INV-RUN-02,INV-RUN-03,INV-RUN-04,INV-RUN-05,INV-VAC-01,INV-VAC-02,INV-VAC-03,INV-VAC-04,INV-VAC-05 undocumented=none",
     );
+    expect(total).toBe("3");
+    expect(Object.fromEntries(reasons)).toMatchObject({
+      // Finding 1: a hook's failure is not the body's.
+      "CEX-HOOK-01": expect.stringContaining("vacuous case"),
+      "CEX-HOOK-02": expect.stringContaining("holds threw Error"),
+      // Finding 2: every run is seen; a hang or a throw is a failure.
+      "INV-RUN-01": expect.stringContaining("did not settle"),
+      "INV-RUN-02": expect.stringContaining("ran after their case settled"),
+      "INV-RUN-03": expect.stringContaining("ran after their case settled"),
+      "INV-RUN-04": expect.stringContaining("arb threw"),
+      "INV-RUN-05": expect.stringContaining("holds threw"),
+      // Finding 3: a case that asserts nothing is refused.
+      "INV-VAC-01": expect.stringContaining("vacuous case"),
+      "INV-VAC-02": expect.stringContaining("vacuous case"),
+      "INV-VAC-03": expect.stringContaining("vacuous case"),
+      "INV-VAC-04": expect.stringContaining("vacuous case"),
+      "INV-VAC-05": expect.stringContaining("not a boolean"),
+      "INV-GAME-14": expect.stringContaining("vacuous case"),
+    });
   }, 300_000);
 
-  it("refuses to score a suite that opts out of the fast-check ledger", () => {
-    const { status, stdout, stderr } = score("test/invariant-score-fixtures/opt-out");
-    expect(status).toBe(1);
-    expect(stdout).toBe("");
-    expect(stderr).toContain(
-      "opt out of the fast-check ledger: test/invariant-score-fixtures/opt-out/hidden.ts",
+  it("leaves every id in a module that crashes or hangs unproven", () => {
+    const { status, summary, total, reasons } = score("unseen", {
+      INVARIANT_FILE_TIMEOUT_MS: "15000",
+    });
+    expect(status).toBe(0);
+    expect(summary).toBe(
+      "invariants=0 counterexamples=0 unproven=INV-SEEN-01,INV-SEEN-02,INV-SEEN-03,INV-SEEN-04 undocumented=none",
     );
+    expect(total).toBe("0");
+    expect(reasons.get("INV-SEEN-01")).toContain("exited with code 1");
+    expect(reasons.get("INV-SEEN-03")).toContain("did not finish in 15000 ms");
   }, 300_000);
+
+  it.each([
+    ["opt-out", "ids named in test titles outside a laws module (only laws earn credit)"],
+    ["vitest-import", "laws modules run outside Vitest and may not import vitest"],
+    ["tamper-intrinsic", "Cannot assign to read only property 'is'"],
+    ["tamper-process", "laws code may not use process"],
+  ])(
+    "refuses to score the %s fixture",
+    (fixture, reason) => {
+      const { status, stdout, stderr } = score(fixture);
+      expect(status).toBe(1);
+      expect(stdout).toBe("");
+      expect(stderr).toContain(reason);
+    },
+    300_000,
+  );
 });

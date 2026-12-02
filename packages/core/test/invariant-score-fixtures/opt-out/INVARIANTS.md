@@ -1,3 +1,4 @@
-# Scorer fixture: a test file that opts out of the ledger
+# Scorer fixture: an id outside a laws module
 
-- **INV-OPT-01** A passing property next to a failed check that an imported helper hides from the ledger.
+- **INV-OPT-01** Adding zero keeps an integer.
+- **INV-OPT-02** A plain Vitest test that names an id in its title.
