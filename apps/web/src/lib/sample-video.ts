@@ -276,10 +276,7 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, theme: Theme, t: number): v
 
 function drawChrome(ctx: CanvasRenderingContext2D, theme: Theme, chapter: number, t: number): void {
   // Wordmark
-  ctx.fillStyle = theme.accent;
-  ctx.beginPath();
-  ctx.arc(86, 66, 5, 0, Math.PI * 2);
-  ctx.fill();
+  disc(ctx, 86, 66, 5, theme.accent);
   setFont(ctx, 19, 600, false, -0.3);
   ctx.fillStyle = theme.ink;
   ctx.textAlign = "left";
@@ -349,6 +346,20 @@ function withAlpha(ctx: CanvasRenderingContext2D, alpha: number, draw: () => voi
   ctx.globalAlpha *= alpha;
   draw();
   ctx.restore();
+}
+
+/** A filled circle. */
+export function disc(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  fill: string,
+): void {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 /** A filled rounded rectangle, outlined 1px wide in `stroke` when given. */
@@ -647,10 +658,7 @@ function drawSpeedChapter(ctx: CanvasRenderingContext2D, u: number): void {
       [13, "#7d43bd"],
       [5, "#ffffff"],
     ] as const) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(tipX, tipY, size, 0, Math.PI * 2);
-      ctx.fill();
+      disc(ctx, tipX, tipY, size, color);
     }
 
     setFont(ctx, 44, 600, false, -1.5);
@@ -698,10 +706,7 @@ function drawAudioChapter(ctx: CanvasRenderingContext2D, score: Score, u: number
     panel(ctx, sx, sy - 3, sw, 6, 3, theme.faint);
     const knob = sx + (sw * volume) / 200;
     panel(ctx, sx, sy - 3, knob - sx, 6, 3, theme.accent);
-    ctx.fillStyle = "#fff7f0";
-    ctx.beginPath();
-    ctx.arc(knob, sy, 10, 0, Math.PI * 2);
-    ctx.fill();
+    disc(ctx, knob, sy, 10, "#fff7f0");
 
     const chips: ReadonlyArray<[string, readonly string[], number]> = [
       ["Fade in", ["Off", "0.5s", "1s"], 1],
@@ -753,9 +758,7 @@ function drawAudioChapter(ctx: CanvasRenderingContext2D, score: Score, u: number
     ctx.globalAlpha = 1;
     ctx.fillStyle = "rgba(255, 247, 240, 0.9)";
     ctx.fillRect(W / 2 - 1, mid - 96, 2, 192);
-    ctx.beginPath();
-    ctx.arc(W / 2, mid - 96, 5, 0, Math.PI * 2);
-    ctx.fill();
+    disc(ctx, W / 2, mid - 96, 5, "rgba(255, 247, 240, 0.9)");
   });
 }
 

@@ -2,7 +2,7 @@
  * Local sample files so a first-time visitor can try every editor without uploading anything.
  * Everything here runs in the browser; nothing is fetched.
  */
-import { createCanvas, ensureFonts, MONO_FONT, panel, UI_FONT } from "./sample-video";
+import { createCanvas, disc, ensureFonts, MONO_FONT, panel, UI_FONT } from "./sample-video";
 
 const SAMPLE_API_TOKEN = "sk_demo_98a7f6e5d4c3b2a1f0e9d8c7b6a5";
 const SAMPLE_EMAIL = "alex@acme.dev";
@@ -61,12 +61,7 @@ export async function createSampleImageFile(): Promise<File> {
   ctx.fillStyle = "#0f0f11";
   ctx.fillRect(0, 0, W, H);
   panel(ctx, 0, 0, W, 52, 0, ALLOY.panel);
-  ["#f49fa5", "#e5c279", "#8fd5ad"].forEach((color, i) => {
-    ctx.beginPath();
-    ctx.arc(28 + i * 22, 26, 6.5, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-  });
+  ["#f49fa5", "#e5c279", "#8fd5ad"].forEach((color, i) => disc(ctx, 28 + i * 22, 26, 6.5, color));
   panel(ctx, 520, 12, 560, 28, 8, ALLOY.raised);
   text(ctx, "dashboard.acme.dev/settings/api-keys", 800, 31, {
     size: 14,
@@ -95,10 +90,7 @@ export async function createSampleImageFile(): Promise<File> {
     });
   });
   panel(ctx, 16, H - 84, 228, 60, 10, ALLOY.panel);
-  ctx.beginPath();
-  ctx.arc(46, H - 54, 16, 0, Math.PI * 2);
-  ctx.fillStyle = ALLOY.sage;
-  ctx.fill();
+  disc(ctx, 46, H - 54, 16, ALLOY.sage);
   text(ctx, "AK", 46, H - 49, { size: 12, color: ALLOY.canvas, weight: 600, align: "center" });
   text(ctx, "Alex Kim", 72, H - 59, { size: 14, color: ALLOY.text, weight: 500 });
   text(ctx, SAMPLE_EMAIL, 72, H - 39, { size: 13, color: ALLOY.muted });
