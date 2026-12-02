@@ -10,10 +10,12 @@ import {
   FILE_INPUT_ACCEPT,
   filmstripTimestamps,
   firstKeptTime,
+  imageCropPixels,
   FULL_RECT,
   lastKeptTime,
   minViewRectSize,
   MIN_SEGMENT_DURATION,
+  nudgeCrop,
   parseVideoDocumentState,
   resizeCrop,
   SAFE_CANVAS_PIXELS,
@@ -234,5 +236,20 @@ describe("invariant counterexamples, second climb", () => {
       expect(r.x + r.width).toBeLessThanOrEqual(1);
       expect(r.y + r.height).toBeLessThanOrEqual(1);
     }
+  });
+
+  // A crop centered on a 7 px image starts at 1.5 px, which rounds to 2. One arrow press added
+  // 1 / 7, and (1.5 / 7 + 1 / 7) * 7 is 2.4999999999999996, so the exported crop stayed at 2.
+  it("CEX-GEO-03: each 1 px nudgeCrop moves the crop's pixel rect by exactly 1 px", () => {
+    const oriented = { width: 7, height: 7 };
+    let crop = { x: 1.5 / 7, y: 1.5 / 7, width: 3 / 7, height: 3 / 7 };
+    const xs = [imageCropPixels(crop, oriented).x];
+    for (let press = 0; press < 2; press++) {
+      crop = nudgeCrop({ crop, oriented, dxPixels: 1, dyPixels: 0 });
+      xs.push(imageCropPixels(crop, oriented).x);
+    }
+    expect(xs).toEqual([2, 3, 4]);
+    const down = nudgeCrop({ crop, oriented, dxPixels: 0, dyPixels: 1 });
+    expect(imageCropPixels(down, oriented)).toEqual({ ...imageCropPixels(crop, oriented), y: 3 });
   });
 });

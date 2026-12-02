@@ -2,6 +2,9 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   filmstripTimestamps,
+  imageCropPixels,
+  MIN_RECT_SIZE,
+  nudgeCrop,
   resizeCrop,
   VIDEO_CROP_ASPECTS,
   type CropHandle,
@@ -74,6 +77,41 @@ describe("invariant counterexamples, second climb", () => {
           ],
         ],
       },
+    );
+  });
+
+  it("CEX-GEO-03: a 1 px nudgeCrop with room to move shifts the pixel rect by exactly 1 px", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 2, max: 4000 }),
+        fc.integer({ min: 0, max: 7998 }),
+        fc.integer({ min: 1, max: 4000 }),
+        fc.constantFrom(-1, 1),
+        fc.boolean(),
+        (size, halfPixels, widthPixels, step, vertical) => {
+          const start = halfPixels / 2;
+          fc.pre(widthPixels / size >= MIN_RECT_SIZE);
+          fc.pre(start + Math.min(0, step) >= 0 && start + Math.max(0, step) + widthPixels <= size);
+          const oriented = { width: size, height: size };
+          const crop = vertical
+            ? { x: 0, y: start / size, width: 1, height: widthPixels / size }
+            : { x: start / size, y: 0, width: widthPixels / size, height: 1 };
+          const before = imageCropPixels(crop, oriented);
+          const after = imageCropPixels(
+            nudgeCrop({
+              crop,
+              oriented,
+              dxPixels: vertical ? 0 : step,
+              dyPixels: vertical ? step : 0,
+            }),
+            oriented,
+          );
+          expect(after).toEqual(
+            vertical ? { ...before, y: before.y + step } : { ...before, x: before.x + step },
+          );
+        },
+      ),
+      { examples: [[7, 3, 3, 1, false]] },
     );
   });
 });

@@ -228,7 +228,15 @@ export function isUsableDraw(args: {
   return args.rect.width * args.viewWidth >= min && args.rect.height * args.viewHeight >= min;
 }
 
-/** Moves a crop by whole oriented-image pixels, keeping it inside the image. */
+function nudgeEdge(start: number, pixels: number, size: number): number {
+  return pixels === 0 ? start : (Math.round(start * size) + pixels) / size;
+}
+
+/**
+ * Moves a crop by whole oriented-image pixels, keeping it inside the image. A moved edge lands on
+ * the pixel grid, counted from the pixel `imageCropPixels` exports it at, so every press moves
+ * the export by exactly that many pixels.
+ */
 export function nudgeCrop(args: {
   readonly crop: NormalizedRect;
   readonly oriented: ImageSize;
@@ -238,8 +246,8 @@ export function nudgeCrop(args: {
   const { crop, oriented } = args;
   return clampNormalizedRect({
     ...crop,
-    x: clamp(crop.x + args.dxPixels / oriented.width, 0, 1 - crop.width),
-    y: clamp(crop.y + args.dyPixels / oriented.height, 0, 1 - crop.height),
+    x: clamp(nudgeEdge(crop.x, args.dxPixels, oriented.width), 0, 1 - crop.width),
+    y: clamp(nudgeEdge(crop.y, args.dyPixels, oriented.height), 0, 1 - crop.height),
   });
 }
 
