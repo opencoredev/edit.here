@@ -97,7 +97,7 @@ class MeasuringCanvas {
 beforeAll(async () => {
   // Let the stubbed font load settle, since text boxes open only once the text font has.
   await new Promise((resolve) => setTimeout(resolve, 0));
-  Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", ImmediateResizeObserver);
   vi.stubGlobal("OffscreenCanvas", MeasuringCanvas);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => surfaceWidth);

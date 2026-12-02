@@ -206,7 +206,7 @@ afterAll(async () => {
     else Object.defineProperty(target, key, was);
   }
   await stage.window.happyDOM.abort();
-  stage.window.close();
+  await stage.window.happyDOM.close();
   for (const key of stage.populated.keys) Reflect.deleteProperty(globalThis, key);
   for (const [key, descriptor] of stage.populated.originals) {
     Object.defineProperty(globalThis, key, descriptor);

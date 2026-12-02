@@ -193,7 +193,7 @@ afterAll(async () => {
     else Object.defineProperty(target, key, was);
   }
   await page.window.happyDOM.abort();
-  page.window.close();
+  await page.window.happyDOM.close();
   for (const key of page.populated.keys) Reflect.deleteProperty(globalThis, key);
   for (const [key, descriptor] of page.populated.originals) {
     Object.defineProperty(globalThis, key, descriptor);
