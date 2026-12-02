@@ -412,31 +412,61 @@ export function textAnchorFromTopLeft(
 
 type PixelPoint = { readonly x: number; readonly y: number };
 
-function distanceToSegment(p: PixelPoint, a: PixelPoint, b: PixelPoint): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
+function distanceToSegmentXY(
+  p: PixelPoint,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
   const lengthSquared = dx * dx + dy * dy;
   const t =
-    lengthSquared === 0 ? 0 : clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared, 0, 1);
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+    lengthSquared === 0 ? 0 : clamp(((p.x - ax) * dx + (p.y - ay) * dy) / lengthSquared, 0, 1);
+  return Math.hypot(p.x - (ax + t * dx), p.y - (ay + t * dy));
 }
 
-/** `distanceToPolyline(p, points.map(toPixel))`, mapping each point once without the array. */
-function distanceToMappedPolyline(
+function distanceToSegment(p: PixelPoint, a: PixelPoint, b: PixelPoint): number {
+  return distanceToSegmentXY(p, a.x, a.y, b.x, b.y);
+}
+
+/**
+ * `distanceToPolyline(p, points.map((q) => toPx(sourcePointToView(q, geometry))))` with the same
+ * arithmetic on plain numbers, so a pen stroke's points cost no object each.
+ */
+function distanceToSourcePolyline(
   p: PixelPoint,
   points: readonly NormalizedPoint[],
-  toPixel: (point: NormalizedPoint) => PixelPoint,
+  geometry: ImageGeometry,
+  view: ImageSize,
 ): number {
-  const [first] = points;
-  if (first === undefined) return Number.POSITIVE_INFINITY;
-  let a: PixelPoint | undefined = toPixel(first);
-  if (points.length === 1) return Math.hypot(p.x - a.x, p.y - a.y);
+  if (points[0] === undefined) return Number.POSITIVE_INFINITY;
+  const { crop } = geometry;
   let best = Number.POSITIVE_INFINITY;
-  for (let i = 1; i < points.length; i += 1) {
-    const next = points[i];
-    const b = next === undefined ? undefined : toPixel(next);
-    if (a !== undefined && b !== undefined) best = Math.min(best, distanceToSegment(p, a, b));
-    a = b;
+  let ax = 0;
+  let ay = 0;
+  let previous = false;
+  for (let i = 0; i < points.length; i += 1) {
+    const point = points[i];
+    if (point === undefined) {
+      previous = false;
+      continue;
+    }
+    let x = geometry.flipX ? 1 - point.x : point.x;
+    let y = point.y;
+    for (let turned = 0; turned < geometry.rotation; turned += 90) {
+      const turnedX = 1 - y;
+      y = x;
+      x = turnedX;
+    }
+    const bx = ((x - crop.x) / crop.width) * view.width;
+    const by = ((y - crop.y) / crop.height) * view.height;
+    if (points.length === 1) return Math.hypot(p.x - bx, p.y - by);
+    if (previous) best = Math.min(best, distanceToSegmentXY(p, ax, ay, bx, by));
+    ax = bx;
+    ay = by;
+    previous = true;
   }
   return best;
 }
@@ -553,7 +583,7 @@ export function hitsAnnotation(args: {
   switch (annotation.kind) {
     case "pen":
     case "highlighter":
-      return distanceToMappedPolyline(p, annotation.points, viewPx) <= reach;
+      return distanceToSourcePolyline(p, annotation.points, geometry, view) <= reach;
     case "arrow":
       return (
         distanceToPolyline(p, [viewPx(annotation.from), viewPx(annotation.to)]) <=
