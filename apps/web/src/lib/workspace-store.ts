@@ -969,20 +969,17 @@ export const clearActivePointer = (): Promise<void> => writeActivePointer(null);
 /** Forgets project `id`: its header, its bytes, and the pointer if it names it. */
 export function deleteWorkspaceById(id: string): Promise<void> {
   deleteGeneration += 1;
+  // A failure is dropped by the queue; the next save or delete tries again.
   return enqueueOnDb(async (db) => {
-    try {
-      const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-      const done = transactionDone(tx);
-      const pointers = tx.objectStore(POINTERS);
-      const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
-      const marker = await readCounter(pointers, deleteMarkerKey(id));
-      deleteInTransaction(tx, id, pointer);
-      // Mark the delete so an in-flight quota rollback in another tab doesn't put this project back.
-      pointers.put(marker + 1, deleteMarkerKey(id));
-      await done;
-    } catch {
-      // Nothing more to do; the next save or delete tries again.
-    }
+    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
+    const done = transactionDone(tx);
+    const pointers = tx.objectStore(POINTERS);
+    const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
+    const marker = await readCounter(pointers, deleteMarkerKey(id));
+    deleteInTransaction(tx, id, pointer);
+    // Mark the delete so an in-flight quota rollback in another tab doesn't put this project back.
+    pointers.put(marker + 1, deleteMarkerKey(id));
+    await done;
   }, undefined);
 }
 
