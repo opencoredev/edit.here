@@ -1,6 +1,6 @@
 import { Exchange01Icon, FileAddIcon, Upload01Icon } from "@hugeicons/core-free-icons";
 import { Icon, type IconSvgElement } from "./Icon";
-import { useState, type DragEvent } from "react";
+import { useState } from "react";
 
 export type DropIntent = "open" | "append";
 
@@ -14,10 +14,6 @@ type DropOverlayProps = {
   appendDetail: string;
   onDropFiles: (files: readonly File[], intent: DropIntent) => void;
 };
-
-function filesFrom(event: DragEvent): readonly File[] {
-  return Array.from(event.dataTransfer.files);
-}
 
 /** Full-window drop surface shown while files are dragged over the page. */
 export function DropOverlay({
@@ -80,7 +76,7 @@ export function DropOverlay({
               event.preventDefault();
               event.stopPropagation();
               setHovered(null);
-              onDropFiles(filesFrom(event), intent);
+              onDropFiles(Array.from(event.dataTransfer.files), intent);
             }}
           >
             <Icon icon={glyph} className="size-7 text-brand" />
