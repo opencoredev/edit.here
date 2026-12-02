@@ -949,7 +949,9 @@ describe("video timeline (timeline.ts)", () => {
           time,
           newId: "x",
         });
-        if (next === segments) return true;
+        const atFarEnd =
+          edge === "in" ? duration - time < MIN_SEGMENT_SPAN : time < MIN_SEGMENT_SPAN;
+        if (atFarEnd) return next === segments;
         return edge === "in"
           ? (firstKeptTime(next) ?? duration) >= time - slack
           : (lastKeptTime(next) ?? 0) <= time + slack;
@@ -963,6 +965,10 @@ describe("video timeline (timeline.ts)", () => {
       },
     );
     expect(run.counterexample).toBeNull();
+    const cutIn = setVideoInPoint({ segments: pinned, time: 149 / 30, newId: "x" });
+    const cutOut = setVideoOutPoint({ segments: pinned, time: 151 / 30, newId: "x" });
+    expect(firstKeptTime(cutIn)).toBeGreaterThanOrEqual(149 / 30 - MIN_SEGMENT_DURATION);
+    expect(lastKeptTime(cutOut)).toBeLessThanOrEqual(151 / 30 + MIN_SEGMENT_DURATION);
   });
 });
 
@@ -1497,7 +1503,9 @@ describe("video crop (crop.ts)", () => {
       }),
       {
         numRuns: 300,
-        examples: [[{ x: 0, y: 0, width: 0.01, height: 0.01 }, "sw", 0, 0, { width: 1920, height: 1080 }]],
+        examples: [
+          [{ x: 0, y: 0, width: 0.01, height: 0.01 }, "sw", 0, 0, { width: 1920, height: 1080 }],
+        ],
       },
     );
   });

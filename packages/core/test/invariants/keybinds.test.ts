@@ -190,7 +190,7 @@ describe("keybind catalog invariants", () => {
     );
   });
 
-  it("INV-KEY-06: the media scope wins over global, and global answers when the media scope has nothing", () => {
+  it("INV-KEY-06: a media scope answers with its own binding when it has one, and with the global answer otherwise", () => {
     fc.assert(
       fc.property(inputArb, fc.constantFrom<KeybindScope>("image", "video"), (input, scope) => {
         const own = KEYBIND_ENTRIES.find(

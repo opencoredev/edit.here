@@ -1,5 +1,5 @@
 import * as fc from "fast-check";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createActor, createAsyncLogic, SimulatedClock } from "xstate";
 import {
   detectMediaKindSync,
@@ -265,15 +265,20 @@ async function explore(): Promise<void> {
       base.actor.stop();
       for (const step of STEPS) {
         const h = await replay(path);
-        if (key(h) !== expected) replayMismatches.push(path.join(" > "));
-        if (step.startsWith("open:") && h.deferreds.filter((d) => !d.settled).length >= 2) continue;
-        const transition = await take(h, path, step);
-        transitions.push(transition);
-        const k = key(h);
-        h.actor.stop();
-        if (!states.has(k)) {
-          states.set(k, { path: transition.path, snap: transition.after });
-          next.push(transition.path);
+        try {
+          if (key(h) !== expected) replayMismatches.push(path.join(" > "));
+          if (step.startsWith("open:") && h.deferreds.filter((d) => !d.settled).length >= 2) {
+            continue;
+          }
+          const transition = await take(h, path, step);
+          transitions.push(transition);
+          const k = key(h);
+          if (!states.has(k)) {
+            states.set(k, { path: transition.path, snap: transition.after });
+            next.push(transition.path);
+          }
+        } finally {
+          h.actor.stop();
         }
       }
     }
@@ -515,6 +520,19 @@ const ENABLE: Record<LiveStep, readonly Step[]> = {
   "tick:almost": ["toast.show", "tick:1"],
   "tick:1": ["toast.show", "tick:almost"],
 };
+
+const consoleWarn = console.warn;
+
+beforeAll(() => {
+  vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+    if (typeof args[0] === "string" && args[0].endsWith("with no matching transition")) return;
+    consoleWarn(...args);
+  });
+});
+
+afterAll(() => {
+  vi.restoreAllMocks();
+});
 
 describe("editorMachine model check", () => {
   beforeAll(explore, 120_000);

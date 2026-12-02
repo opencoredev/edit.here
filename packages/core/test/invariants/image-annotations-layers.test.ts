@@ -738,14 +738,12 @@ describe("annotations (image/annotations.ts)", () => {
   });
 
   it.fails("CEX-ANN-01: every pixel value the size slider offers is one a size can draw", () => {
-    expect(() =>
-      fc.assert(
-        fc.property(strokeKindArb, fc.integer({ min: 1, max: 20000 }), unit, (kind, longEdge, t) =>
-          expectSliderRoundTrips(kind, longEdge, t),
-        ),
-        { ...RUNS, examples: [["pen", 1, 0]] },
+    fc.assert(
+      fc.property(strokeKindArb, fc.integer({ min: 1, max: 20000 }), unit, (kind, longEdge, t) =>
+        expectSliderRoundTrips(kind, longEdge, t),
       ),
-    ).not.toThrow();
+      { ...RUNS, examples: [["pen", 1, 0]] },
+    );
   });
 
   it("INV-ANN-07: textAnnotationBox and textAnchorFromTopLeft are inverses in every orientation", () => {
@@ -1077,16 +1075,14 @@ describe("annotations (image/annotations.ts)", () => {
       annotations: [pen],
       selectedAnnotationId: "a0",
     };
-    expect(() =>
-      fc.assert(
-        fc.property(stateArb, stylePatchArb, (s, patch) => {
-          const next = commitImageState(createHistory(s), applyAnnotationStyle(s, patch));
-          const drawingsChanged = !isDeepStrictEqual(next.present.annotations, s.annotations);
-          equal(next.past.length, drawingsChanged ? 1 : 0);
-        }),
-        { ...RUNS, examples: [[pinned, {}]] },
-      ),
-    ).not.toThrow();
+    fc.assert(
+      fc.property(stateArb, stylePatchArb, (s, patch) => {
+        const next = commitImageState(createHistory(s), applyAnnotationStyle(s, patch));
+        const drawingsChanged = !isDeepStrictEqual(next.present.annotations, s.annotations);
+        equal(next.past.length, drawingsChanged ? 1 : 0);
+      }),
+      { ...RUNS, examples: [[pinned, {}]] },
+    );
   });
 });
 
@@ -1165,8 +1161,8 @@ describe("image layers (image/layers.ts)", () => {
           const layers = annotations.filter(isImageLayer);
           deepStrictEqual(pieces[0], { rect: BASE_VIEW_RECT, radius: null });
           deepStrictEqual(
-            pieces.slice(1).map((p) => p.radius),
-            layers.map((l) => l.radius),
+            pieces.slice(1),
+            layers.map((l) => ({ rect: sourceRectToView(l.rect, g), radius: l.radius })),
           );
           const b = imageCompositionBounds(annotations, g);
           const lo = -COMPOSITION_REACH;
@@ -1707,16 +1703,14 @@ describe("image document and undo (image/document.ts)", () => {
       redactions: [box],
       selectedRedactionId: "r0",
     };
-    expect(() =>
-      fc.assert(
-        fc.property(docArb, redactionStyleArb, (s, style) => {
-          const next = commitImageState(createHistory(s), applyRedactionStyle(s, style));
-          const boxesChanged = !isDeepStrictEqual(next.present.redactions, s.redactions);
-          equal(next.past.length, boxesChanged ? 1 : 0);
-        }),
-        { ...RUNS, examples: [[pinned, "blackout"]] },
-      ),
-    ).not.toThrow();
+    fc.assert(
+      fc.property(docArb, redactionStyleArb, (s, style) => {
+        const next = commitImageState(createHistory(s), applyRedactionStyle(s, style));
+        const boxesChanged = !isDeepStrictEqual(next.present.redactions, s.redactions);
+        equal(next.past.length, boxesChanged ? 1 : 0);
+      }),
+      { ...RUNS, examples: [[pinned, "blackout"]] },
+    );
   });
 
   it("INV-DOC-08: enterFrameTool turns the frame on only on the first visit, is idempotent, and later visits make no undo step", () => {
@@ -2154,20 +2148,18 @@ describe("repaint planning (annotations.ts repaint, redaction-repaint.ts)", () =
     const selectedPicture = stateArb.chain((s) =>
       layerArb("a0").map((layer) => ({ ...s, annotations: [layer], selectedAnnotationId: "a0" })),
     );
-    expect(() =>
-      fc.assert(
-        fc.property(selectedPicture, delta, delta, (s, dx, dy) => {
-          const [layer] = s.annotations;
-          if (layer === undefined) throw new Error("no picture");
-          const moved = replaceImageAnnotation(
-            s,
-            moveAnnotation({ annotation: layer, dx, dy, geometry: s }),
-          );
-          ok(sameAnnotationControls(s, moved));
-        }),
-        { ...RUNS, examples: [[pinned, 0, 0]] },
-      ),
-    ).not.toThrow();
+    fc.assert(
+      fc.property(selectedPicture, delta, delta, (s, dx, dy) => {
+        const [layer] = s.annotations;
+        if (layer === undefined) throw new Error("no picture");
+        const moved = replaceImageAnnotation(
+          s,
+          moveAnnotation({ annotation: layer, dx, dy, geometry: s }),
+        );
+        ok(sameAnnotationControls(s, moved));
+      }),
+      { ...RUNS, examples: [[pinned, 0, 0]] },
+    );
   });
 
   it("INV-REPAINT-05: following planRedactionRepaint over any edit sequence gives the pixels of a full render", () => {

@@ -1052,7 +1052,7 @@ describe("image layout", () => {
     );
   });
 
-  it("INV-LAYOUT-16: the layout at scaleLayoutToFitArea's scale (the export's fallback) fits under the canvas area limit, within 3 px of the exact scale", () => {
+  it("INV-LAYOUT-16: for a full, unflipped crop with no picture layers, the layout at scaleLayoutToFitArea's scale (the export's fallback) fits under the canvas area limit, within 3 px of the exact scale", () => {
     fc.assert(
       fc.property(bigSourceArb, rotationArb, frameArb, (source, rotation, frame) => {
         const geometry: ImageGeometry = { crop: FULL_RECT, rotation, flipX: false };

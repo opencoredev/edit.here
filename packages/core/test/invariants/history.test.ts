@@ -82,9 +82,11 @@ describe("history invariants", () => {
 
   it("INV-HIST-03: undo is the inverse of redo whenever redo is possible", () => {
     fc.assert(
-      fc.property(historyArb, ({ history }) => {
-        fc.pre(canRedo(history));
-        expect(undoHistory(redoHistory(history))).toEqual(history);
+      fc.property(historyArb, fc.integer({ min: 1, max: 8 }), ({ history, limit }, undos) => {
+        let undone = pushHistory(history, 1000, Math.max(limit, 1));
+        for (let i = 0; i < undos; i++) undone = undoHistory(undone);
+        expect(canRedo(undone)).toBe(true);
+        expect(undoHistory(redoHistory(undone))).toEqual(undone);
       }),
       { numRuns: 300 },
     );
