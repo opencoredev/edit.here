@@ -5,6 +5,17 @@
 import { clamp, MIN_SEGMENT_DURATION, MIN_SEGMENT_SPAN, splitVideoAtTime } from "../operations";
 import type { VideoDocumentState, VideoSegment } from "../types";
 import { effectiveSegmentMuted, effectiveSegmentSpeed, effectiveSegmentVolume } from "./adjust";
+import {
+  frameAt,
+  frameBefore,
+  frameEnd,
+  frameMidpoint,
+  frameStart,
+  snapToCut,
+  stepCut,
+  uniformFrameTimes,
+  type FrameTimes,
+} from "./frames";
 
 /** A half-open source interval `[start, end)` in seconds that survives export. */
 export type KeptRange = {
@@ -420,20 +431,22 @@ export function snapTrimEdge(args: {
   readonly trim: VideoTrim;
   readonly duration: number;
   readonly fps: number;
+  /** The file's frame times; a constant `fps` grid when left out. */
+  readonly frames?: FrameTimes | undefined;
   readonly toward?: -1 | 0 | 1;
 }): number {
   const { edge, trim, duration, fps } = args;
   const toward = args.toward ?? 0;
   const gap = minTrimSpan(fps);
-  const toFrame = (t: number): number => {
-    if (toward > 0) return Math.ceil(t * fps - FRAME_EPSILON) / fps;
-    if (toward < 0) return Math.floor(t * fps + FRAME_EPSILON) / fps;
-    return Math.round(t * fps) / fps;
-  };
+  const frames = args.frames ?? uniformFrameTimes({ fps, duration });
+  // Past the last picture (audio that runs longer) there are no frames to land on.
+  const snap = (t: number, to: -1 | 0 | 1): number =>
+    t > frames.end + FRAME_EPSILON ? t : snapToCut({ frames, time: t, toward: to });
+  const toFrame = (t: number): number => snap(t, toward);
 
   if (edge === "in") {
-    const hi = Math.floor((trim.out - gap) * fps + FRAME_EPSILON) / fps;
-    if (hi < 0) return trim.in;
+    if (trim.out - gap < -FRAME_EPSILON) return trim.in;
+    const hi = snap(trim.out - gap, -1);
     const t = clamp(toFrame(args.time), 0, hi);
     // Between the start and `gap` the split would be ignored: land on one side of that zone.
     if (t > FRAME_EPSILON && t < gap - FRAME_EPSILON) {
@@ -443,10 +456,10 @@ export function snapTrimEdge(args: {
     return t;
   }
 
-  const lo = Math.ceil((trim.in + gap) * fps - FRAME_EPSILON) / fps;
+  const lo = snap(trim.in + gap, 1);
   if (lo > duration + FRAME_EPSILON) return trim.out;
   // The last out point before the end whose split is kept.
-  const lastBeforeEnd = Math.floor((duration - gap) * fps + FRAME_EPSILON) / fps;
+  const lastBeforeEnd = snap(duration - gap, -1);
   const t = clamp(Math.min(duration, toFrame(args.time)), Math.min(lo, duration), duration);
   if (t < duration - FRAME_EPSILON && t > lastBeforeEnd + FRAME_EPSILON) {
     const down = toward < 0 || (toward === 0 && t - lastBeforeEnd < duration - t);
@@ -550,20 +563,39 @@ export function nudgeTrimEdge(args: {
   readonly trim: VideoTrim;
   readonly duration: number;
   readonly fps: number;
+  /** The file's frame times; a constant `fps` grid when left out. */
+  readonly frames?: FrameTimes | undefined;
   readonly direction: -1 | 1;
   readonly seconds: boolean;
 }): number {
   const { edge, segments, trim, duration, fps, direction } = args;
   const gap = minTrimSpan(fps);
+  const frames = args.frames ?? uniformFrameTimes({ fps, duration });
   const current = edge === "in" ? trim.in : trim.out;
-  let target = current + direction * (args.seconds ? 1 : 1 / fps);
+  // One frame is the next cut; past the last picture (a longer audio track) it is one nominal frame.
+  const pastFrames =
+    current > frames.end + FRAME_EPSILON ||
+    (direction > 0 && current >= frames.end - FRAME_EPSILON);
+  let target = args.seconds
+    ? current + direction
+    : pastFrames
+      ? current + direction / fps
+      : stepCut({ frames, time: current, direction });
   if (edge === "in" && direction > 0 && current < gap - FRAME_EPSILON) {
     target = Math.max(target, gap);
   }
   if (edge === "out" && direction < 0 && current > duration - gap + FRAME_EPSILON) {
     target = Math.min(target, duration - gap);
   }
-  const snapped = snapTrimEdge({ edge, time: target, trim, duration, fps, toward: direction });
+  const snapped = snapTrimEdge({
+    edge,
+    time: target,
+    trim,
+    duration,
+    fps,
+    frames,
+    toward: direction,
+  });
   const landAt = (time: number): number | null =>
     simulateTrim({ segments, edge, time, current, direction, gap });
   const landed = landAt(snapped);
@@ -587,21 +619,20 @@ export function trimPreviewTime(args: {
   readonly segments: readonly VideoSegment[];
   readonly fps: number;
   readonly duration: number;
+  /** The file's frame times; a constant `fps` grid when left out. */
+  readonly frames?: FrameTimes | undefined;
 }): number {
   const { edge, segments, fps, duration } = args;
+  const frames = args.frames ?? uniformFrameTimes({ fps, duration });
   const kept =
     edge === "in" ? segments.find((s) => !s.deleted) : segments.findLast((s) => !s.deleted);
   if (kept === undefined) return 0;
   // The frame holding the segment's first instant (in) or last instant (out).
-  // Use ceil(end * fps - eps) - 1 for `out` so low frame rates (<= 1 fps) never cancel out.
-  const firstFrame = Math.floor(kept.start * fps + FRAME_EPSILON);
-  const frame =
-    edge === "in"
-      ? firstFrame
-      : Math.max(firstFrame, Math.ceil(kept.end * fps - FRAME_EPSILON) - 1);
-  const frameMid = (frame + 0.5) / fps;
-  if (frameMid >= kept.start && frameMid < kept.end) return clamp(frameMid, 0, duration);
-  const lo = Math.max(kept.start, frame / fps);
-  const hi = Math.min(kept.end, (frame + 1) / fps);
+  const first = frameAt(frames, kept.start);
+  const frame = edge === "in" ? first : Math.max(first, frameBefore(frames, kept.end));
+  const mid = frameMidpoint(frames, frame);
+  if (mid >= kept.start && mid < kept.end) return clamp(mid, 0, duration);
+  const lo = Math.max(kept.start, frameStart(frames, frame));
+  const hi = Math.min(kept.end, frameEnd(frames, frame));
   return clamp((lo + hi) / 2, 0, duration);
 }

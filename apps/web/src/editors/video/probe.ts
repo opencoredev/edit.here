@@ -35,7 +35,10 @@ export type VideoProbe = {
   readonly sourceAudio: SourceAudioTrack;
   readonly duration: number;
   readonly frameRate: number;
-  /** When each frame starts, read from the file, so frame steps and edits match what plays. */
+  /**
+   * When each frame starts, read from the file, so frame steps and edits match what plays. Ends
+   * with the picture, which can be before `duration` when the audio runs longer.
+   */
   readonly frames: FrameTimes;
   /** Display size in pixels (rotation metadata applied). */
   readonly width: number;
@@ -94,12 +97,14 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
     const sourceAudio: SourceAudioTrack =
       audio === null ? null : { codec: await audio.getCodec(), decodable: await audio.canDecode() };
     const audioTrack = audio !== null && sourceAudio?.decodable === true ? audio : null;
-    const [duration, width, height, stats, timestamps] = await Promise.all([
+    const [duration, videoDuration, width, height, stats, timestamps] = await Promise.all([
       input.computeDuration(),
+      videoTrack.computeDuration(),
       videoTrack.getDisplayWidth(),
       videoTrack.getDisplayHeight(),
       videoTrack.computePacketStats(120),
-      packetTimestamps(videoTrack),
+      // Without the frame times the editor falls back to a constant-rate grid.
+      packetTimestamps(videoTrack).catch((): number[] => []),
     ]);
     if (!Number.isFinite(duration) || duration <= 0) {
       return unsupported(`${name} has no playable frames. The file may be damaged.`);
@@ -116,6 +121,13 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
         }).catch(() => false),
     });
     const frameRate = normalizeFrameRate(stats.averagePacketRate);
+    // The picture ends with the video track, which can stop before a longer audio track. A last
+    // packet without a duration still shows for a frame.
+    const lastTimestamp = timestamps.reduce((a, b) => Math.max(a, b), -Infinity);
+    const pictureEnd =
+      videoDuration > lastTimestamp ? videoDuration : lastTimestamp + 1 / frameRate;
+    const videoEnd =
+      Number.isFinite(pictureEnd) && pictureEnd > 0 ? Math.min(duration, pictureEnd) : duration;
     return {
       kind: "ready",
       probe: {
@@ -126,8 +138,8 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
         duration,
         frameRate,
         frames:
-          frameTimesFromTimestamps({ timestamps, end: duration }) ??
-          uniformFrameTimes({ fps: frameRate, duration }),
+          frameTimesFromTimestamps({ timestamps, end: videoEnd }) ??
+          uniformFrameTimes({ fps: frameRate, duration: videoEnd }),
         width,
         height,
         videoCodec,

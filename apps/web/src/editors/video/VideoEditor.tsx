@@ -19,6 +19,7 @@ import {
   formatTimecode,
   correctFrameSeek,
   frameAt,
+  frameBefore,
   frameEnd,
   frameStart,
   FULL_RECT,
@@ -51,6 +52,7 @@ import {
   setSegmentVolume,
   setVideoOutPoint,
   SHUTTLE_PAUSED,
+  snapToCut,
   sourceToOutputTime,
   splitVideoAtTime,
   startFrameSeek,
@@ -443,10 +445,13 @@ function VideoWorkspace({
     [duration, playhead],
   );
 
-  /** Seeks to the middle of the frame at `time` so the browser shows exactly that frame. */
+  /**
+   * Seeks to the middle of the frame at `time` so the browser shows exactly that frame, staying
+   * inside `within` (a kept clip) when only part of the frame is kept.
+   */
   const seek = useCallback(
-    (time: number) => {
-      const target = startFrameSeek(frames, frameAt(frames, time));
+    (time: number, within?: { readonly start: number; readonly end: number }) => {
+      const target = startFrameSeek({ frames, index: frameAt(frames, time), within });
       seekExact(target.time);
       frameSeekRef.current = {
         seek: target,
@@ -518,6 +523,9 @@ function VideoWorkspace({
       video.playbackRate = 1;
       return;
     }
+    // Playback owns the time now; a frame seek still checking its frame must not take it back
+    // (reverse playback keeps the element paused, so the check can't tell on its own).
+    frameSeekRef.current = null;
     // Playback starts from the time the user last asked for, which the element may not show yet.
     const current = seeker.play();
     const segments = (): readonly VideoSegment[] => docRef.current.segments;
@@ -536,7 +544,12 @@ function VideoWorkspace({
     };
 
     if (shuttle.direction === "forward") {
-      const from = current >= frameStart(frames, frames.starts.length - 1) ? 0 : current;
+      // From the last picture, or the end of audio that runs past it, play from the start.
+      const end =
+        frames.end < duration - 1e-3
+          ? duration - 1e-3
+          : frameStart(frames, frames.starts.length - 1);
+      const from = current >= end ? 0 : current;
       const start = nextKeptTime(segments(), from) ?? firstKeptTime(segments());
       if (start === null) {
         // Nothing plays; a queued target still lands.
@@ -594,7 +607,7 @@ function VideoWorkspace({
       cancelAnimationFrame(raf);
       seeker.stop();
     };
-  }, [shuttle, frames, playhead, onStatus]);
+  }, [shuttle, frames, duration, playhead, onStatus]);
 
   // --- commands -------------------------------------------------------------------------------
   const commands = useMemo(() => {
@@ -625,12 +638,14 @@ function VideoWorkspace({
         setShuttle(SHUTTLE_PAUSED);
         seek(stepFrameTime({ frames, time: playhead.get(), direction }));
       },
-      split: () =>
-        editAt(
-          splitVideoAtTime,
-          frameStart(frames, frameAt(frames, playhead.get())),
-          "Move playhead inside a clip to split",
-        ),
+      split: () => {
+        // Frames that share a timestamp stay in one clip, so the split goes before the first of
+        // them and the preview shows it.
+        const shown = frameAt(frames, playhead.get());
+        const time = snapToCut({ frames, time: frameStart(frames, shown), toward: -1 });
+        if (frameAt(frames, time) !== shown) seek(time);
+        editAt(splitVideoAtTime, time, "Move playhead inside a clip to split");
+      },
       cut: () => {
         const target = findSegmentAt(docRef.current.segments, playhead.get());
         if (target === undefined) return;
@@ -639,7 +654,11 @@ function VideoWorkspace({
       toggleSegment: (id: string) =>
         setSegments(toggleDeleteVideoSegment(docRef.current.segments, id)),
       inPoint: () => {
-        const time = frameStart(frames, frameAt(frames, playhead.get()));
+        // Frames that share a timestamp are kept or cut together, so the in point takes the
+        // first of them and the preview shows it.
+        const shown = frameAt(frames, playhead.get());
+        const time = snapToCut({ frames, time: frameStart(frames, shown), toward: -1 });
+        if (frameAt(frames, time) !== shown) seek(time);
         editAt(
           setVideoInPoint,
           time,
@@ -649,8 +668,15 @@ function VideoWorkspace({
         );
       },
       outPoint: () => {
-        // The out point keeps the frame under the playhead.
-        const time = Math.min(duration, frameEnd(frames, frameAt(frames, playhead.get())));
+        // The out point keeps the frame under the playhead, and any frame sharing its timestamp,
+        // which the preview then shows.
+        const shown = frameAt(frames, playhead.get());
+        const time = Math.min(
+          duration,
+          snapToCut({ frames, time: frameEnd(frames, shown), toward: 1 }),
+        );
+        const last = frameBefore(frames, time);
+        if (last !== shown) seek(frameStart(frames, last));
         editAt(
           setVideoOutPoint,
           time,
@@ -724,10 +750,11 @@ function VideoWorkspace({
       });
       // A trim that ends inside a cut lands past it, so show the kept frame at the edge it landed
       // on. `seek` would re-center onto a frame that can sit in a neighbouring cut.
-      seekExact(trimPreviewTime({ edge, segments: next, fps, duration }));
+      const preview = trimPreviewTime({ edge, segments: next, fps, duration, frames });
+      seek(preview, findSegmentAt(next, preview));
       commit((s) => (videoSegmentsEqual(s.segments, next) ? s : { ...s, segments: next }));
     },
-    [commit, seek, seekExact, fps, duration],
+    [commit, seek, fps, duration, frames],
   );
 
   const onCropChange = useCallback(
@@ -1415,6 +1442,7 @@ function VideoWorkspace({
         transport={transport}
         duration={duration}
         frameRate={fps}
+        frames={frames}
         segments={shownSegments}
         playhead={playhead}
         file={file}

@@ -9,10 +9,14 @@ import { clamp } from "../operations";
  * A video's frames in presentation order. `starts` is when each one starts showing, strictly
  * ascending; `end` is when the last one stops. `timestamps` is each frame's own timestamp in
  * the file, the time a browser reports for it; frames that share one show one after another.
+ * `cuts` is every time an edit can cut at, ascending: each distinct timestamp, the end, and 0
+ * when the first frame starts later. An export keeps or drops frames by timestamp, so frames that
+ * share one can't be cut apart.
  */
 export type FrameTimes = {
   readonly starts: readonly [number, ...number[]];
   readonly timestamps: readonly number[];
+  readonly cuts: readonly [number, ...number[]];
   readonly end: number;
 };
 
@@ -30,7 +34,7 @@ export function uniformFrameTimes(args: {
     0,
     ...Array.from({ length: count - 1 }, (_, i) => (i + 1) / fps),
   ];
-  return { starts, timestamps: starts, end: duration };
+  return { starts, timestamps: starts, cuts: [...starts, duration], end: duration };
 }
 
 /**
@@ -48,6 +52,7 @@ export function frameTimesFromTimestamps(args: {
   const [first] = sorted;
   if (first === undefined) return null;
   const starts: [number, ...number[]] = [first];
+  const cuts: [number, ...number[]] = first > 0 ? [0, first] : [first];
   let runStart = 0;
   for (let i = 1; i <= sorted.length; i++) {
     const t = sorted[i];
@@ -57,9 +62,10 @@ export function frameTimesFromTimestamps(args: {
     const count = i - runStart;
     for (let k = runStart === 0 ? 1 : 0; k < count; k++)
       starts.push(begin + ((next - begin) * k) / count);
+    cuts.push(next);
     runStart = i;
   }
-  return { starts, timestamps: sorted, end: args.end };
+  return { starts, timestamps: sorted, cuts, end: args.end };
 }
 
 /** Index of the frame shown at `time`: the last one starting at or before it, else the first. */
@@ -104,6 +110,57 @@ export function stepFrameTime(args: {
   return frameMidpoint(frames, target);
 }
 
+/** Index of the last of `sorted` at or before `time`, or -1 when `time` is before them all. */
+function lastAtOrBefore(sorted: readonly number[], time: number): number {
+  let low = -1;
+  let high = sorted.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >>> 1;
+    if ((sorted[mid] ?? Infinity) <= time + EPSILON) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+/**
+ * The cut at or before `time` (`toward` -1), at or after it (1), or nearest it (0, ties go
+ * later). Kept between the first cut and the end.
+ */
+export function snapToCut(args: {
+  readonly frames: FrameTimes;
+  readonly time: number;
+  readonly toward: -1 | 0 | 1;
+}): number {
+  const { cuts } = args.frames;
+  const { time, toward } = args;
+  const index = lastAtOrBefore(cuts, time);
+  const below = cuts[index];
+  const above = cuts[index + 1];
+  if (below === undefined) return cuts[0];
+  if (above === undefined || time - below <= EPSILON || toward < 0) return below;
+  if (toward > 0) return above;
+  return time - below < above - time ? below : above;
+}
+
+/** The next cut after `time` (`direction` 1) or the one before it (-1), kept inside the cuts. */
+export function stepCut(args: {
+  readonly frames: FrameTimes;
+  readonly time: number;
+  readonly direction: 1 | -1;
+}): number {
+  const { cuts } = args.frames;
+  const index = lastAtOrBefore(cuts, args.time);
+  const onCut = index >= 0 && Math.abs(args.time - (cuts[index] ?? 0)) <= EPSILON;
+  const target = args.direction > 0 ? index + 1 : onCut ? index - 1 : index;
+  return cuts[clamp(target, 0, cuts.length - 1)] ?? cuts[0];
+}
+
+/** Index of the last frame that starts before `time`, else the first frame. */
+export function frameBefore(frames: FrameTimes, time: number): number {
+  const index = frameAt(frames, time);
+  return index > 0 && (frames.starts[index] ?? 0) >= time - EPSILON ? index - 1 : index;
+}
+
 /** Close enough to call two reported frame times the same (browsers round them to microseconds). */
 const SAME_FRAME = 1e-4;
 
@@ -118,10 +175,20 @@ export type FrameSeek = {
   readonly high: number;
 };
 
-/** The first seek for frame `index`: its middle. */
-export function startFrameSeek(frames: FrameTimes, index: number): FrameSeek {
-  const low = frameStart(frames, index);
-  const high = frameEnd(frames, index);
+/**
+ * The first seek for frame `index`: its middle, or the middle of the part inside `within` when
+ * only that part may show (a frame cut through by an edit).
+ */
+export function startFrameSeek(args: {
+  readonly frames: FrameTimes;
+  readonly index: number;
+  readonly within?: { readonly start: number; readonly end: number } | undefined;
+}): FrameSeek {
+  const { frames, index, within } = args;
+  const start = frameStart(frames, index);
+  const end = frameEnd(frames, index);
+  const low = within === undefined ? start : clamp(within.start, start, end);
+  const high = within === undefined ? end : clamp(within.end, low, end);
   return { index, time: (low + high) / 2, low, high };
 }
 
