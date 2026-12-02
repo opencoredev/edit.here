@@ -77,23 +77,13 @@ const NEXT_CCW: Readonly<Record<ImageRotation, ImageRotation>> = {
 };
 
 /** The preset that keeps the same pixels after a quarter turn; 4:5 has no turned preset. */
-function turnAspect(aspect: VideoCropAspect): VideoCropAspect {
-  switch (aspect) {
-    case "16:9":
-      return "9:16";
-    case "9:16":
-      return "16:9";
-    case "free":
-    case "1:1":
-      return aspect;
-    case "4:5":
-      return "free";
-    default: {
-      const _exhaustive: never = aspect;
-      return _exhaustive;
-    }
-  }
-}
+const TURNED_ASPECT: Readonly<Record<VideoCropAspect, VideoCropAspect>> = {
+  free: "free",
+  "16:9": "9:16",
+  "9:16": "16:9",
+  "1:1": "1:1",
+  "4:5": "free",
+};
 
 /**
  * Turns the picture 90° clockwise as the viewer sees it; the crop turns with it. The flip is
@@ -105,7 +95,7 @@ export function rotateVideoCw(state: VideoDocumentState): VideoDocumentState {
     ...state,
     rotation: (state.flipX ? NEXT_CCW : CW_TURN)[state.rotation],
     crop: rotateRectCw(state.crop),
-    cropAspect: turnAspect(state.cropAspect),
+    cropAspect: TURNED_ASPECT[state.cropAspect],
   };
 }
 
