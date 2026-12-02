@@ -3,6 +3,7 @@ import {
   matchKeybind,
   type ColorMode,
   type MediaKind,
+  type ToastAction,
   type ToastTone,
 } from "@edit-here/core";
 import { domAnimation, LazyMotion } from "motion/react";
@@ -26,7 +27,12 @@ import { GraphicalProvider, theme, Tooltip } from "./components/graphical/index"
 import { ShellHeader } from "./components/ShellHeader";
 import { StarPromptHost } from "./components/StarPromptHost";
 import { ToastBar } from "./components/ToastBar";
-import type { EditorCommonProps, EditorToolbarActions, PersistSnapshot } from "./editors/types";
+import {
+  TryOtherFormatError,
+  type EditorCommonProps,
+  type EditorToolbarActions,
+  type PersistSnapshot,
+} from "./editors/types";
 import {
   reportError,
   trackEvent,
@@ -60,9 +66,28 @@ import {
   setActivePointer,
   type RecentWorkspace,
   type RestoredWorkspace,
+  type UnsavedReason,
 } from "./lib/workspace-store";
 
 const COLOR_MODE_KEY = "edit-here:color-mode";
+
+const UNSAVED_MESSAGES: Readonly<Record<UnsavedReason, { message: string; tone: ToastTone }>> = {
+  full: {
+    message:
+      "Browser storage is full, so your latest changes aren't saved here. Export to keep your work.",
+    tone: "error",
+  },
+  unavailable: {
+    message:
+      "This browser isn't letting edit.here save right now, so your latest changes aren't saved here. Export to keep your work.",
+    tone: "error",
+  },
+  "too-large": {
+    message:
+      "This file is too big to save in the browser, so a reload will close it. Export to keep your work.",
+    tone: "info",
+  },
+};
 
 /** How long a Copy main button reads "Copied". */
 const COPIED_MS = 1500;
@@ -76,9 +101,13 @@ function readStoredColorMode(): ColorMode {
 }
 
 // Sample generators pull in mediabunny, so they load on first use.
-const SAMPLE_FACTORIES: Record<MediaKind, () => Promise<File>> = {
-  image: () => import("./lib/sample-generators").then((m) => m.createSampleImageFile()),
-  video: () => import("./lib/sample-generators").then((m) => m.createSampleVideoFile()),
+const loadSampleGenerators = () => import("./lib/sample-generators");
+const SAMPLE_FACTORIES: Record<
+  MediaKind,
+  (generators: Awaited<ReturnType<typeof loadSampleGenerators>>) => Promise<File>
+> = {
+  image: (generators) => generators.createSampleImageFile(),
+  video: (generators) => generators.createSampleVideoFile(),
 };
 
 // Each editor is its own chunk so a visitor only downloads the one they open.
@@ -218,15 +247,22 @@ export function App() {
 
   // --- files --------------------------------------------------------------------------------
   const sessionIdRef = useRef<string | undefined>(undefined);
+  // Each open makes a new session object, so it tells two opens of one saved project apart.
+  const sessionRef = useRef<typeof session>(null);
   useLayoutEffect(() => {
     sessionIdRef.current = session?.id;
+    sessionRef.current = session;
   });
+  /** Bumped by every open, so a sample still loading knows it was overtaken. */
+  const sampleTicket = useRef(0);
 
   /** How each pending open started, by session id; read once its editor has loaded the file. */
   const pendingOpens = useRef(new PendingOpens());
 
   const openFile = useCallback(
     (file: File, id: string = randomId(), source: OpenSource = "file"): string => {
+      sampleTicket.current += 1;
+      setLoadingSample(null);
       pendingOpens.current.begin({ id, source, openId: sessionIdRef.current });
       // Keep the open file (it stays mounted while the new one is detected) and the new one.
       setFiles((previous) => {
@@ -257,18 +293,45 @@ export function App() {
   const chooseFile = useCallback(() => fileInputRef.current?.click(), []);
 
   const openSample = useCallback(
-    async (kind: MediaKind) => {
+    async function open(kind: MediaKind, retried = false) {
+      const ticket = ++sampleTicket.current;
+      const overtaken = () => sampleTicket.current !== ticket;
       setLoadingSample(kind);
       try {
-        openFile(await SAMPLE_FACTORIES[kind](), randomId(), "sample");
+        const generators = await loadSampleGenerators().catch(() => null);
+        if (overtaken()) return;
+        if (generators === null) {
+          // Online and still failing: this tab's chunk is likely gone after a deploy, and only a
+          // fresh page has the new one.
+          send(
+            retried && navigator.onLine
+              ? {
+                  type: "toast.show",
+                  message: "The sample still couldn't load. Reload edit.here to get the latest version.",
+                  tone: "error",
+                  action: { label: "Reload", run: () => window.location.reload() },
+                }
+              : {
+                  type: "toast.show",
+                  message: "The sample couldn't load. Check your connection and try again.",
+                  tone: "error",
+                  action: { label: "Try again", run: () => void open(kind, true) },
+                },
+          );
+          return;
+        }
+        const file = await SAMPLE_FACTORIES[kind](generators);
+        if (overtaken()) return;
+        openFile(file, randomId(), "sample");
       } catch (cause) {
+        if (overtaken()) return;
         send({
           type: "toast.show",
           message: errorMessage(cause, "Could not create the sample."),
           tone: "error",
         });
       } finally {
-        setLoadingSample(null);
+        if (!overtaken()) setLoadingSample(null);
       }
     },
     [openFile, send],
@@ -371,16 +434,42 @@ export function App() {
   }, [openSessionId, pendingId]);
 
   // --- editor callbacks -------------------------------------------------------------------
+  const sessionId = session?.id;
+  // An editor speaks only for its own file: a late report from a closed one is dropped, and its
+  // action runs only while that file is still open.
   const onStatus = useCallback(
-    (message: string, tone: ToastTone = "info") => send({ type: "toast.show", message, tone }),
-    [send],
+    (message: string, tone: ToastTone = "info", action?: ToastAction) => {
+      if (session === null || sessionRef.current !== session) return;
+      send({
+        type: "toast.show",
+        message,
+        tone,
+        ...(action === undefined
+          ? {}
+          : {
+              action: {
+                label: action.label,
+                run: () => {
+                  if (sessionRef.current === session) action.run();
+                },
+              },
+            }),
+      });
+    },
+    [send, session],
   );
 
-  const sessionId = session?.id;
-  // A file that fails to decode is not an open, even though its editor stays mounted.
-  const onMediaError = useCallback(() => {
-    if (sessionId !== undefined) pendingOpens.current.fail(sessionId);
-  }, [sessionId]);
+  // A file that fails to decode is not an open; Home says why.
+  const onMediaError = useCallback(
+    (message: string) => {
+      if (sessionId === undefined || sessionIdRef.current !== sessionId) return;
+      pendingOpens.current.fail(sessionId);
+      send({ type: "session.fail", id: sessionId, message });
+      // A reload shouldn't reopen a file that can't be opened.
+      void clearActivePointer();
+    },
+    [send, sessionId],
+  );
 
   const onRegisterActions = useCallback(
     (next: EditorToolbarActions) => {
@@ -394,6 +483,25 @@ export function App() {
   const restoredId = restore?.sessionId;
   const firstSaved = useRef(new Set<string>());
   const warnedNoStorage = useRef(false);
+  /** Sessions already told that their file isn't being saved. */
+  const warnedUnsaved = useRef(new Set<string>());
+  const warnUnsaved = useCallback(
+    (id: string) => (reason: UnsavedReason) => {
+      const warn = () => {
+        if (warnedUnsaved.current.has(id) || sessionIdRef.current !== id) return;
+        warnedUnsaved.current.add(id);
+        const { message, tone } = UNSAVED_MESSAGES[reason];
+        send({ type: "toast.show", message, tone, sticky: tone === "error" });
+      };
+      // A browser that can't store files at all already hears so once, below.
+      if (reason === "unavailable") {
+        void canStoreBlobs().then((stores) => {
+          if (stores) warn();
+        });
+      } else warn();
+    },
+    [send],
+  );
   useEffect(() => {
     if (session === null || sessionFile === undefined || session.id === restoredId) return;
     if (firstSaved.current.has(session.id)) return;
@@ -421,9 +529,9 @@ export function App() {
         updatedAt: Date.now(),
         thumbnail: sourceThumbnail(sessionFile, session.kind),
       },
-      { activate: true },
+      { activate: true, onUnsaved: warnUnsaved(session.id) },
     );
-  }, [session, sessionFile, restoredId, send]);
+  }, [session, sessionFile, restoredId, send, warnUnsaved]);
 
   const onPersistState = useCallback(
     ({ state, extraFiles, thumbnail }: PersistSnapshot) => {
@@ -447,10 +555,13 @@ export function App() {
         },
         // The last save of an editor that just closed (Home, another file) still lands in its
         // project, but doesn't make it the one a reload reopens.
-        { activate: sessionIdRef.current === session.id },
+        {
+          activate: sessionIdRef.current === session.id,
+          onUnsaved: warnUnsaved(session.id),
+        },
       );
     },
-    [session, sessionFile],
+    [session, sessionFile, warnUnsaved],
   );
 
   // The rest of a multi-file drop or paste goes to the new editor once it can take files.
@@ -464,6 +575,8 @@ export function App() {
     if (accepted.length > 0) appendFiles(accepted);
   }, [actions, sessionId]);
 
+  // The error toast's "Export <format>" runs after later renders, so it reads the newest one.
+  const runExportRef = useRef<((format?: string) => Promise<void>) | null>(null);
   const runExport = useCallback(
     async (format?: string) => {
       const exportFile = actions.exportFile;
@@ -492,7 +605,25 @@ export function App() {
           trackEvent("export_completed", { kind, format: writtenFormat });
         }
       } catch (cause) {
-        send({ type: "export.failed", message: errorMessage(cause, "Export failed.") });
+        const message = errorMessage(cause, "Export failed.");
+        const other =
+          cause instanceof TryOtherFormatError
+            ? actions.exportFormats?.options.find((option) => option.id === cause.format)
+            : undefined;
+        send(
+          other === undefined
+            ? { type: "export.failed", message }
+            : {
+                type: "export.failed",
+                message,
+                action: {
+                  label: `Export ${other.label}`,
+                  run: () => {
+                    if (sessionRef.current === session) void runExportRef.current?.(other.id);
+                  },
+                },
+              },
+        );
         if (reportedFormat !== undefined)
           trackEvent("export_failed", { kind, format: reportedFormat });
         reportError(cause, { source: "export" });
@@ -500,6 +631,9 @@ export function App() {
     },
     [actions, send, session, snapshot],
   );
+  useLayoutEffect(() => {
+    runExportRef.current = runExport;
+  });
 
   /** `announce` toasts the copy, for a menu item that closes before it can say "Copied". */
   const runCopy = useCallback(

@@ -237,10 +237,17 @@ export type VideoDocumentState = {
 
 export type ToastTone = "info" | "success" | "error";
 
+/** A button on a toast that offers the way out, such as downloading what couldn't be copied. */
+export type ToastAction = {
+  readonly label: string;
+  readonly run: () => void;
+};
+
 export type ToastMessage = {
   readonly id: number;
   readonly message: string;
   readonly tone: ToastTone;
+  readonly action?: ToastAction;
 };
 
 export type ColorMode = "dark" | "light";

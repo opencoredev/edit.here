@@ -5,8 +5,9 @@ import {
   CheckmarkCircle02Icon,
   InformationCircleIcon,
 } from "@hugeicons/core-free-icons";
+import { Button } from "./graphical/index";
 import { Icon } from "./Icon";
-import { AnimatePresence, m, useReducedMotion } from "motion/react";
+import { AnimatePresence, m, useIsPresent, useReducedMotion } from "motion/react";
 
 const TONE_ICON = {
   info: InformationCircleIcon,
@@ -27,7 +28,6 @@ export function ToastBar({
   toast: ToastMessage | null;
   onDismiss: (id: number) => void;
 }) {
-  const reduced = useReducedMotion();
   return (
     <div
       aria-live="polite"
@@ -35,33 +35,52 @@ export function ToastBar({
       className="pointer-events-none fixed inset-x-0 top-[calc(52px+var(--editor-chrome-top,8px))] z-50 flex justify-center px-4 max-sm:top-14 max-sm:px-2.5"
     >
       <AnimatePresence initial={false}>
-        {toast === null ? null : (
-          <m.div
-            key={toast.id}
-            role={toast.tone === "error" ? "alert" : "status"}
-            initial={reduced === true ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reduced === true ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            style={{ transformOrigin: "top center" }}
-            className="alloy-panel pointer-events-auto flex max-w-[min(560px,100%)] items-center gap-3 py-2.5 pr-2 pl-3.5 text-sm text-ink shadow-lg"
-          >
-            {(() => {
-              const glyph = TONE_ICON[toast.tone];
-              return <Icon icon={glyph} className={`size-4 shrink-0 ${TONE_CLASS[toast.tone]}`} />;
-            })()}
-            <span className="min-w-0 flex-1">{toast.message}</span>
-            <button
-              type="button"
-              onClick={() => onDismiss(toast.id)}
-              className="rounded-xs p-1 text-ink-muted hover:bg-n3 hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
-              aria-label="Dismiss"
-            >
-              <Icon icon={Cancel01Icon} className="size-3.5" />
-            </button>
-          </m.div>
-        )}
+        {toast === null ? null : <Toast key={toast.id} toast={toast} onDismiss={onDismiss} />}
       </AnimatePresence>
     </div>
+  );
+}
+
+function Toast({ toast, onDismiss }: { toast: ToastMessage; onDismiss: (id: number) => void }) {
+  const reduced = useReducedMotion();
+  // A toast on its way out can't be pressed: its action may belong to a file that's gone.
+  const present = useIsPresent();
+  return (
+    <m.div
+      inert={!present}
+      role={toast.tone === "error" ? "alert" : "status"}
+      initial={reduced === true ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={reduced === true ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
+      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      style={{ transformOrigin: "top center" }}
+      className="alloy-panel pointer-events-auto flex max-w-[min(560px,100%)] items-center gap-3 py-2.5 pr-2 pl-3.5 text-sm text-ink shadow-lg"
+    >
+      {(() => {
+        const glyph = TONE_ICON[toast.tone];
+        return <Icon icon={glyph} className={`size-4 shrink-0 ${TONE_CLASS[toast.tone]}`} />;
+      })()}
+      <span className="min-w-0 flex-1">{toast.message}</span>
+      {toast.action === undefined ? null : (
+        <Button
+          variant="secondary"
+          className="h-7! shrink-0"
+          onClick={() => {
+            toast.action?.run();
+            onDismiss(toast.id);
+          }}
+        >
+          {toast.action.label}
+        </Button>
+      )}
+      <button
+        type="button"
+        onClick={() => onDismiss(toast.id)}
+        className="rounded-xs p-1 text-ink-muted hover:bg-n3 hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
+        aria-label="Dismiss"
+      >
+        <Icon icon={Cancel01Icon} className="size-3.5" />
+      </button>
+    </m.div>
   );
 }

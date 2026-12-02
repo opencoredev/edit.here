@@ -97,3 +97,10 @@ export function videoExportFileName(sourceName: string, format: VideoExportForma
   const stem = (dot > 0 ? sourceName.slice(0, dot) : sourceName).trim() || "video";
   return `${stem}-edit.${format}`;
 }
+
+/** A downloaded still: the source name without extension, a `-frame` suffix, `.png`. */
+export function videoFrameFileName(sourceName: string): string {
+  const dot = sourceName.lastIndexOf(".");
+  const stem = (dot > 0 ? sourceName.slice(0, dot) : sourceName).trim() || "video";
+  return `${stem}-frame.png`;
+}

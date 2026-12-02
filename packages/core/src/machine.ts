@@ -2,7 +2,14 @@ import { createEffectActor } from "@xstate/effect";
 import { createAsyncLogic, setup, types } from "xstate";
 import { unsupportedFileMessage } from "./errors";
 import { detectMediaKindSync } from "./file-detect";
-import type { FileLike, LoadedMediaMeta, MediaKind, ToastMessage, ToastTone } from "./types";
+import type {
+  FileLike,
+  LoadedMediaMeta,
+  MediaKind,
+  ToastAction,
+  ToastMessage,
+  ToastTone,
+} from "./types";
 
 /** How long a toast stays visible before the machine dismisses it (ms). */
 export const TOAST_DURATION_MS = 3200;
@@ -55,6 +62,11 @@ export const initialEditorContext: EditorContext = {
   exportLabel: null,
 };
 
+/** A toast's action acts on the file that was open, so it goes when that file does. */
+function plainToast(toast: ToastMessage | null): ToastMessage | null {
+  return toast?.action === undefined ? toast : null;
+}
+
 function toMeta(pending: PendingFile, kind: MediaKind): LoadedMediaMeta {
   return {
     id: pending.id,
@@ -71,10 +83,18 @@ export const editorMachine = setup({
     events: {
       "file.open": types<{ id: string; file: FileLike }>(),
       "session.close": types<{}>(),
+      "session.fail": types<{ id: string; message: string }>(),
       "export.start": types<{ label?: string }>(),
       "export.done": types<{ message: string }>(),
-      "export.failed": types<{ message: string }>(),
-      "toast.show": types<{ message: string; tone: ToastTone }>(),
+      /** `action` puts a way out on the error toast, such as exporting in another format. */
+      "export.failed": types<{ message: string; action?: ToastAction }>(),
+      /** A sticky toast, or one with an action, stays until dismissed or replaced. */
+      "toast.show": types<{
+        message: string;
+        tone: ToastTone;
+        sticky?: boolean;
+        action?: ToastAction;
+      }>(),
       "toast.dismiss": types<{ id: number }>(),
       "keybinds.open": types<{}>(),
       "keybinds.close": types<{}>(),
@@ -91,12 +111,15 @@ export const editorMachine = setup({
     "toast.show": ({ context, event }, enq) => {
       const id = context.toastSeq + 1;
       enq.cancel("toast-timeout");
-      enq.raise({ type: "toast.dismiss", id }, { delay: TOAST_DURATION_MS, id: "toast-timeout" });
+      if (event.sticky !== true && event.action === undefined) {
+        enq.raise({ type: "toast.dismiss", id }, { delay: TOAST_DURATION_MS, id: "toast-timeout" });
+      }
+      const toast: ToastMessage = { id, message: event.message, tone: event.tone };
       return {
         context: {
           ...context,
           toastSeq: id,
-          toast: { id, message: event.message, tone: event.tone },
+          toast: event.action === undefined ? toast : { ...toast, action: event.action },
         },
       };
     },
@@ -135,6 +158,7 @@ export const editorMachine = setup({
                 session: toMeta(pending, result.mediaKind),
                 pending: null,
                 error: null,
+                toast: plainToast(context.toast),
               },
             };
           }
@@ -157,6 +181,19 @@ export const editorMachine = setup({
           reenter: true,
           context: { ...context, pending: { id: event.id, file: event.file } },
         }),
+        // The open file failed while another one is being read: drop it, keep reading the other.
+        "session.fail": ({ context, event }) => {
+          if (context.session?.id !== event.id) return;
+          return {
+            context: {
+              ...context,
+              session: null,
+              keybindsOpen: false,
+              error: event.message,
+              toast: plainToast(context.toast),
+            },
+          };
+        },
       },
     },
     editing: {
@@ -167,8 +204,27 @@ export const editorMachine = setup({
         }),
         "session.close": ({ context }) => ({
           target: "idle",
-          context: { ...context, session: null, keybindsOpen: false },
+          context: {
+            ...context,
+            session: null,
+            keybindsOpen: false,
+            toast: plainToast(context.toast),
+          },
         }),
+        // The editor could not load the file: back to Home, which shows why.
+        "session.fail": ({ context, event }) => {
+          if (context.session?.id !== event.id) return;
+          return {
+            target: "error",
+            context: {
+              ...context,
+              session: null,
+              keybindsOpen: false,
+              error: event.message,
+              toast: plainToast(context.toast),
+            },
+          };
+        },
         "export.start": ({ context, event }) => ({
           target: "exporting",
           context: { ...context, exportLabel: event.label ?? "Exporting…" },
@@ -182,7 +238,13 @@ export const editorMachine = setup({
           return { target: "editing", context: { ...context, exportLabel: null } };
         },
         "export.failed": ({ context, event }, enq) => {
-          enq.raise({ type: "toast.show", message: event.message, tone: "error" });
+          const { message, action } = event;
+          enq.raise({
+            type: "toast.show",
+            message,
+            tone: "error",
+            ...(action === undefined ? {} : { action }),
+          });
           return { target: "editing", context: { ...context, exportLabel: null } };
         },
       },

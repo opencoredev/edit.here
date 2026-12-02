@@ -52,6 +52,12 @@ import {
   type VideoSample,
 } from "mediabunny";
 import type { SourceAudioTrack } from "./probe";
+import { TryOtherFormatError } from "../types";
+
+/** The browser can't write `format`; the error offers the other container. */
+function otherFormatError(message: string, format: VideoExportFormat): TryOtherFormatError {
+  return new TryOtherFormatError(message, format === "mp4" ? "webm" : "mp4");
+}
 
 export type ExportResult = {
   readonly blob: Blob;
@@ -322,8 +328,9 @@ async function convert(args: {
   );
   if (audioDiscards.some((d) => d.reason === "no_encodable_target_codec")) {
     // Never ship a silent file, or a codec the container's players reject, without asking.
-    throw new Error(
+    throw otherFormatError(
       audioEncodeUnsupportedMessage({ format: args.format, keyHints: args.keyHints }),
+      args.format,
     );
   }
   conversion.onProgress = (progress) => args.onProgress(Math.min(1, Math.max(0, progress)));
@@ -406,7 +413,7 @@ async function reencode(args: {
     format: plan.format,
     encodable: await encodableVideoCodecs(args.exportArgs),
   });
-  if (encoder.kind === "unsupported") throw new Error(encoder.message);
+  if (encoder.kind === "unsupported") throw otherFormatError(encoder.message, plan.format);
   const { retime } = args;
   const converted = await convert({
     input: args.input,
@@ -485,7 +492,7 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
     encodable: encodableAudio,
     keyHints: args.keyHints,
   });
-  if (audioChoice.kind === "unsupported") throw new Error(audioChoice.message);
+  if (audioChoice.kind === "unsupported") throw otherFormatError(audioChoice.message, plan.format);
   const audio = audioOptions({
     choice: audioChoice,
     plan,

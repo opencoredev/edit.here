@@ -1,4 +1,4 @@
-import type { FileLike, LoadedMediaMeta, ToastTone } from "@edit-here/core";
+import type { FileLike, LoadedMediaMeta, ToastAction, ToastTone } from "@edit-here/core";
 
 /**
  * Actions an editor exposes to the shell header and global shortcuts (Mod+Z, Mod+Shift+Z,
@@ -51,6 +51,19 @@ export type EditorToolbarActions = {
   appendDetail?: string;
 };
 
+/**
+ * Thrown by `exportFile` when the browser can't write the format asked for but `format`, another
+ * `exportFormats` option, may work. The shell's error toast offers to export in it.
+ */
+export class TryOtherFormatError extends Error {
+  override readonly name = "TryOtherFormatError";
+  readonly format: string;
+  constructor(message: string, format: string) {
+    super(message);
+    this.format = format;
+  }
+}
+
 /** The file an export downloaded. */
 export type ExportedFile = {
   /** The name it was saved under, with the extension of the bytes it holds. */
@@ -70,8 +83,8 @@ export type ExportFormatChoice = {
 export type EditorCommonProps = {
   file: File;
   meta: LoadedMediaMeta;
-  /** Show a toast in the shell. */
-  onStatus: (msg: string, tone?: ToastTone) => void;
+  /** Show a toast in the shell. One with `action` shows it as a button and stays until closed. */
+  onStatus: (msg: string, tone?: ToastTone, action?: ToastAction) => void;
   onRegisterActions: (actions: EditorToolbarActions) => void;
   /** Open a different file in place of the current one (it goes through detection again). */
   onReplaceFile: (file: File) => void;
@@ -89,8 +102,11 @@ export type EditorCommonProps = {
    * change, and once more when they close with a change still pending.
    */
   onPersistState?: (snapshot: PersistSnapshot) => void;
-  /** The file could not be loaded or decoded; the editor shows its own message. */
-  onMediaError?: () => void;
+  /**
+   * The file could not be loaded or decoded. The shell closes the editor and shows `message`
+   * on Home, next to Choose file.
+   */
+  onMediaError?: (message: string) => void;
 };
 
 export type PersistSnapshot = {

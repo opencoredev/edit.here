@@ -30,8 +30,8 @@ export class PendingOpens {
   }
 
   /**
-   * The editor for `id` could not load its file (a corrupt PNG, an unreadable video). The editor
-   * stays on screen with its message, but this is not an open, so the entry goes now.
+   * The editor for `id` could not load its file (a corrupt PNG, an unreadable video). This is
+   * not an open, so the entry goes now.
    */
   fail(id: string): void {
     this.#sources.delete(id);

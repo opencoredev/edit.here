@@ -2,6 +2,7 @@ import {
   canRedo,
   canUndo,
   clamp,
+  CLIPBOARD_MISSING,
   commitVideoState,
   computeAudioGainAt,
   createHistory,
@@ -60,6 +61,7 @@ import {
   VIDEO_FADE_PRESETS,
   VIDEO_SPEED_PRESETS,
   videoExportFileName,
+  videoFrameFileName,
   videoSegmentsEqual,
   type FrameSize,
   type KeybindAction,
@@ -94,7 +96,6 @@ import {
   ScissorIcon,
   SecondBracketIcon,
   Tick02Icon,
-  Video01Icon,
   VolumeHighIcon,
   VolumeOffIcon,
 } from "@hugeicons/core-free-icons";
@@ -151,7 +152,7 @@ type ProbeState = { readonly kind: "loading" } | ProbeResult;
 
 /** Loads the file with mediabunny, then mounts the workspace or explains why it can't. */
 export function VideoEditor(props: EditorCommonProps) {
-  const { file, onStatus, onRegisterActions, onMediaError } = props;
+  const { file, onRegisterActions, onMediaError } = props;
   const [probe, setProbe] = useState<ProbeState>({ kind: "loading" });
 
   useEffect(() => {
@@ -163,23 +164,23 @@ export function VideoEditor(props: EditorCommonProps) {
         return;
       }
       if (result.kind === "ready") ready = result.probe;
-      else onStatus(result.message, "error");
       setProbe(result);
     });
     return () => {
       cancelled = true;
       ready?.input.dispose();
     };
-  }, [file, onStatus]);
+  }, [file]);
 
   useEffect(() => {
     if (probe.kind === "loading") onRegisterActions({ busy: true });
     else if (probe.kind === "unsupported") onRegisterActions({});
   }, [probe.kind, onRegisterActions]);
 
+  const failure = probe.kind === "unsupported" ? probe.message : null;
   useEffect(() => {
-    if (probe.kind === "unsupported") onMediaError?.();
-  }, [probe.kind, onMediaError]);
+    if (failure !== null) onMediaError?.(failure);
+  }, [failure, onMediaError]);
 
   switch (probe.kind) {
     case "loading":
@@ -193,18 +194,8 @@ export function VideoEditor(props: EditorCommonProps) {
         </div>
       );
     case "unsupported":
-      return (
-        <div
-          role="alert"
-          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
-        >
-          <Icon icon={Video01Icon} className="size-8 text-ink-muted" />
-          <p className="max-w-sm text-sm text-ink">{probe.message}</p>
-          <p className="max-w-sm text-xs text-ink-muted">
-            Try an MP4 (H.264) or WebM (VP9) file, or open it in another browser.
-          </p>
-        </div>
-      );
+      // The shell closes the editor and shows why on Home.
+      return null;
     case "ready":
       return <VideoWorkspace {...props} probe={probe.probe} />;
     default: {
@@ -694,8 +685,9 @@ function VideoWorkspace({
       onStatus("The video isn't ready to copy yet.", "error");
       return;
     }
-    if (typeof ClipboardItem === "undefined" || navigator.clipboard === undefined) {
-      onStatus("This browser can't copy images to the clipboard.", "error");
+    const fallback = { label: "Download PNG", run: downloadFrame };
+    if (typeof ClipboardItem === "undefined" || navigator.clipboard?.write === undefined) {
+      onStatus(CLIPBOARD_MISSING, "error", fallback);
       return;
     }
     // Pass the PNG as a promise so Safari keeps the user gesture while it encodes.
@@ -708,12 +700,26 @@ function VideoWorkspace({
       png,
       clipboard: navigator.clipboard,
       toItem: (data) => new ClipboardItem({ "image/png": data }),
+      fallback,
       onStatus,
     });
   };
 
-  const exportFile = async (): Promise<ExportedFile> => {
-    const plan = planVideoExport({ state: docRef.current, frame });
+  /** Saves the current frame as a PNG, for when the clipboard won't take it. */
+  const downloadFrame = (): void => {
+    const video = videoRef.current;
+    const png =
+      video === null || video.videoWidth === 0 ? null : encodeFramePng(video, docRef.current);
+    (png ?? Promise.reject(new Error("No frame to save."))).then(
+      (blob) => downloadBlob(blob, videoFrameFileName(meta.name)),
+      () => onStatus("The frame couldn't be saved as a PNG.", "error"),
+    );
+  };
+
+  const exportFile = async (requested?: string): Promise<ExportedFile> => {
+    const state = docRef.current;
+    const exportFormat = VIDEO_FORMATS.find((f) => f === requested) ?? state.exportFormat;
+    const plan = planVideoExport({ state: { ...state, exportFormat }, frame });
     if (plan.kind === "empty") throw new Error("Every segment is cut. Restore one to export.");
     setShuttle(SHUTTLE_PAUSED);
     setExportProgress(0);
@@ -731,10 +737,13 @@ function VideoWorkspace({
       });
       const fileName = videoExportFileName(meta.name, result.format);
       downloadBlob(result.blob, fileName);
-      // WebM written in place of MP4 becomes the selection, so Export names what it writes. It
-      // is a setting, not an edit: undo and redo keep every real edit around it.
+      // The format written (WebM in place of MP4, or one asked for by name) becomes the selection,
+      // so Export names what it writes. It is a setting, not an edit: undo and redo keep every
+      // real edit around it.
       const written = result.format;
-      if (written !== plan.format) setHistory((h) => setVideoExportFormatEverywhere(h, written));
+      if (written !== state.exportFormat) {
+        setHistory((h) => setVideoExportFormatEverywhere(h, written));
+      }
       // After the shell's success toast, so the warning is the one left on screen.
       for (const warning of result.warnings) window.setTimeout(() => onStatus(warning, "info"), 0);
       return { fileName, format: written, note: result.notice };
@@ -754,7 +763,7 @@ function VideoWorkspace({
   const stableActions = useMemo(
     () => ({
       copy: () => latest.current.copyFrame(),
-      exportFile: () => latest.current.exportFile(),
+      exportFile: (format?: string) => latest.current.exportFile(format),
       undo: () => setHistory((h) => keepVideoTool(h, undoHistory(h))),
       redo: () => setHistory((h) => keepVideoTool(h, redoHistory(h))),
     }),

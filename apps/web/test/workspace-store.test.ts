@@ -1,3 +1,4 @@
+import { IDBObjectStore } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceRecord } from "../src/lib/workspace-store";
 import {
@@ -196,6 +197,16 @@ describe("a deleted project stays deleted", () => {
     expect(await inTab(b, (s) => s.listRecentWorkspaces())).toEqual([]);
   });
 
+  it("says a file over the size limit isn't saved", async () => {
+    const a = await openTab();
+    const reasons: string[] = [];
+    const huge = record({ id: "p", file: sizedFile("p", a.store.MAX_STORED_BYTES + 1) });
+    await inTab(a, (s) =>
+      s.saveWorkspace(huge, { activate: true, onUnsaved: (reason) => reasons.push(reason) }),
+    );
+    expect(reasons).toEqual(["too-large"]);
+  });
+
   it("drops this tab's own project on a save over the size limit, and saves it afresh after", async () => {
     const a = await openTab();
     await inTab(a, (s) => s.saveWorkspace(record({ id: "p" }), { activate: true }));
@@ -290,11 +301,109 @@ describe("queued saves of one project", () => {
   });
 });
 
+describe("a database that stops taking writes", () => {
+  it("says so and keeps the last saved revision", async () => {
+    const tab = await openTab();
+    const reasons: string[] = [];
+    const onUnsaved = (reason: string) => reasons.push(reason);
+    await inTab(tab, (s) =>
+      s.saveWorkspace(record({ id: "p", bytes: 50_000, state: "a" }), { activate: true }),
+    );
+    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => {
+      throw new DOMException("The database connection is closing.", "InvalidStateError");
+    });
+    try {
+      expect(
+        await inTab(tab, (s) =>
+          s.saveWorkspace(record({ id: "p", bytes: 60_000, state: "b" }), {
+            activate: true,
+            onUnsaved,
+          }),
+        ),
+      ).toBe(false);
+    } finally {
+      put.mockRestore();
+    }
+    expect(reasons).toEqual(["unavailable"]);
+    const p = await inTab(await openTab(), (s) => s.loadWorkspaceById("p"));
+    expect(p?.state).toBe("a");
+    expect(p?.file.size).toBe(50_000);
+  });
+});
+
+describe("a write that throws partway", () => {
+  it("rolls back the whole save, so the last revision keeps its files", async () => {
+    const tab = await openTab();
+    const layer = { id: "l1", name: "layer.png", type: "image/png", blob: new Blob(["layer"]) };
+    await inTab(tab, (s) =>
+      s.saveWorkspace(
+        { ...record({ id: "p", bytes: 50_000, state: "a" }), extraFiles: [layer] },
+        { activate: true },
+      ),
+    );
+    const realPut = IDBObjectStore.prototype.put;
+    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args
+    ) {
+      if (this.name === "projects") {
+        throw new DOMException("The state can't be cloned.", "DataCloneError");
+      }
+      return realPut.apply(this, args);
+    });
+    try {
+      expect(
+        await inTab(tab, (s) =>
+          s.saveWorkspace(record({ id: "p", bytes: 50_000, state: "b" }), { activate: true }),
+        ),
+      ).toBe(false);
+    } finally {
+      put.mockRestore();
+    }
+    const p = await inTab(await openTab(), (s) => s.loadWorkspaceById("p"));
+    expect(p?.state).toBe("a");
+    expect(p?.extraFiles.map((extra) => extra.id)).toEqual(["l1"]);
+  });
+});
+
 describe("running out of quota", () => {
   let quota: ReturnType<typeof limitBlobQuota> | null = null;
   afterEach(() => {
     quota?.restore();
     quota = null;
+  });
+
+  it("says storage is full when even evicting every other project can't fit the save", async () => {
+    quota = limitBlobQuota(1_000_000);
+    const tab = await openTab();
+    const reasons: string[] = [];
+    const onUnsaved = (reason: string) => reasons.push(reason);
+    await inTab(tab, async (s) => {
+      await s.saveWorkspace(record({ id: "a", bytes: 80_000 }), { activate: true, onUnsaved });
+      expect(reasons).toEqual([]);
+      await s.saveWorkspace(record({ id: "big", bytes: 1_200_000 }), { activate: true, onUnsaved });
+    });
+    expect(reasons).toEqual(["full"]);
+  });
+
+  it("keeps the last saved revision when an edit doesn't fit", async () => {
+    quota = limitBlobQuota(200_000);
+    const tab = await openTab();
+    const reasons: string[] = [];
+    const onUnsaved = (reason: string) => reasons.push(reason);
+    await inTab(tab, async (s) => {
+      await s.saveWorkspace(record({ id: "p", bytes: 50_000, state: "a" }), { activate: true });
+      expect(
+        await s.saveWorkspace(record({ id: "p", bytes: 400_000, state: "b" }), {
+          activate: true,
+          onUnsaved,
+        }),
+      ).toBe(false);
+    });
+    expect(reasons).toEqual(["full"]);
+    const p = await inTab(await openTab(), (s) => s.loadWorkspaceById("p"));
+    expect(p?.state).toBe("a");
+    expect(p?.file.size).toBe(50_000);
   });
 
   it("keeps every other project when even evicting them all can't fit the save", async () => {

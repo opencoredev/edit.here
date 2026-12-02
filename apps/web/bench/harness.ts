@@ -310,6 +310,7 @@ async function runFrame(args: { readonly name: string }): Promise<CaseResult> {
       png,
       clipboard: navigator.clipboard,
       toItem: (data) => new ClipboardItem({ "image/png": data }),
+      fallback: { label: "Download PNG", run: () => undefined },
       onStatus: () => undefined,
     });
     const pasted = await readClipboardPng();

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import { Effect } from "effect";
 import { send, waitFor as waitForEffect } from "@xstate/effect";
 import { createActor, SimulatedClock, waitFor } from "xstate";
@@ -156,6 +156,84 @@ describe("editorMachine", () => {
     expect(snap.value).toBe("idle");
     expect(snap.context.session).toBeNull();
     expect(snap.context.keybindsOpen).toBe(false);
+    actor.stop();
+  });
+
+  it("fails a session back to Home with the editor's message", async () => {
+    const { actor } = start();
+    actor.send({ type: "file.open", id: "a", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    actor.send({ type: "session.fail", id: "a", message: "shot.png couldn't be opened." });
+    const snap = actor.getSnapshot();
+    expect(snap.value).toBe("error");
+    expect(snap.context.session).toBeNull();
+    expect(snap.context.error).toBe("shot.png couldn't be opened.");
+    actor.send({ type: "file.open", id: "b", file: mp4 });
+    await waitFor(actor, (s) => s.matches("editing"));
+    expect(actor.getSnapshot().context.error).toBeNull();
+    actor.stop();
+  });
+
+  it("drops a session that fails while another file is being read", async () => {
+    const { actor } = start();
+    actor.send({ type: "file.open", id: "a", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    actor.send({ type: "file.open", id: "b", file: txt });
+    actor.send({ type: "session.fail", id: "a", message: "shot.png couldn't be opened." });
+    expect(actor.getSnapshot().context.session).toBeNull();
+    const errored = await waitFor(actor, (s) => s.matches("error"));
+    expect(errored.context.session).toBeNull();
+    expect(errored.context.error).toContain("notes.txt");
+    actor.stop();
+  });
+
+  it("ignores a failure from a session that is no longer open", async () => {
+    const { actor } = start();
+    actor.send({ type: "file.open", id: "a", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    actor.send({ type: "session.fail", id: "old", message: "x" });
+    expect(actor.getSnapshot().value).toBe("editing");
+    expect(actor.getSnapshot().context.session?.id).toBe("a");
+    actor.stop();
+  });
+
+  it("keeps a sticky toast until it is dismissed", () => {
+    const { actor, clock } = start();
+    actor.send({ type: "toast.show", message: "Storage is full.", tone: "error", sticky: true });
+    clock.increment(TOAST_DURATION_MS * 3);
+    const toast = actor.getSnapshot().context.toast;
+    expect(toast?.message).toBe("Storage is full.");
+    actor.send({ type: "toast.dismiss", id: toast?.id ?? -1 });
+    expect(actor.getSnapshot().context.toast).toBeNull();
+    actor.stop();
+  });
+
+  it("keeps a toast with an action until it is dismissed", () => {
+    const { actor, clock } = start();
+    const run = vi.fn<() => void>();
+    actor.send({
+      type: "toast.show",
+      message: "Couldn't copy.",
+      tone: "error",
+      action: { label: "Download PNG", run },
+    });
+    clock.increment(TOAST_DURATION_MS * 3);
+    expect(actor.getSnapshot().context.toast?.action).toEqual({ label: "Download PNG", run });
+    actor.stop();
+  });
+
+  it("drops a toast's action with the file it acts on", async () => {
+    const { actor } = start();
+    actor.send({ type: "file.open", id: "a", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    const action = { label: "Download PNG", run: vi.fn<() => void>() };
+    actor.send({ type: "toast.show", message: "Couldn't copy.", tone: "error", action });
+    actor.send({ type: "session.close" });
+    expect(actor.getSnapshot().context.toast).toBeNull();
+    actor.send({ type: "toast.show", message: "Saved.", tone: "info", sticky: true });
+    actor.send({ type: "file.open", id: "b", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    expect(actor.getSnapshot().context.toast?.message).toBe("Saved.");
     actor.stop();
   });
 

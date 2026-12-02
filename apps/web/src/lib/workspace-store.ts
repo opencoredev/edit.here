@@ -788,45 +788,71 @@ async function writeProject(
   }
   const keys = await requestValue(blobs.getAllKeys(projectBlobRange(id)));
   const keep = new Set([fileKey(id), ...record.extraFiles.map((e) => extraKey(id, e.id))]);
-  if (Array.isArray(keys)) {
-    for (const key of keys) {
-      if (typeof key === "string" && !keep.has(key)) blobs.delete(key);
+  try {
+    if (Array.isArray(keys)) {
+      for (const key of keys) {
+        if (typeof key === "string" && !keep.has(key)) blobs.delete(key);
+      }
     }
+    const fileToken = tokenOf(record.file);
+    if (stored?.fileToken !== fileToken) blobs.put(record.file, fileKey(id));
+    const extraTokens: Record<string, string> = {};
+    for (const extra of record.extraFiles) {
+      const token = tokenOf(extra.blob);
+      extraTokens[extra.id] = token;
+      if (stored?.extraTokens[extra.id] !== token) blobs.put(extra, extraKey(id, extra.id));
+    }
+    const writeId = randomId();
+    const header: Header = {
+      id,
+      meta: record.meta,
+      fileName: record.fileName,
+      fileType: record.fileType,
+      state: record.state,
+      extraFileIds: record.extraFiles.map((e) => e.id),
+      fileToken,
+      extraTokens,
+      thumbnail: thumbnail ?? stored?.thumbnail ?? null,
+      updatedAt: record.updatedAt,
+      writeId,
+    };
+    projects.put(header, id);
+    if (activate) pointers.put(id, ACTIVE_POINTER);
+    await done;
+    seen.set(id, epoch);
+    revisions.set(id, writeId);
+    return "saved";
+  } catch (cause) {
+    // A request that throws (a state that can't be cloned, a closing connection) leaves the
+    // transaction running, so roll back the deletes and puts already queued. A request on a
+    // transaction that already aborted throws too; the abort says why (quota).
+    rollBack(tx);
+    await done.catch(() => undefined);
+    throw tx.error ?? cause;
   }
-  const fileToken = tokenOf(record.file);
-  if (stored?.fileToken !== fileToken) blobs.put(record.file, fileKey(id));
-  const extraTokens: Record<string, string> = {};
-  for (const extra of record.extraFiles) {
-    const token = tokenOf(extra.blob);
-    extraTokens[extra.id] = token;
-    if (stored?.extraTokens[extra.id] !== token) blobs.put(extra, extraKey(id, extra.id));
-  }
-  const writeId = randomId();
-  const header: Header = {
-    id,
-    meta: record.meta,
-    fileName: record.fileName,
-    fileType: record.fileType,
-    state: record.state,
-    extraFileIds: record.extraFiles.map((e) => e.id),
-    fileToken,
-    extraTokens,
-    thumbnail: thumbnail ?? stored?.thumbnail ?? null,
-    updatedAt: record.updatedAt,
-    writeId,
-  };
-  projects.put(header, id);
-  if (activate) pointers.put(id, ACTIVE_POINTER);
-  await done;
-  seen.set(id, epoch);
-  revisions.set(id, writeId);
-  return "saved";
 }
 
-/** A save waiting in the queue. */
-type QueuedSave = {
-  readonly record: WorkspaceRecord;
+/** Aborts `tx` if it is still running; one that already ended needs nothing. */
+function rollBack(tx: IDBTransaction): void {
+  try {
+    tx.abort();
+  } catch {
+    return;
+  }
+}
+
+/** Why a save didn't land, for saves the user should hear about. */
+export type UnsavedReason = "full" | "unavailable" | "too-large";
+
+type SaveOptions = {
   readonly activate: boolean;
+  /** Called when the save fails for a reason that means a reload will lose this file. */
+  readonly onUnsaved?: (reason: UnsavedReason) => void;
+};
+
+/** A save waiting in the queue. */
+type QueuedSave = SaveOptions & {
+  readonly record: WorkspaceRecord;
   /** `deleteGeneration` when it was asked for. */
   readonly generation: number;
 };
@@ -849,12 +875,10 @@ const lastSaveResult = new Map<string, boolean>();
  * user back in. Resolves to whether it was saved. A file over the size limit, or a save that
  * fails even after borrowing every other project's space (they are put back), removes this
  * project instead, so a reload never brings back stale work. A project deleted since this tab
- * saw it stored is not saved again.
+ * saw it stored is not saved again. `onUnsaved` hears when storage is missing or full, or the
+ * file is over the limit.
  */
-export function saveWorkspace(
-  record: WorkspaceRecord,
-  options: { readonly activate: boolean },
-): Promise<boolean> {
+export function saveWorkspace(record: WorkspaceRecord, options: SaveOptions): Promise<boolean> {
   // The tab's pointer is set now, not when the queue gets here, so a Home click in between wins.
   if (options.activate) writeTabPointer(record.id);
   const prior = newestQueued.get(record.id);
@@ -865,11 +889,7 @@ export function saveWorkspace(
     prior.record.thumbnail !== undefined
       ? { ...record, thumbnail: prior.record.thumbnail }
       : record;
-  const own: QueuedSave = {
-    record: inherited,
-    activate: options.activate,
-    generation: deleteGeneration,
-  };
+  const own: QueuedSave = { ...options, record: inherited, generation: deleteGeneration };
   newestQueued.set(record.id, own);
   return enqueue(async () => {
     const newest = newestQueued.get(record.id);
@@ -886,9 +906,12 @@ export function saveWorkspace(
   }, false);
 }
 
-async function writeQueuedSave({ record, activate }: QueuedSave): Promise<boolean> {
+async function writeQueuedSave({ record, activate, onUnsaved }: QueuedSave): Promise<boolean> {
   const db = await openDatabase();
-  if (db === null) return false;
+  if (db === null) {
+    onUnsaved?.("unavailable");
+    return false;
+  }
   const thumbnail =
     record.thumbnail === undefined
       ? null
@@ -896,6 +919,7 @@ async function writeQueuedSave({ record, activate }: QueuedSave): Promise<boolea
   const bytes = record.extraFiles.reduce((sum, extra) => sum + extra.blob.size, record.file.size);
   if (bytes > MAX_STORED_BYTES) {
     await forgetOwnProject(db, record.id);
+    onUnsaved?.("too-large");
     return false;
   }
   const evicted: EvictedProject[] = [];
@@ -908,16 +932,17 @@ async function writeQueuedSave({ record, activate }: QueuedSave): Promise<boolea
       }
       break;
     } catch (cause) {
-      // Anything but quota (a state that can't be cloned): forget this project rather than
-      // keep a stale one. Out of quota: borrow the oldest other project's space and try again.
+      // Out of quota: borrow the oldest other project's space and try again. Anything else (a
+      // database that stopped taking writes, a state that can't be cloned) gives up at once.
       const oldest = isQuotaError(cause)
         ? oldestRecent({ entries: await readStoredEntries(db), keep: record.id })
         : null;
       const freed: Eviction = oldest === null ? { kind: "failed" } : await evictProject(db, oldest);
       if (freed.kind === "failed") {
-        // Nothing left to borrow, or not a quota problem: the others go back as they were.
+        // Nothing left to borrow, or not a quota problem: the others go back as they were, and
+        // the write rolled back, so this project's last saved revision stays.
         await restoreEvicted(db, evicted);
-        await forgetOwnProject(db, record.id);
+        onUnsaved?.(isQuotaError(cause) ? "full" : "unavailable");
         return false;
       }
       if (freed.kind === "evicted") evicted.push(freed.project);
