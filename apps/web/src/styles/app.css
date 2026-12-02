@@ -7,6 +7,8 @@
 
 @import "tailwindcss";
 @import "../components/graphical/styles.css" layer(components);
+@source not "../components/graphical";
+@source not "../**/*.ts";
 
 /* ---------------------------------------------------------------------------
  * Fonts (self-hosted, OFL; licenses in /public/fonts).
