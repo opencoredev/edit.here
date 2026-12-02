@@ -2,6 +2,7 @@ import {
   canRedo,
   canUndo,
   clamp,
+  CLIPBOARD_MISSING,
   commitVideoState,
   computeAudioGainAt,
   createHistory,
@@ -60,6 +61,7 @@ import {
   VIDEO_FADE_PRESETS,
   VIDEO_SPEED_PRESETS,
   videoExportFileName,
+  videoFrameFileName,
   videoSegmentsEqual,
   type FrameSize,
   type KeybindAction,
@@ -683,8 +685,9 @@ function VideoWorkspace({
       onStatus("The video isn't ready to copy yet.", "error");
       return;
     }
-    if (typeof ClipboardItem === "undefined" || navigator.clipboard === undefined) {
-      onStatus("This browser can't copy images to the clipboard.", "error");
+    const fallback = { label: "Download PNG", run: downloadFrame };
+    if (typeof ClipboardItem === "undefined" || navigator.clipboard?.write === undefined) {
+      onStatus(CLIPBOARD_MISSING, "error", fallback);
       return;
     }
     // Pass the PNG as a promise so Safari keeps the user gesture while it encodes.
@@ -697,8 +700,19 @@ function VideoWorkspace({
       png,
       clipboard: navigator.clipboard,
       toItem: (data) => new ClipboardItem({ "image/png": data }),
+      fallback,
       onStatus,
     });
+  };
+
+  /** Saves the current frame as a PNG, for when the clipboard won't take it. */
+  const downloadFrame = (): void => {
+    const video = videoRef.current;
+    const failed = () => onStatus("The frame couldn't be saved as a PNG.", "error");
+    const png =
+      video === null || video.videoWidth === 0 ? null : encodeFramePng(video, docRef.current);
+    if (png === null) return failed();
+    png.then((blob) => downloadBlob(blob, videoFrameFileName(meta.name)), failed);
   };
 
   const exportFile = async (): Promise<ExportedFile> => {

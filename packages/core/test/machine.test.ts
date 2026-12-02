@@ -185,6 +185,20 @@ describe("editorMachine", () => {
     actor.stop();
   });
 
+  it("keeps a toast with an action until it is dismissed", () => {
+    const { actor, clock } = start();
+    const run = () => {};
+    actor.send({
+      type: "toast.show",
+      message: "Couldn't copy.",
+      tone: "error",
+      action: { label: "Download PNG", run },
+    });
+    clock.increment(TOAST_DURATION_MS * 3);
+    expect(actor.getSnapshot().context.toast?.action).toEqual({ label: "Download PNG", run });
+    actor.stop();
+  });
+
   it("opens, toggles and closes the keybinds sheet in any state", () => {
     const { actor } = start();
     actor.send({ type: "keybinds.toggle" });

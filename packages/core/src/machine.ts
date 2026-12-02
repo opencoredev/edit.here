@@ -2,7 +2,14 @@ import { createEffectActor } from "@xstate/effect";
 import { createAsyncLogic, setup, types } from "xstate";
 import { unsupportedFileMessage } from "./errors";
 import { detectMediaKindSync } from "./file-detect";
-import type { FileLike, LoadedMediaMeta, MediaKind, ToastMessage, ToastTone } from "./types";
+import type {
+  FileLike,
+  LoadedMediaMeta,
+  MediaKind,
+  ToastAction,
+  ToastMessage,
+  ToastTone,
+} from "./types";
 
 /** How long a toast stays visible before the machine dismisses it (ms). */
 export const TOAST_DURATION_MS = 3200;
@@ -75,8 +82,13 @@ export const editorMachine = setup({
       "export.start": types<{ label?: string }>(),
       "export.done": types<{ message: string }>(),
       "export.failed": types<{ message: string }>(),
-      /** A sticky toast stays until dismissed or replaced. */
-      "toast.show": types<{ message: string; tone: ToastTone; sticky?: boolean }>(),
+      /** A sticky toast, or one with an action, stays until dismissed or replaced. */
+      "toast.show": types<{
+        message: string;
+        tone: ToastTone;
+        sticky?: boolean;
+        action?: ToastAction;
+      }>(),
       "toast.dismiss": types<{ id: number }>(),
       "keybinds.open": types<{}>(),
       "keybinds.close": types<{}>(),
@@ -93,14 +105,15 @@ export const editorMachine = setup({
     "toast.show": ({ context, event }, enq) => {
       const id = context.toastSeq + 1;
       enq.cancel("toast-timeout");
-      if (event.sticky !== true) {
+      if (event.sticky !== true && event.action === undefined) {
         enq.raise({ type: "toast.dismiss", id }, { delay: TOAST_DURATION_MS, id: "toast-timeout" });
       }
+      const toast: ToastMessage = { id, message: event.message, tone: event.tone };
       return {
         context: {
           ...context,
           toastSeq: id,
-          toast: { id, message: event.message, tone: event.tone },
+          toast: event.action === undefined ? toast : { ...toast, action: event.action },
         },
       };
     },

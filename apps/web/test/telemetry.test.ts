@@ -1,3 +1,4 @@
+import { CLIPBOARD_REFUSED } from "@edit-here/core";
 import { describe, expect, it } from "vitest";
 import { writeFrameToClipboard } from "../src/editors/video/copy-frame";
 import { AppearanceLatch } from "../src/lib/star-prompt";
@@ -144,6 +145,7 @@ describe("copy (settleCopy + video frame copy)", () => {
         },
       },
       toItem: () => "item",
+      fallback: { label: "Download PNG", run: () => {} },
       onStatus: (message, tone) => statuses.push(`${tone}:${message}`),
     });
     const events: string[] = [];
@@ -157,16 +159,19 @@ describe("copy (settleCopy + video frame copy)", () => {
     expect(events).toEqual(["image_copied"]);
   });
 
-  it("video frame copy rejects after its error toast when the clipboard refuses", async () => {
+  it("video frame copy rejects after its error toast, which offers the download, when the clipboard refuses", async () => {
     const statuses: string[] = [];
+    const fallback = { label: "Download PNG", run: () => {} };
     const result = writeFrameToClipboard({
       png: Promise.resolve(new Blob(["png"])),
       clipboard: { write: () => Promise.reject(new Error("Write permission denied.")) },
       toItem: () => "item",
-      onStatus: (message, tone) => statuses.push(`${tone}:${message}`),
+      fallback,
+      onStatus: (message, tone, action) =>
+        statuses.push(`${tone}:${message}:${action === fallback ? "fallback" : "none"}`),
     });
     await expect(result).rejects.toThrow("Write permission denied.");
-    expect(statuses).toEqual(["error:Couldn't copy the frame: Write permission denied."]);
+    expect(statuses).toEqual([`error:${CLIPBOARD_REFUSED}:fallback`]);
   });
 });
 

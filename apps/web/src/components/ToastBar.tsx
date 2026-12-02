@@ -5,6 +5,7 @@ import {
   CheckmarkCircle02Icon,
   InformationCircleIcon,
 } from "@hugeicons/core-free-icons";
+import { Button } from "./graphical/index";
 import { Icon } from "./Icon";
 import { AnimatePresence, m, useReducedMotion } from "motion/react";
 
@@ -51,6 +52,18 @@ export function ToastBar({
               return <Icon icon={glyph} className={`size-4 shrink-0 ${TONE_CLASS[toast.tone]}`} />;
             })()}
             <span className="min-w-0 flex-1">{toast.message}</span>
+            {toast.action === undefined ? null : (
+              <Button
+                variant="secondary"
+                className="h-7! shrink-0"
+                onClick={() => {
+                  toast.action?.run();
+                  onDismiss(toast.id);
+                }}
+              >
+                {toast.action.label}
+              </Button>
+            )}
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}

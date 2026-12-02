@@ -3,6 +3,7 @@ import {
   matchKeybind,
   type ColorMode,
   type MediaKind,
+  type ToastAction,
   type ToastTone,
 } from "@edit-here/core";
 import { domAnimation, LazyMotion } from "motion/react";
@@ -391,7 +392,8 @@ export function App() {
 
   // --- editor callbacks -------------------------------------------------------------------
   const onStatus = useCallback(
-    (message: string, tone: ToastTone = "info") => send({ type: "toast.show", message, tone }),
+    (message: string, tone: ToastTone = "info", action?: ToastAction) =>
+      send({ type: "toast.show", message, tone, ...(action === undefined ? {} : { action }) }),
     [send],
   );
 

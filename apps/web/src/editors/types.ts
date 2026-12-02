@@ -1,4 +1,4 @@
-import type { FileLike, LoadedMediaMeta, ToastTone } from "@edit-here/core";
+import type { FileLike, LoadedMediaMeta, ToastAction, ToastTone } from "@edit-here/core";
 
 /**
  * Actions an editor exposes to the shell header and global shortcuts (Mod+Z, Mod+Shift+Z,
@@ -70,8 +70,8 @@ export type ExportFormatChoice = {
 export type EditorCommonProps = {
   file: File;
   meta: LoadedMediaMeta;
-  /** Show a toast in the shell. */
-  onStatus: (msg: string, tone?: ToastTone) => void;
+  /** Show a toast in the shell. One with `action` shows it as a button and stays until closed. */
+  onStatus: (msg: string, tone?: ToastTone, action?: ToastAction) => void;
   onRegisterActions: (actions: EditorToolbarActions) => void;
   /** Open a different file in place of the current one (it goes through detection again). */
   onReplaceFile: (file: File) => void;

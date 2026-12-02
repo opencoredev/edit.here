@@ -17,6 +17,7 @@ import {
   splitVideoAtTime,
   toggleDeleteVideoSegment,
   videoExportFileName,
+  videoFrameFileName,
   videoSegmentsEqual,
   type VideoSegment,
 } from "../src/index";
@@ -206,6 +207,11 @@ describe("export plan", () => {
     expect(videoExportFileName("holiday.mov", "mp4")).toBe("holiday-edit.mp4");
     expect(videoExportFileName(".hidden", "webm")).toBe(".hidden-edit.webm");
     expect(videoExportFileName("", "webm")).toBe("video-edit.webm");
+  });
+
+  it("names a downloaded frame after its video", () => {
+    expect(videoFrameFileName("holiday.mov")).toBe("holiday-frame.png");
+    expect(videoFrameFileName("")).toBe("video-frame.png");
   });
 });
 
