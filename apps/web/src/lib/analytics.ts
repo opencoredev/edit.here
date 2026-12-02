@@ -427,10 +427,7 @@ function trackerMethod(win: AnalyticsWindow, name: "track" | "getTrackingIds") {
 }
 
 /** `window.databuddy.getTrackingIds()`, so an error row joins the visitor's session. */
-function trackingIds(win: AnalyticsWindow): {
-  readonly anonId: string | null;
-  readonly sessionId: string | null;
-} {
+function trackingIds(win: AnalyticsWindow): Parameters<typeof errorSpan>[1] {
   const ids: unknown = trackerMethod(win, "getTrackingIds")?.();
   if (typeof ids !== "object" || ids === null) return { anonId: null, sessionId: null };
   const anonId: unknown = Reflect.get(ids, "anonId");
