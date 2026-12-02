@@ -181,30 +181,37 @@ export function VideoEditor(props: EditorCommonProps) {
     if (probe.kind === "unsupported") onMediaError?.();
   }, [probe.kind, onMediaError]);
 
-  if (probe.kind === "loading")
-    return (
-      <div
-        role="status"
-        className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-ink-muted"
-      >
-        <Icon icon={Loading03Icon} className="size-4 animate-spin" />
-        Reading video…
-      </div>
-    );
-  if (probe.kind === "unsupported")
-    return (
-      <div
-        role="alert"
-        className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
-      >
-        <Icon icon={Video01Icon} className="size-8 text-ink-muted" />
-        <p className="max-w-sm text-sm text-ink">{probe.message}</p>
-        <p className="max-w-sm text-xs text-ink-muted">
-          Try an MP4 (H.264) or WebM (VP9) file, or open it in another browser.
-        </p>
-      </div>
-    );
-  return <VideoWorkspace {...props} probe={probe.probe} />;
+  switch (probe.kind) {
+    case "loading":
+      return (
+        <div
+          role="status"
+          className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-ink-muted"
+        >
+          <Icon icon={Loading03Icon} className="size-4 animate-spin" />
+          Reading video…
+        </div>
+      );
+    case "unsupported":
+      return (
+        <div
+          role="alert"
+          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
+        >
+          <Icon icon={Video01Icon} className="size-8 text-ink-muted" />
+          <p className="max-w-sm text-sm text-ink">{probe.message}</p>
+          <p className="max-w-sm text-xs text-ink-muted">
+            Try an MP4 (H.264) or WebM (VP9) file, or open it in another browser.
+          </p>
+        </div>
+      );
+    case "ready":
+      return <VideoWorkspace {...props} probe={probe.probe} />;
+    default: {
+      const _exhaustive: never = probe;
+      return _exhaustive;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
