@@ -391,7 +391,7 @@ const TrimHandles = memo(function TrimHandles(props: {
         aria-valuetext={formatTimecode(time, frameRate)}
         data-dragging={active ? "" : undefined}
         // A 24px hit target holding the 12px grip, wholly outside the kept span.
-        className="group pointer-events-auto absolute -inset-y-1 z-30 flex w-6 cursor-ew-resize touch-none items-stretch outline-none"
+        className="group pointer-events-auto absolute -inset-y-1 z-30 flex w-6 cursor-ew-resize touch-none items-stretch outline-none forced-colors:focus-visible:outline-solid forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-[Highlight]"
         style={{
           left: percent(time, duration),
           transform: edge === "in" ? "translateX(-100%)" : undefined,

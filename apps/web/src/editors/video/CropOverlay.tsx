@@ -103,7 +103,8 @@ export function CropOverlay({ rect, aspect, frame, onChange }: CropOverlayProps)
   };
 
   // Arrows move the crop by a frame pixel (Shift: 10); Alt and arrows resize it from the right or
-  // bottom edge. A press the frame edge blocks changes nothing, so it adds no undo step.
+  // bottom edge. A press the frame edge blocks changes nothing, so it adds no undo step; nor does
+  // one that only clears rounding noise, far below a frame pixel.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const step = ARROW_STEPS[event.key];
     if (step === undefined || event.ctrlKey || event.metaKey || drag.current !== null) return;
@@ -117,13 +118,13 @@ export function CropOverlay({ rect, aspect, frame, onChange }: CropOverlayProps)
       aspect,
       frame,
     });
-    if (
-      next.x === rect.x &&
-      next.y === rect.y &&
-      next.width === rect.width &&
-      next.height === rect.height
-    )
-      return;
+    const moved = [
+      next.x - rect.x,
+      next.y - rect.y,
+      next.width - rect.width,
+      next.height - rect.height,
+    ].some((delta) => Math.abs(delta) > 1e-9);
+    if (!moved) return;
     onChange(next, true);
   };
 

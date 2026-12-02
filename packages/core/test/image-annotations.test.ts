@@ -16,6 +16,7 @@ import {
   isUsableAnnotation,
   KEYBOARD_DRAW_RECT,
   keyboardAnnotation,
+  keyboardTextPoint,
   matchKeybind,
   moveAnnotation,
   orientPoint,
@@ -338,6 +339,27 @@ describe("keyboard drawing", () => {
               : drawn.points;
       expect(points.every(insideKeyboardRect)).toBe(true);
     }
+  });
+
+  it("opens text at the usual corner when it is on screen", () => {
+    const surface = { x: 0, y: 0, width: 800, height: 600 };
+    expect(
+      keyboardTextPoint({ surface, visible: surface, field: { width: 120, height: 30 }, margin: 16 }),
+    ).toEqual({ x: KEYBOARD_DRAW_RECT.x, y: KEYBOARD_DRAW_RECT.y });
+  });
+
+  it("opens text inside what a zoomed stage shows", () => {
+    // Zoomed 8x: the image is far larger than the stage and its corner sits off screen.
+    const surface = { x: -3000, y: -2000, width: 6400, height: 4800 };
+    const visible = { x: 0, y: 52, width: 1280, height: 668 };
+    const field = { width: 480, height: 80 };
+    const point = keyboardTextPoint({ surface, visible, field, margin: 16 });
+    const left = surface.x + point.x * surface.width;
+    const top = surface.y + point.y * surface.height;
+    expect(left).toBeGreaterThanOrEqual(visible.x + 16);
+    expect(left + field.width).toBeLessThanOrEqual(visible.x + visible.width - 16);
+    expect(top).toBeGreaterThanOrEqual(visible.y + 16);
+    expect(top + field.height).toBeLessThanOrEqual(visible.y + visible.height - 16);
   });
 
   it("selects the new drawing in select mode so the arrows move it", () => {

@@ -8,8 +8,8 @@ import {
   annotationToSource,
   imageCompositionBounds,
   isUsableAnnotation,
-  KEYBOARD_DRAW_RECT,
   keyboardAnnotation,
+  keyboardTextPoint,
   moveAnnotation,
   rectFromPoints,
   removeImageAnnotation,
@@ -27,6 +27,7 @@ import {
   type ImageSize,
   type NormalizedPoint,
   type NormalizedRect,
+  type PixelRect,
 } from "@edit-here/core";
 import {
   useLayoutEffect,
@@ -126,6 +127,30 @@ export function pct(value: number): string {
 /** `rect` (view space) placed over the overlay in percentages. */
 export function placePct(rect: NormalizedRect) {
   return { left: pct(rect.x), top: pct(rect.y), width: pct(rect.width), height: pct(rect.height) };
+}
+
+/**
+ * The part of the window that shows `el`: inside every ancestor that clips it, clear of the
+ * floating controls at the stage's top and bottom.
+ */
+function visibleStageArea(el: HTMLElement): PixelRect {
+  let left = 0;
+  let top = 0;
+  let right = window.innerWidth;
+  let bottom = window.innerHeight;
+  for (let node = el.parentElement; node !== null; node = node.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(node);
+    if (overflowX === "visible" && overflowY === "visible") continue;
+    const clip = node.getBoundingClientRect();
+    left = Math.max(left, clip.left);
+    top = Math.max(top, clip.top);
+    right = Math.min(right, clip.right);
+    bottom = Math.min(bottom, clip.bottom);
+  }
+  const style = getComputedStyle(el);
+  top += Number.parseFloat(style.getPropertyValue("--dock-top")) || 0;
+  bottom -= Number.parseFloat(style.getPropertyValue("--dock-bottom")) || 0;
+  return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
 /** Where `event` lands on `el`, in view space (0..1 over it). */
@@ -384,10 +409,19 @@ export function AnnotationOverlay({
     if (tool === "select" || textEdit !== null || gestureRef.current !== null) return;
     event.preventDefault();
     if (tool === "text") {
-      if (!textFontReady) return;
+      const surface = surfaceRef.current;
+      if (!textFontReady || surface === null) return;
+      const rect = surface.getBoundingClientRect();
+      const zoom = surface.offsetWidth === 0 ? 1 : rect.width / surface.offsetWidth;
+      const fontSize = annotationFontSize(stamp, source, scale) * zoom;
       openText({
         id: randomId(),
-        topLeft: { x: KEYBOARD_DRAW_RECT.x, y: KEYBOARD_DRAW_RECT.y },
+        topLeft: keyboardTextPoint({
+          surface: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+          visible: visibleStageArea(surface),
+          field: { width: fontSize * 6, height: fontSize * TEXT_LINE_HEIGHT },
+          margin: 16,
+        }),
         value: "",
         existing: null,
         keyboard: true,

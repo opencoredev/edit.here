@@ -649,6 +649,51 @@ export function isUsableAnnotation(annotation: ImageAnnotation, view: ImageSize)
 export const KEYBOARD_DRAW_RECT: NormalizedRect = { x: 0.35, y: 0.35, width: 0.3, height: 0.3 };
 
 /**
+ * Where Enter opens a text box, in view space: the top-left corner of `KEYBOARD_DRAW_RECT` when a
+ * field of `field` size fits on screen there, else the nearest point where it does, `margin` in
+ * from the edge of what the stage shows. Zoomed in, that corner can sit far outside the stage.
+ * `surface` is the drawing surface on screen and `visible` the part of the screen the stage
+ * shows, in the same pixels as `field` and `margin`.
+ */
+export function keyboardTextPoint(args: {
+  readonly surface: PixelRect;
+  readonly visible: PixelRect;
+  readonly field: { readonly width: number; readonly height: number };
+  readonly margin: number;
+}): NormalizedPoint {
+  const { surface, visible, field, margin } = args;
+  if (surface.width === 0 || surface.height === 0) {
+    return { x: KEYBOARD_DRAW_RECT.x, y: KEYBOARD_DRAW_RECT.y };
+  }
+  const place = (axis: { start: number; size: number; low: number; span: number; room: number; corner: number }) => {
+    const preferred = axis.start + axis.corner * axis.size;
+    const at = Math.max(
+      axis.low + margin,
+      Math.min(preferred, axis.low + axis.span - margin - axis.room),
+    );
+    return clamp((at - axis.start) / axis.size, 0, 1);
+  };
+  return {
+    x: place({
+      start: surface.x,
+      size: surface.width,
+      low: visible.x,
+      span: visible.width,
+      room: field.width,
+      corner: KEYBOARD_DRAW_RECT.x,
+    }),
+    y: place({
+      start: surface.y,
+      size: surface.height,
+      low: visible.y,
+      span: visible.height,
+      room: field.height,
+      corner: KEYBOARD_DRAW_RECT.y,
+    }),
+  };
+}
+
+/**
  * The drawing Enter adds with a drawing tool, in view space, inside `KEYBOARD_DRAW_RECT`: a box,
  * an arrow rising left to right, or one wave of a stroke. Text is typed in place instead.
  */
