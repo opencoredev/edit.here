@@ -52,6 +52,29 @@ describe("Download PNG after a copy the clipboard did not take", () => {
     expect(failures).toEqual(["failed"]);
   });
 
+  it("reports when saving the PNG throws, without an unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    const failures: string[] = [];
+    process.on("unhandledRejection", record);
+    try {
+      capturedPngAction({
+        png: Promise.resolve(new Blob(["frame"])),
+        encodeAgain: null,
+        save: () => {
+          throw new Error("Downloads are blocked.");
+        },
+        onFailed: () => failures.push("failed"),
+      }).run();
+      await settle();
+      await settle();
+    } finally {
+      process.off("unhandledRejection", record);
+    }
+    expect(failures).toEqual(["failed"]);
+    expect(unhandled).toEqual([]);
+  });
+
   it("leaves no unhandled rejection when the PNG fails and nobody downloads it", async () => {
     const unhandled: unknown[] = [];
     const record = (reason: unknown) => unhandled.push(reason);

@@ -7,6 +7,15 @@ import {
   type VideoDocumentState,
 } from "@edit-here/core";
 
+const HAVE_CURRENT_DATA = 2;
+
+/** True once the video has a decoded frame to draw; its size alone arrives before any picture. */
+export function frameReadyToCopy(
+  video: Pick<HTMLVideoElement, "videoWidth" | "readyState">,
+): boolean {
+  return video.videoWidth > 0 && video.readyState >= HAVE_CURRENT_DATA;
+}
+
 /**
  * The video's current frame as a PNG, turned, then mirrored, then cropped: the same order as the
  * export. A fresh canvas encode, so nothing from the source file comes along. Null when the

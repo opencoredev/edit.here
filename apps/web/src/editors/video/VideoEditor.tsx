@@ -141,7 +141,7 @@ import {
   type PlayheadStore,
 } from "./playhead";
 import { capturedPngAction } from "../../lib/png-fallback";
-import { encodeFramePng, writeFrameToClipboard } from "./copy-frame";
+import { encodeFramePng, frameReadyToCopy, writeFrameToClipboard } from "./copy-frame";
 import { attachPreviewAudio, releasePreviewAudio, setPreviewGain } from "./preview-audio";
 import { probeVideo, type ProbeResult, type VideoProbe } from "./probe";
 import { createSeeker, type Seeker } from "./seeker";
@@ -682,7 +682,7 @@ function VideoWorkspace({
   /** Resolves once the frame is on the clipboard; rejects (after its toast) when it isn't. */
   const copyFrame = (): Promise<void> | undefined => {
     const video = videoRef.current;
-    if (video === null || video.videoWidth === 0) {
+    if (video === null || !frameReadyToCopy(video)) {
       onStatus("The video isn't ready to copy yet.", "error");
       return;
     }

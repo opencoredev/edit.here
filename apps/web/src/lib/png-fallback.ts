@@ -17,7 +17,7 @@ export function capturedPngAction(args: {
   return {
     label: "Download PNG",
     run: () => {
-      void (encodeAgain === null ? png : png.catch(encodeAgain)).then(save, onFailed);
+      void (encodeAgain === null ? png : png.catch(encodeAgain)).then(save).catch(onFailed);
     },
   };
 }

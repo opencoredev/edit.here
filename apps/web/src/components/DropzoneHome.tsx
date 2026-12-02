@@ -151,7 +151,7 @@ export function DropzoneHome({
           >
             <Icon icon={AlertCircleIcon} className="mt-0.5 size-4 shrink-0 text-danger" />
             <div className="flex min-w-0 flex-1 flex-col items-start gap-2 sm:flex-row sm:gap-3">
-              <p className="flex-1">{error}</p>
+              <p className="max-w-full min-w-0 flex-1 wrap-anywhere">{error}</p>
               {onRemoveFailed === null ? null : (
                 <Button
                   variant="secondary"
