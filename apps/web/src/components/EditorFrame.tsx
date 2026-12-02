@@ -1,12 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useIsNarrow } from "../lib/use-is-narrow";
 
 /*
@@ -31,8 +24,7 @@ function useHeight(): [number, (element: HTMLElement | null) => void] {
     observer.observe(element);
     return () => observer.disconnect();
   }, [element]);
-  const ref = useCallback((next: HTMLElement | null) => setElement(next), []);
-  return [element === null ? 0 : height, ref];
+  return [element === null ? 0 : height, setElement];
 }
 
 type EditorFrameProps = {
