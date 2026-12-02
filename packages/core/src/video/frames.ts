@@ -1,11 +1,14 @@
 /**
- * Where each frame of a video starts, read from the file, so steps, splits and in and out points
+ * Where each frame of a video shows, read from the file, so steps, splits and in and out points
  * land on the frames the viewer shows even when the rate is fractional (29.97) or varies over the
  * file. Pure; no DOM.
  */
 import { clamp } from "../operations";
 
-/** A video's frames: when each one starts showing, ascending, and when the last one stops. */
+/**
+ * A video's frames in presentation order. `starts` is when each one starts showing, strictly
+ * ascending; `end` is when the last one stops.
+ */
 export type FrameTimes = {
   readonly starts: readonly [number, ...number[]];
   readonly end: number;
@@ -26,16 +29,30 @@ export function uniformFrameTimes(args: { readonly fps: number; readonly duratio
 
 /**
  * Frame times from a track's packet timestamps, in any order (decode order puts B-frames out of
- * presentation order). Null when no frame starts before `end`.
+ * presentation order). Frames that share a timestamp split the time up to the next frame evenly,
+ * which is how browsers show them. Null when no frame starts before `end`.
  */
 export function frameTimesFromTimestamps(args: {
   readonly timestamps: readonly number[];
   readonly end: number;
 }): FrameTimes | null {
-  const [first, ...rest] = [
-    ...new Set(args.timestamps.filter((t) => Number.isFinite(t) && t < args.end)),
-  ].toSorted((a, b) => a - b);
-  return first === undefined ? null : { starts: [first, ...rest], end: args.end };
+  const sorted = args.timestamps
+    .filter((t) => Number.isFinite(t) && t < args.end)
+    .toSorted((a, b) => a - b);
+  const [first] = sorted;
+  if (first === undefined) return null;
+  const starts: [number, ...number[]] = [first];
+  let runStart = 0;
+  for (let i = 1; i <= sorted.length; i++) {
+    const t = sorted[i];
+    const begin = sorted[runStart] ?? first;
+    if (t !== undefined && t - begin <= EPSILON) continue;
+    const next = t ?? args.end;
+    const count = i - runStart;
+    for (let k = runStart === 0 ? 1 : 0; k < count; k++) starts.push(begin + ((next - begin) * k) / count);
+    runStart = i;
+  }
+  return { starts, end: args.end };
 }
 
 /** Index of the frame shown at `time`: the last one starting at or before it, else the first. */
