@@ -8,6 +8,7 @@ import {
   detectMediaKindSync,
   dragRect,
   FILE_INPUT_ACCEPT,
+  filmstripTimestamps,
   firstKeptTime,
   FULL_RECT,
   lastKeptTime,
@@ -210,5 +211,14 @@ describe("invariant counterexamples", () => {
         kind: expect.toSatisfy((kind: unknown) => kind !== null),
       });
     }
+  });
+});
+
+describe("invariant counterexamples, second climb", () => {
+  // One tile of a 0.5 ms clip used to ask the decoder for -0.5 ms (duration minus the 1 ms
+  // margin, taken after the clamp to 0).
+  it("CEX-PLAY-01: filmstripTimestamps stays inside [0, duration) for a clip under 1 ms", () => {
+    expect(filmstripTimestamps({ duration: 0.0005, count: 1 })).toEqual([0]);
+    expect(filmstripTimestamps({ duration: 0.0005, count: 3 })).toEqual([0, 0, 0]);
   });
 });
