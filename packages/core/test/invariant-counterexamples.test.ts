@@ -15,6 +15,7 @@ import {
   minViewRectSize,
   MIN_SEGMENT_DURATION,
   parseVideoDocumentState,
+  resizeCrop,
   SAFE_CANVAS_PIXELS,
   scaleLayoutToFitArea,
   setVideoInPoint,
@@ -220,5 +221,18 @@ describe("invariant counterexamples, second climb", () => {
   it("CEX-PLAY-01: filmstripTimestamps stays inside [0, duration) for a clip under 1 ms", () => {
     expect(filmstripTimestamps({ duration: 0.0005, count: 1 })).toEqual([0]);
     expect(filmstripTimestamps({ duration: 0.0005, count: 3 })).toEqual([0, 0, 0]);
+  });
+
+  // A 19.2 px crop on the left edge of a 1920x1080 frame, under the 43.2 px drag minimum: a west
+  // handle clamped its left edge into [0, right - min] = [0, -24] and left the frame.
+  it("CEX-VCROP-01: resizeCrop keeps a crop under the drag minimum inside the frame", () => {
+    const rect = { x: 0, y: 0, width: 0.01, height: 0.01 };
+    const frame = { width: 1920, height: 1080 };
+    for (const handle of ["w", "n", "nw", "sw"] as const) {
+      const r = resizeCrop({ rect, handle, dx: 0, dy: 0, aspect: "free", frame });
+      expect({ handle, x: r.x, y: r.y }).toEqual({ handle, x: 0, y: 0 });
+      expect(r.x + r.width).toBeLessThanOrEqual(1);
+      expect(r.y + r.height).toBeLessThanOrEqual(1);
+    }
   });
 });
