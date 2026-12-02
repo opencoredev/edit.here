@@ -1,13 +1,17 @@
 /** Reads what the editor needs from a video file with mediabunny: duration, size, frame rate. */
 import {
+  frameTimesFromTimestamps,
   normalizeFrameRate,
   resolveDefaultVideoExportFormat,
+  uniformFrameTimes,
+  type FrameTimes,
   type VideoExportFormat,
 } from "@edit-here/core";
 import {
   ALL_FORMATS,
   BlobSource,
   canEncodeAudio,
+  EncodedPacketSink,
   canEncodeVideo,
   Input,
   type InputAudioTrack,
@@ -31,6 +35,8 @@ export type VideoProbe = {
   readonly sourceAudio: SourceAudioTrack;
   readonly duration: number;
   readonly frameRate: number;
+  /** When each frame starts, read from the file, so frame steps and edits match what plays. */
+  readonly frames: FrameTimes;
   /** Display size in pixels (rotation metadata applied). */
   readonly width: number;
   readonly height: number;
@@ -88,11 +94,12 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
     const sourceAudio: SourceAudioTrack =
       audio === null ? null : { codec: await audio.getCodec(), decodable: await audio.canDecode() };
     const audioTrack = audio !== null && sourceAudio?.decodable === true ? audio : null;
-    const [duration, width, height, stats] = await Promise.all([
+    const [duration, width, height, stats, timestamps] = await Promise.all([
       input.computeDuration(),
       videoTrack.getDisplayWidth(),
       videoTrack.getDisplayHeight(),
       videoTrack.computePacketStats(120),
+      packetTimestamps(videoTrack),
     ]);
     if (!Number.isFinite(duration) || duration <= 0) {
       return unsupported(`${name} has no playable frames. The file may be damaged.`);
@@ -108,6 +115,7 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
           height: Math.max(2, height - (height % 2)),
         }).catch(() => false),
     });
+    const frameRate = normalizeFrameRate(stats.averagePacketRate);
     return {
       kind: "ready",
       probe: {
@@ -116,7 +124,10 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
         audioTrack,
         sourceAudio,
         duration,
-        frameRate: normalizeFrameRate(stats.averagePacketRate),
+        frameRate,
+        frames:
+          frameTimesFromTimestamps({ timestamps, end: duration }) ??
+          uniformFrameTimes({ fps: frameRate, duration }),
         width,
         height,
         videoCodec,
@@ -126,4 +137,14 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
   } catch {
     return unsupported(`${name} couldn't be opened. The file may be damaged or cut short.`);
   }
+}
+
+/** Every video packet's timestamp, read from the container's index without loading frame data. */
+async function packetTimestamps(track: InputVideoTrack): Promise<number[]> {
+  const timestamps: number[] = [];
+  const sink = new EncodedPacketSink(track);
+  for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+    timestamps.push(packet.timestamp);
+  }
+  return timestamps;
 }

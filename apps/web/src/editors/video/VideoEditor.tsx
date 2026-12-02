@@ -17,7 +17,10 @@ import {
   flipVideoX,
   formatDurationLabel,
   formatTimecode,
-  frameIndexAt,
+  frameAt,
+  frameEnd,
+  frameMidpoint,
+  frameStart,
   FULL_RECT,
   getActiveCrop,
   getExportRanges,
@@ -48,10 +51,9 @@ import {
   setSegmentVolume,
   setVideoOutPoint,
   SHUTTLE_PAUSED,
-  snapToFrame,
   sourceToOutputTime,
   splitVideoAtTime,
-  stepFrame,
+  stepFrameTime,
   toggleDeleteVideoSegment,
   toggleVideoCrop,
   toggleVideoTool,
@@ -331,7 +333,7 @@ function VideoWorkspace({
   const [playbackError, setPlaybackError] = useState<string | null>(null);
 
   const doc = history.present;
-  const { duration, frameRate: fps } = probe;
+  const { duration, frameRate: fps, frames } = probe;
   const frame = useMemo<FrameSize>(() => ({ width: probe.width, height: probe.height }), [probe]);
   // Crops live in the turned frame: what the viewer sees, before cropping.
   const oriented = orientedFrameSize(frame, doc.rotation);
@@ -393,8 +395,8 @@ function VideoWorkspace({
 
   /** Seeks to the middle of the frame at `time` so the browser shows exactly that frame. */
   const seek = useCallback(
-    (time: number) => seekExact(Math.min(duration, (frameIndexAt(time, fps) + 0.5) / fps)),
-    [duration, fps, seekExact],
+    (time: number) => seekExact(frameMidpoint(frames, frameAt(frames, time))),
+    [frames, seekExact],
   );
 
   // --- live audio: each clip's volume and mute, and the fades, follow the playhead -----------
@@ -476,7 +478,7 @@ function VideoWorkspace({
     };
 
     if (shuttle.direction === "forward") {
-      const from = current >= duration - 1 / fps ? 0 : current;
+      const from = current >= frameStart(frames, frames.starts.length - 1) ? 0 : current;
       const start = nextKeptTime(segments(), from) ?? firstKeptTime(segments());
       if (start === null) {
         // Nothing plays; a queued target still lands.
@@ -534,7 +536,7 @@ function VideoWorkspace({
       cancelAnimationFrame(raf);
       seeker.stop();
     };
-  }, [shuttle, duration, fps, playhead, onStatus]);
+  }, [shuttle, frames, playhead, onStatus]);
 
   // --- commands -------------------------------------------------------------------------------
   const commands = useMemo(() => {
@@ -563,12 +565,12 @@ function VideoWorkspace({
       },
       step: (direction: 1 | -1) => {
         setShuttle(SHUTTLE_PAUSED);
-        seek(stepFrame({ time: playhead.get(), fps, direction, duration }));
+        seek(stepFrameTime({ frames, time: playhead.get(), direction }));
       },
       split: () =>
         editAt(
           splitVideoAtTime,
-          snapToFrame(playhead.get(), fps),
+          frameStart(frames, frameAt(frames, playhead.get())),
           "Move playhead inside a clip to split",
         ),
       cut: () => {
@@ -579,7 +581,7 @@ function VideoWorkspace({
       toggleSegment: (id: string) =>
         setSegments(toggleDeleteVideoSegment(docRef.current.segments, id)),
       inPoint: () => {
-        const time = snapToFrame(playhead.get(), fps);
+        const time = frameStart(frames, frameAt(frames, playhead.get()));
         editAt(
           setVideoInPoint,
           time,
@@ -590,7 +592,7 @@ function VideoWorkspace({
       },
       outPoint: () => {
         // The out point keeps the frame under the playhead.
-        const time = Math.min(duration, snapToFrame(playhead.get(), fps) + 1 / fps);
+        const time = Math.min(duration, frameEnd(frames, frameAt(frames, playhead.get())));
         editAt(
           setVideoOutPoint,
           time,
@@ -633,7 +635,7 @@ function VideoWorkspace({
       setFade: (edge: "in" | "out", seconds: number) =>
         commit((s) => setVideoFade(s, edge, seconds)),
     };
-  }, [commit, seek, playhead, fps, duration, frame, onStatus, wakeAudio]);
+  }, [commit, seek, playhead, frames, duration, frame, onStatus, wakeAudio]);
 
   const onScrub = useCallback(
     (time: number, phase: ScrubPhase) => {
