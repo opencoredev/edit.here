@@ -201,24 +201,20 @@ function processAudio(retime: Retime, gain: Pick<Plan, "outputDuration" | "fadeI
       const timestamp = piece.outputStart;
       // Zero-filled: a muted range stays silent without touching the decoded samples.
       const data = new Float32Array(frames * numberOfChannels);
-      if (muted) {
-        out.push(
-          new AudioSample({ data, format: "f32-planar", numberOfChannels, sampleRate, timestamp }),
-        );
-        continue;
-      }
-      for (let frame = 0; frame < frames; frame++) {
-        const level = computeAudioGainAt({
-          outputTime: timestamp + frame / sampleRate,
-          outputDuration: gain.outputDuration,
-          volume,
-          muted: false,
-          fadeIn: gain.fadeIn,
-          fadeOut: gain.fadeOut,
-        });
-        for (let channel = 0; channel < numberOfChannels; channel++) {
-          const value = channels[channel]?.[frame] ?? 0;
-          data[channel * frames + frame] = softClipSample(value * level);
+      if (!muted) {
+        for (let frame = 0; frame < frames; frame++) {
+          const level = computeAudioGainAt({
+            outputTime: timestamp + frame / sampleRate,
+            outputDuration: gain.outputDuration,
+            volume,
+            muted: false,
+            fadeIn: gain.fadeIn,
+            fadeOut: gain.fadeOut,
+          });
+          for (let channel = 0; channel < numberOfChannels; channel++) {
+            const value = channels[channel]?.[frame] ?? 0;
+            data[channel * frames + frame] = softClipSample(value * level);
+          }
         }
       }
       out.push(
