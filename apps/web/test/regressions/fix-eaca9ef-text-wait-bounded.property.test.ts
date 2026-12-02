@@ -340,8 +340,15 @@ describe("fix eaca9ef: the image editor waits at most 3s for Inter, and text ope
           stage.overlay.current = null;
         }
       }),
-      // A run boots the whole shell, so a counterexample is reported as found, unshrunk.
-      { numRuns: 4, endOnFailure: true },
+      // A run boots the whole shell, so a counterexample is reported as found, unshrunk. The
+      // example always presses before Inter settles, where a deferred text box would show up.
+      {
+        numRuns: 4,
+        endOnFailure: true,
+        examples: [
+          [{ kind: "settle", atMs: 1000, outcome: "loaded" }, [{ kind: "press", atMs: 500 }]],
+        ],
+      },
     );
   }, 120_000);
 });
