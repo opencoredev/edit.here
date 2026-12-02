@@ -1282,13 +1282,7 @@ function VideoWorkspace({
       <div className="flex items-center gap-0.5" role="toolbar" aria-label="Playback">
         <HintButton
           label={paused ? "Play" : "Pause"}
-          icon={
-            paused ? (
-              <Icon icon={PlayIcon} className="size-4" />
-            ) : (
-              <Icon icon={PauseIcon} className="size-4" />
-            )
-          }
+          icon={<Icon icon={paused ? PlayIcon : PauseIcon} className="size-4" />}
           combo={comboFor("video.playPause")}
           platform={platform}
           variant="secondary"
@@ -1395,11 +1389,10 @@ function VideoWorkspace({
 
           {shuttle.kind === "playing" && (shuttle.speed > 1 || shuttle.direction === "backward") ? (
             <div className="timecode absolute top-3 left-4 flex items-center gap-1.5 rounded-sm bg-canvas/80 px-2 py-1 text-xs text-ink shadow-sm backdrop-blur-sm">
-              {shuttle.direction === "forward" ? (
-                <Icon icon={FastForwardIcon} className="size-3.5" />
-              ) : (
-                <Icon icon={Backward01Icon} className="size-3.5" />
-              )}
+              <Icon
+                icon={shuttle.direction === "forward" ? FastForwardIcon : Backward01Icon}
+                className="size-3.5"
+              />
               {shuttle.speed}×
             </div>
           ) : null}
@@ -1489,13 +1482,7 @@ function CutButton(props: {
     <HintButton
       label={deleted ? "Restore segment" : "Cut segment"}
       mobileLabel={deleted ? "Restore" : "Cut"}
-      icon={
-        deleted ? (
-          <Icon icon={RotateLeft01Icon} className="size-4" />
-        ) : (
-          <Icon icon={Delete02Icon} className="size-4" />
-        )
-      }
+      icon={<Icon icon={deleted ? RotateLeft01Icon : Delete02Icon} className="size-4" />}
       {...numberedHint("video.cutSegment")}
       platform={props.platform}
       disabled={props.disabled}
