@@ -150,9 +150,9 @@ export function resizeCrop(args: {
     let right = r.x + r.w;
     let top = r.y;
     let bottom = r.y + r.h;
-    if (west) left = clamp(left + dx, 0, right - min);
+    if (west) left = clamp(left + dx, 0, Math.max(0, right - min));
     if (east) right = clamp(right + dx, left + min, frame.width);
-    if (north) top = clamp(top + dy, 0, bottom - min);
+    if (north) top = clamp(top + dy, 0, Math.max(0, bottom - min));
     if (south) bottom = clamp(bottom + dy, top + min, frame.height);
     return fromPx({ x: left, y: top, w: right - left, h: bottom - top }, frame);
   }

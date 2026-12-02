@@ -228,8 +228,44 @@ export function isUsableDraw(args: {
   return args.rect.width * args.viewWidth >= min && args.rect.height * args.viewHeight >= min;
 }
 
-/** Moves a crop by whole oriented-image pixels, keeping it inside the image. */
+/** One axis of `nudgeCrop`: the span `imageCropPixels` exports, moved as a unit. */
+function nudgeSpan(
+  start: number,
+  extent: number,
+  pixels: number,
+  size: number,
+): readonly [number, number] {
+  if (pixels === 0) return [start, extent];
+  const from = clamp(Math.round(start * size), 0, size - 1);
+  const span = clamp(Math.round(extent * size), 1, size - from);
+  const to = clamp(from + pixels, 0, size - span);
+  return to === from ? [start, extent] : [to / size, span / size];
+}
+
+/**
+ * Moves the image crop by whole oriented-image pixels, keeping it inside the image. The moved
+ * axis snaps to the pixel span `imageCropPixels` exports and moves that span as a unit, so every
+ * press moves the export by exactly that many pixels and never resizes it. A press blocked by the
+ * image edge returns `crop` itself.
+ */
 export function nudgeCrop(args: {
+  readonly crop: NormalizedRect;
+  readonly oriented: ImageSize;
+  readonly dxPixels: number;
+  readonly dyPixels: number;
+}): NormalizedRect {
+  const { crop, oriented } = args;
+  const [x, width] = nudgeSpan(crop.x, crop.width, args.dxPixels, oriented.width);
+  const [y, height] = nudgeSpan(crop.y, crop.height, args.dyPixels, oriented.height);
+  if (x === crop.x && y === crop.y && width === crop.width && height === crop.height) return crop;
+  return clampNormalizedRect({ x, y, width, height });
+}
+
+/**
+ * Moves a picture layer's crop by whole source pixels, keeping it inside the picture. Layers are
+ * sampled at fractional source pixels, so the crop moves by exactly that much with no snapping.
+ */
+export function nudgeLayerCrop(args: {
   readonly crop: NormalizedRect;
   readonly oriented: ImageSize;
   readonly dxPixels: number;

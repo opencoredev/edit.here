@@ -22,6 +22,7 @@ import {
   matchKeybind,
   moveAnnotation,
   nudgeCrop,
+  nudgeLayerCrop,
   orientedSize,
   parseImageDocumentState,
   placeImageLayer,
@@ -402,7 +403,7 @@ function ImageWorkspace({
             return setImageLayerCrop({
               state: s,
               id: layer.id,
-              crop: nudgeCrop({
+              crop: nudgeLayerCrop({
                 crop: imageLayerCrop(layer),
                 oriented: { width: layer.naturalWidth, height: layer.naturalHeight },
                 dxPixels: direction.dx * step,

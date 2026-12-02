@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyAnnotationStyle,
+  commitImageState,
+  createHistory,
+  createInitialImageState,
   createInitialVideoSegments,
   createInitialVideoState,
   createRedaction,
@@ -8,12 +12,20 @@ import {
   detectMediaKindSync,
   dragRect,
   FILE_INPUT_ACCEPT,
+  filmstripTimestamps,
   firstKeptTime,
+  imageCropPixels,
   FULL_RECT,
   lastKeptTime,
   minViewRectSize,
   MIN_SEGMENT_DURATION,
+  moveAnnotation,
+  nudgeCrop,
+  nudgeLayerCrop,
   parseVideoDocumentState,
+  replaceImageAnnotation,
+  resizeCrop,
+  sameAnnotationControls,
   SAFE_CANVAS_PIXELS,
   scaleLayoutToFitArea,
   setVideoInPoint,
@@ -23,6 +35,7 @@ import {
   updateRedaction,
   viewRectToSource,
   type FileLike,
+  type ImageDocumentState,
   type ImageGeometry,
 } from "../src/index";
 
@@ -209,6 +222,122 @@ describe("invariant counterexamples", () => {
         token,
         kind: expect.toSatisfy((kind: unknown) => kind !== null),
       });
+    }
+  });
+});
+
+describe("invariant counterexamples, second climb", () => {
+  // One tile of a 0.5 ms clip used to ask the decoder for -0.5 ms (duration minus the 1 ms
+  // margin, taken after the clamp to 0).
+  it("CEX-PLAY-01: filmstripTimestamps stays inside [0, duration) for a clip under 1 ms", () => {
+    expect(filmstripTimestamps({ duration: 0.0005, count: 1 })).toEqual([0]);
+    expect(filmstripTimestamps({ duration: 0.0005, count: 3 })).toEqual([0, 0, 0]);
+  });
+
+  // A 19.2 px crop on the left edge of a 1920x1080 frame, under the 43.2 px drag minimum: a west
+  // handle clamped its left edge into [0, right - min] = [0, -24] and left the frame.
+  it("CEX-VCROP-01: resizeCrop keeps a crop under the drag minimum inside the frame", () => {
+    const rect = { x: 0, y: 0, width: 0.01, height: 0.01 };
+    const frame = { width: 1920, height: 1080 };
+    for (const handle of ["w", "n", "nw", "sw"] as const) {
+      const r = resizeCrop({ rect, handle, dx: 0, dy: 0, aspect: "free", frame });
+      expect({ handle, x: r.x, y: r.y }).toEqual({ handle, x: 0, y: 0 });
+      expect(r.x + r.width).toBeLessThanOrEqual(1);
+      expect(r.y + r.height).toBeLessThanOrEqual(1);
+    }
+  });
+
+  // A crop centered on a 7 px image starts at 1.5 px, which rounds to 2. One arrow press added
+  // 1 / 7, and (1.5 / 7 + 1 / 7) * 7 is 2.4999999999999996, so the exported crop stayed at 2.
+  it("CEX-GEO-03: each 1 px nudgeCrop moves the crop's pixel rect by exactly 1 px", () => {
+    const oriented = { width: 7, height: 7 };
+    let crop = { x: 1.5 / 7, y: 1.5 / 7, width: 3 / 7, height: 3 / 7 };
+    const xs = [imageCropPixels(crop, oriented).x];
+    for (let press = 0; press < 2; press++) {
+      crop = nudgeCrop({ crop, oriented, dxPixels: 1, dyPixels: 0 });
+      xs.push(imageCropPixels(crop, oriented).x);
+    }
+    expect(xs).toEqual([2, 3, 4]);
+    const down = nudgeCrop({ crop, oriented, dxPixels: 0, dyPixels: 1 });
+    expect(imageCropPixels(down, oriented)).toEqual({ ...imageCropPixels(crop, oriented), y: 3 });
+  });
+
+  // x 49.5 px and width 50.5 px export as 50..100, clipped by the right edge; Left must move that
+  // 50 px span to 49..99, not grow it to 51 px.
+  it("CEX-GEO-03: a nudge moves the exported pixel span without resizing it", () => {
+    const oriented = { width: 100, height: 100 };
+    const crop = { x: 0.495, y: 0, width: 0.505, height: 1 };
+    expect(imageCropPixels(crop, oriented)).toEqual({ x: 50, y: 0, width: 50, height: 100 });
+    const left = nudgeCrop({ crop, oriented, dxPixels: -1, dyPixels: 0 });
+    expect(imageCropPixels(left, oriented)).toEqual({ x: 49, y: 0, width: 50, height: 100 });
+    expect(nudgeCrop({ crop, oriented, dxPixels: 1, dyPixels: 0 })).toBe(crop);
+  });
+
+  // A picture layer's crop is sampled at fractional source pixels, so its nudge stays a plain
+  // one-pixel translation: Right then Left comes back to where it started.
+  it("CEX-GEO-03: a picture layer crop nudges by exactly one source pixel, fractions kept", () => {
+    const oriented = { width: 100, height: 100 };
+    const crop = { x: 0.015, y: 0.2, width: 0.3, height: 0.5 };
+    const right = nudgeLayerCrop({ crop, oriented, dxPixels: 1, dyPixels: 0 });
+    expect(right.x * 100).toBeCloseTo(2.5, 9);
+    expect(right.width).toBe(crop.width);
+    const back = nudgeLayerCrop({ crop: right, oriented, dxPixels: -1, dyPixels: 0 });
+    expect(back.x).toBeCloseTo(crop.x, 12);
+    expect(back.y).toBe(crop.y);
+  });
+
+  // With a red pen selected, clicking the red swatch (or leaving the custom color input without
+  // picking) rebuilt the annotation list, so it made an undo step that changed nothing.
+  it("CEX-ANN-02: restyling a selected drawing with its own style makes no undo step", () => {
+    const state: ImageDocumentState = {
+      ...createInitialImageState(),
+      tool: "select",
+      annotations: [
+        { id: "a0", kind: "pen", color: "#ff3b30", size: 0.005, points: [{ x: 0, y: 0 }] },
+      ],
+      selectedAnnotationId: "a0",
+    };
+    for (const patch of [
+      {},
+      { color: "#ff3b30" },
+      { size: 0.005 },
+      { color: "#ff3b30", size: 0.005 },
+    ]) {
+      const next = applyAnnotationStyle(state, patch);
+      expect(next.annotations).toBe(state.annotations);
+      expect(commitImageState(createHistory(state), next).past).toHaveLength(0);
+    }
+    const recolored = applyAnnotationStyle(state, { color: "#000000" });
+    expect(recolored.annotations[0]).toMatchObject({ color: "#000000", size: 0.005 });
+    expect(commitImageState(createHistory(state), recolored).past).toHaveLength(1);
+  });
+
+  // Moving a picture went to view space and back, so under a 1% crop its height came back an ulp
+  // off: the size the controls compare changed, and they re-rendered on every pointer move.
+  it("CEX-REPAINT-01: moving the selected picture keeps its size and its tool controls", () => {
+    const picture = {
+      id: "a0",
+      kind: "image" as const,
+      assetId: "asset",
+      rect: { x: 0, y: 0, width: 0.02, height: 0.3469202819720177 },
+      naturalWidth: 1,
+      naturalHeight: 1,
+      radius: 0,
+    };
+    const state: ImageDocumentState = {
+      ...createInitialImageState(),
+      crop: { x: 0, y: 0, width: 0.01, height: 0.01 },
+      annotations: [picture],
+      selectedAnnotationId: "a0",
+    };
+    for (const [dx, dy] of [
+      [0, 0],
+      [0.25, -0.5],
+    ] as const) {
+      const moved = moveAnnotation({ annotation: picture, dx, dy, geometry: state });
+      expect(moved.rect.width).toBe(picture.rect.width);
+      expect(moved.rect.height).toBe(picture.rect.height);
+      expect(sameAnnotationControls(state, replaceImageAnnotation(state, moved))).toBe(true);
     }
   });
 });

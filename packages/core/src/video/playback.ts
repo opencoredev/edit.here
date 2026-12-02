@@ -119,6 +119,6 @@ export function filmstripTimestamps(args: {
   if (count === 0 || args.duration <= 0) return [];
   const step = args.duration / count;
   return Array.from({ length: count }, (_, i) =>
-    Math.min(args.duration - 1e-3, Math.max(0, (i + 0.5) * step)),
+    Math.max(0, Math.min(args.duration - 1e-3, (i + 0.5) * step)),
   );
 }
