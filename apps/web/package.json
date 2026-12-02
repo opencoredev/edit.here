@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "bench:metadata": "node bench/metadata-leak.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

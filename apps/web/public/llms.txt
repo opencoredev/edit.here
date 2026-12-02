@@ -10,6 +10,18 @@ Recent work is kept in the browser's IndexedDB, so a reload picks up where you l
 
 Privacy: editing happens on the device, files are never uploaded, and no account is needed. The production site uses cookieless analytics (Databuddy) for page views, Web Vitals, feature usage events and fixed error codes. It never sends file names, file contents or typed text, and it does not load when Global Privacy Control or Do Not Track is on.
 
+Video export: MP4 (H.264 video with AAC audio) or WebM (VP9, VP8 or AV1 video with Opus audio). When a trim can reuse the source's encoded video or audio, it is reused without re-encoding; anything that needs re-encoding uses the browser's own encoders. If an MP4 export needs AAC audio encoding and the browser can't do it, it is saved as WebM instead, if the browser can write WebM. Video exports drop the source file's metadata tags and track names.
+
+Offline: after the first visit the app and its guide pages are cached, so they open without a connection.
+
+What edit.here is not:
+
+- Not HERE Map Creator or any other HERE Technologies product. edit.here is the open-source editor at https://github.com/opencoredev/edit.here.
+- Not EditHere by Inginnng (https://github.com/Inginnng/EditHere), a separate AI feedback tool.
+- No AI features: no AI photoshoot, background removal, upscaling or image generation. Images and videos are never sent to a model or a server.
+- No GIF export. GIF files open as images, and image exports are PNG, JPEG or WebP.
+- No resizing or compression controls, no PDF support, no cloud sync and no account.
+
 ## Guides
 
 - [Pixelate an image](https://edit.here/pixelate-image): how to pixelate, blur or black out part of an image in edit.here, and which style to use for secrets
