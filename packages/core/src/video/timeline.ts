@@ -229,11 +229,7 @@ export function mapIntervalToOutput(args: {
   readonly start: number;
   readonly duration: number;
 }): readonly OutputPiece[] {
-  return mapIntervalToRanges(args).map(({ sourceStart, sourceEnd, outputStart }) => ({
-    sourceStart,
-    sourceEnd,
-    outputStart,
-  }));
+  return mapIntervalToRanges(args).map(({ range: _range, ...piece }) => piece);
 }
 
 /** The kept time at or before `time`, for reverse playback; null when nothing is kept before it. */
@@ -572,17 +568,7 @@ export function nudgeTrimEdge(args: {
     simulateTrim({ segments, edge, time, current, direction, gap });
   const landed = landAt(snapped);
   if (landed !== null) return landed;
-  const candidates = nudgeCandidates({
-    segments,
-    edge,
-    trim,
-    current,
-    snapped,
-    direction,
-    gap,
-    seconds: args.seconds,
-  });
-  for (const candidate of candidates) {
+  for (const candidate of nudgeCandidates({ ...args, current, snapped, gap })) {
     const edgeAt = landAt(candidate);
     if (edgeAt !== null) return edgeAt;
   }

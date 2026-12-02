@@ -99,13 +99,10 @@ export type RestoredWorkspace = Omit<WorkspaceRecord, "file" | "extraFiles" | "t
 };
 
 /** What Home lists for a saved project. */
-export type RecentWorkspace = {
-  readonly id: string;
-  readonly meta: LoadedMediaMeta;
-  readonly fileName: string;
-  readonly thumbnail: string | null;
-  readonly updatedAt: number;
-};
+export type RecentWorkspace = Pick<
+  RestoredWorkspace,
+  "id" | "meta" | "fileName" | "thumbnail" | "updatedAt"
+>;
 
 /*
  * Stored records are untrusted: an older build, another tab or a cut-short write may have left
@@ -162,100 +159,62 @@ function decodeMeta(input: unknown): LoadedMediaMeta | undefined {
   return { id, name, mimeType, size, kind };
 }
 
-type Header = {
-  readonly id: string;
-  readonly meta: LoadedMediaMeta;
-  readonly fileName: string;
-  readonly fileType: string;
-  readonly state: unknown;
+type Header = Omit<RestoredWorkspace, "file" | "extraFiles"> & {
   readonly extraFileIds: readonly string[];
   /** Token of the blob under `<id>:file`. */
   readonly fileToken: string;
   /** Extra file id to the token of the blob under `<id>:extra:<extra id>`. */
   readonly extraTokens: Readonly<Record<string, string>>;
-  readonly thumbnail: string | null;
-  readonly updatedAt: number;
   /** Random per write, so a tab can tell its own revision from another tab's. Absent before. */
   readonly writeId?: string | undefined;
 };
 
-export function decodeHeader(input: unknown): Header | null {
-  if (!isFields(input) || !("state" in input)) return null;
-  const { id, fileName, fileType, state, fileToken, thumbnail, updatedAt } = input;
-  const meta = decodeMeta(input.meta);
-  if (!isString(id) || meta === undefined || !isString(fileName) || !isString(fileType)) {
-    return null;
-  }
-  const extraFileIds = stringArray(input.extraFileIds);
-  if (extraFileIds === undefined || !isString(fileToken)) return null;
-  const extraTokens = stringRecord(input.extraTokens);
-  if (extraTokens === undefined || (thumbnail !== null && !isString(thumbnail))) {
-    return null;
-  }
-  if (!isFiniteNumber(updatedAt)) return null;
-  const header: Header = {
-    id,
-    meta,
-    fileName,
-    fileType,
-    state,
-    extraFileIds,
-    fileToken,
-    extraTokens,
-    thumbnail,
-    updatedAt,
-  };
-  if (!("writeId" in input)) return header;
-  const { writeId } = input;
-  return writeId === undefined || isString(writeId) ? { ...header, writeId } : null;
-}
-
-/** The version 1 header under `active` of the `workspace` store. */
-type LegacyHeader = {
-  readonly id: string;
-  readonly meta: LoadedMediaMeta;
-  readonly fileName: string;
-  readonly fileType: string;
-  readonly state: unknown;
-  readonly extraFileIds: readonly string[];
-  readonly blobTokens?: Readonly<Record<string, string>> | undefined;
-  readonly updatedAt: number;
-};
-
-export function decodeLegacyHeader(input: unknown): LegacyHeader | null {
-  if (!isFields(input) || !("state" in input)) return null;
+/** The fields both header versions start with, or null. */
+function decodeHeaderBase(input: Fields) {
+  if (!("state" in input)) return null;
   const { id, fileName, fileType, state } = input;
   const meta = decodeMeta(input.meta);
   if (!isString(id) || meta === undefined || !isString(fileName) || !isString(fileType)) {
     return null;
   }
   const extraFileIds = stringArray(input.extraFileIds);
-  if (extraFileIds === undefined) return null;
+  return extraFileIds === undefined ? null : { id, meta, fileName, fileType, state, extraFileIds };
+}
+
+export function decodeHeader(input: unknown): Header | null {
+  if (!isFields(input)) return null;
+  const base = decodeHeaderBase(input);
+  const { fileToken, thumbnail, updatedAt } = input;
+  if (base === null || !isString(fileToken)) return null;
+  const extraTokens = stringRecord(input.extraTokens);
+  if (extraTokens === undefined || (thumbnail !== null && !isString(thumbnail))) {
+    return null;
+  }
+  if (!isFiniteNumber(updatedAt)) return null;
+  const header: Header = { ...base, fileToken, extraTokens, thumbnail, updatedAt };
+  if (!("writeId" in input)) return header;
+  const { writeId } = input;
+  return writeId === undefined || isString(writeId) ? { ...header, writeId } : null;
+}
+
+/** The version 1 header under `active` of the `workspace` store. */
+type LegacyHeader = Omit<Header, "fileToken" | "extraTokens" | "thumbnail" | "writeId"> & {
+  readonly blobTokens?: Readonly<Record<string, string>> | undefined;
+};
+
+export function decodeLegacyHeader(input: unknown): LegacyHeader | null {
+  if (!isFields(input)) return null;
+  const base = decodeHeaderBase(input);
+  if (base === null) return null;
   const hasTokens = "blobTokens" in input;
   const blobTokens = input.blobTokens === undefined ? undefined : stringRecord(input.blobTokens);
   if (input.blobTokens !== undefined && blobTokens === undefined) return null;
   const { updatedAt } = input;
   if (!isFiniteNumber(updatedAt)) return null;
-  return {
-    id,
-    meta,
-    fileName,
-    fileType,
-    state,
-    extraFileIds,
-    ...(hasTokens ? { blobTokens } : {}),
-    updatedAt,
-  };
+  return { ...base, ...(hasTokens ? { blobTokens } : {}), updatedAt };
 }
 
-type StoredExtra = {
-  readonly id: string;
-  readonly name: string;
-  readonly type: string;
-  readonly blob: Blob;
-};
-
-export function decodeExtra(input: unknown): StoredExtra | null {
+export function decodeExtra(input: unknown): StoredExtraFile | null {
   if (!isFields(input)) return null;
   const { id, name, type, blob } = input;
   if (!isString(id) || !isString(name) || !isString(type) || !(blob instanceof Blob)) {
@@ -418,6 +377,14 @@ function enqueue<T>(work: () => Promise<T>, fallback: T): Promise<T> {
   return run;
 }
 
+/** `enqueue` for work on the open database; `fallback` when it can't be opened. */
+function enqueueOnDb<T>(work: (db: IDBDatabase) => Promise<T>, fallback: T): Promise<T> {
+  return enqueue(async () => {
+    const db = await openDatabase();
+    return db === null ? fallback : work(db);
+  }, fallback);
+}
+
 /**
  * A random token per Blob object this tab saved or loaded. Tokens are never shared between tabs,
  * so a header listing this blob's token proves the bytes under that key are this blob's.
@@ -444,13 +411,9 @@ const revisions = new Map<string, string>();
 
 const deleteMarkerKey = (id: string): string => `deleted:${id}`;
 
-async function readEpoch(pointers: IDBObjectStore): Promise<number> {
-  const value = await requestValue(pointers.get(CLEAR_EPOCH));
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-async function readDeleteMarker(pointers: IDBObjectStore, id: string): Promise<number> {
-  const value = await requestValue(pointers.get(deleteMarkerKey(id)));
+/** The counter under `key` of `pointers` (the clear epoch or a delete marker); absent reads as 0. */
+async function readCounter(pointers: IDBObjectStore, key: string): Promise<number> {
+  const value = await requestValue(pointers.get(key));
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
@@ -482,13 +445,7 @@ function writeTabPointer(id: string | null): void {
 async function readHeaders(db: IDBDatabase): Promise<Header[]> {
   const tx = db.transaction(PROJECTS, "readonly");
   const all = await requestValue(tx.objectStore(PROJECTS).getAll());
-  if (!Array.isArray(all)) return [];
-  const headers: Header[] = [];
-  for (const value of all) {
-    const header = decodeHeader(value);
-    if (header !== null) headers.push(header);
-  }
-  return headers;
+  return Array.isArray(all) ? all.flatMap((value: unknown) => decodeHeader(value) ?? []) : [];
 }
 
 /**
@@ -534,7 +491,7 @@ async function readProjectInTx(
   const header = decodeHeader(await requestValue(projects.get(id)));
   if (header === null) return null;
   const pointers = tx.objectStore(POINTERS);
-  const epoch = await readEpoch(pointers);
+  const epoch = await readCounter(pointers, CLEAR_EPOCH);
   const blobs = tx.objectStore(BLOBS);
   const stored = await requestValue(blobs.get(fileKey(id)));
   if (!isBlob(stored)) {
@@ -575,33 +532,27 @@ async function readProjectInTx(
 async function readProject(db: IDBDatabase, id: string): Promise<RestoredWorkspace | null> {
   // Use one atomic readwrite transaction so pre-writeId stamping (or cleanup of a header missing
   // its blob) never opens a gap between reading and writing. Already-stamped records do no writes.
+  let result: ReadProjectResult | null;
   try {
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
     const done = transactionDone(tx);
-    const result = await readProjectInTx(tx, id, true);
+    result = await readProjectInTx(tx, id, true);
     await done;
-    if (result === null) return null;
-    seen.set(id, result.epoch);
-    if (result.writeId !== undefined) revisions.set(id, result.writeId);
-    else revisions.delete(id);
-    return result.restored;
   } catch {
     // Full disk or read-only storage: fall back to a readonly read without claiming ownership.
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readonly");
-    const result = await readProjectInTx(tx, id, false);
-    if (result === null) return null;
-    seen.set(id, result.epoch);
-    if (result.writeId !== undefined) revisions.set(id, result.writeId);
-    else revisions.delete(id);
-    return result.restored;
+    result = await readProjectInTx(tx, id, false);
   }
+  if (result === null) return null;
+  seen.set(id, result.epoch);
+  if (result.writeId !== undefined) revisions.set(id, result.writeId);
+  else revisions.delete(id);
+  return result.restored;
 }
 
 /** Saved projects, newest first. */
 export function listRecentWorkspaces(): Promise<readonly RecentWorkspace[]> {
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return [];
+  return enqueueOnDb(async (db) => {
     return sortRecent(await readHeaders(db))
       .slice(0, MAX_RECENT_PROJECTS)
       .map(({ id, meta, fileName, thumbnail, updatedAt }) => ({
@@ -616,10 +567,7 @@ export function listRecentWorkspaces(): Promise<readonly RecentWorkspace[]> {
 
 /** Saved project `id`, or null when it is gone or can't be read. */
 export function loadWorkspaceById(id: string): Promise<RestoredWorkspace | null> {
-  return enqueue(async () => {
-    const db = await openDatabase();
-    return db === null ? null : readProject(db, id);
-  }, null);
+  return enqueueOnDb((db) => readProject(db, id), null);
 }
 
 /**
@@ -627,9 +575,7 @@ export function loadWorkspaceById(id: string): Promise<RestoredWorkspace | null>
  * Home or the project can't be read.
  */
 export function loadActiveWorkspace(): Promise<RestoredWorkspace | null> {
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return null;
+  return enqueueOnDb(async (db) => {
     let id = readTabPointer();
     if (id === undefined) {
       const tx = db.transaction(POINTERS, "readonly");
@@ -703,7 +649,7 @@ async function forgetOwnProject(db: IDBDatabase, id: string): Promise<void> {
     const done = transactionDone(tx);
     const pointers = tx.objectStore(POINTERS);
     const existing = decodeHeader(await requestValue(tx.objectStore(PROJECTS).get(id)));
-    const epoch = await readEpoch(pointers);
+    const epoch = await readCounter(pointers, CLEAR_EPOCH);
     const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
     const revision = revisions.get(id);
     const seenEpoch = seen.get(id);
@@ -754,8 +700,8 @@ async function evictProject(db: IDBDatabase, id: string): Promise<Eviction> {
     const values = await requestValue(blobStore.getAll(projectBlobRange(id)));
     const pointers = tx.objectStore(POINTERS);
     const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
-    const clearEpoch = await readEpoch(pointers);
-    const deleteMarker = await readDeleteMarker(pointers, id);
+    const clearEpoch = await readCounter(pointers, CLEAR_EPOCH);
+    const deleteMarker = await readCounter(pointers, deleteMarkerKey(id));
     if (!exists) {
       // Deleted by another tab since the save listed it: its space is already free.
       await done;
@@ -793,8 +739,8 @@ async function restoreEvicted(db: IDBDatabase, evicted: readonly EvictedProject[
       const done = transactionDone(tx);
       const projects = tx.objectStore(PROJECTS);
       const pointers = tx.objectStore(POINTERS);
-      const epoch = await readEpoch(pointers);
-      const deleteMarker = await readDeleteMarker(pointers, project.id);
+      const epoch = await readCounter(pointers, CLEAR_EPOCH);
+      const deleteMarker = await readCounter(pointers, deleteMarkerKey(project.id));
       const currentKey = await requestValue(projects.getKey(project.id));
       const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
       if (
@@ -833,7 +779,7 @@ async function writeProject(
   // transaction, so nothing can slip in between the check and the write.
   const raw = await requestValue(projects.get(id));
   const stored = decodeHeader(raw);
-  const epoch = await readEpoch(pointers);
+  const epoch = await readCounter(pointers, CLEAR_EPOCH);
   const seenEpoch = seen.get(id);
   if (seenEpoch !== undefined && (raw === undefined || epoch !== seenEpoch)) {
     // Deleted from Home or cleared, here or in another tab: writing would bring it back.
@@ -1002,51 +948,38 @@ export function saveWorkspaceThumbnail(id: string, thumbnail: Promise<string | n
   }, undefined);
 }
 
-/** Makes `id` the project a reload reopens (it was just opened from Home). */
-export function setActivePointer(id: string): Promise<void> {
+/** Points this tab and the shared pointer at project `id`, or at Home for null. */
+function writeActivePointer(id: string | null): Promise<void> {
   writeTabPointer(id);
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return;
+  return enqueueOnDb(async (db) => {
     const tx = db.transaction(POINTERS, "readwrite");
     const done = transactionDone(tx);
-    tx.objectStore(POINTERS).put(id, ACTIVE_POINTER);
+    if (id === null) tx.objectStore(POINTERS).delete(ACTIVE_POINTER);
+    else tx.objectStore(POINTERS).put(id, ACTIVE_POINTER);
     await done;
   }, undefined);
 }
 
+/** Makes `id` the project a reload reopens (it was just opened from Home). */
+export const setActivePointer = (id: string): Promise<void> => writeActivePointer(id);
+
 /** Goes Home: a reload opens the home page. Every project stays saved. */
-export function clearActivePointer(): Promise<void> {
-  writeTabPointer(null);
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return;
-    const tx = db.transaction(POINTERS, "readwrite");
-    const done = transactionDone(tx);
-    tx.objectStore(POINTERS).delete(ACTIVE_POINTER);
-    await done;
-  }, undefined);
-}
+export const clearActivePointer = (): Promise<void> => writeActivePointer(null);
 
 /** Forgets project `id`: its header, its bytes, and the pointer if it names it. */
 export function deleteWorkspaceById(id: string): Promise<void> {
   deleteGeneration += 1;
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return;
-    try {
-      const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-      const done = transactionDone(tx);
-      const pointers = tx.objectStore(POINTERS);
-      const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
-      const marker = await readDeleteMarker(pointers, id);
-      deleteInTransaction(tx, id, pointer);
-      // Mark the delete so an in-flight quota rollback in another tab doesn't put this project back.
-      pointers.put(marker + 1, deleteMarkerKey(id));
-      await done;
-    } catch {
-      // Nothing more to do; the next save or delete tries again.
-    }
+  // A failure is dropped by the queue; the next save or delete tries again.
+  return enqueueOnDb(async (db) => {
+    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
+    const done = transactionDone(tx);
+    const pointers = tx.objectStore(POINTERS);
+    const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
+    const marker = await readCounter(pointers, deleteMarkerKey(id));
+    deleteInTransaction(tx, id, pointer);
+    // Mark the delete so an in-flight quota rollback in another tab doesn't put this project back.
+    pointers.put(marker + 1, deleteMarkerKey(id));
+    await done;
   }, undefined);
 }
 
@@ -1054,14 +987,12 @@ export function deleteWorkspaceById(id: string): Promise<void> {
 export function clearAllWorkspaces(): Promise<void> {
   writeTabPointer(null);
   deleteGeneration += 1;
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return;
+  return enqueueOnDb(async (db) => {
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
     const done = transactionDone(tx);
     const pointers = tx.objectStore(POINTERS);
     // A tab still editing a cleared project sees the epoch move on and stops saving it.
-    const epoch = await readEpoch(pointers);
+    const epoch = await readCounter(pointers, CLEAR_EPOCH);
     for (const name of [PROJECTS, BLOBS, POINTERS]) tx.objectStore(name).clear();
     pointers.put(epoch + 1, CLEAR_EPOCH);
     await done;

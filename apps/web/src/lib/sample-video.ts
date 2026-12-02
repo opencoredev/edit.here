@@ -23,8 +23,8 @@ const CHAPTER = 2;
 const SAMPLE_RATE = 48_000;
 const TOTAL_FRAMES = SECONDS * FPS;
 
-const UI_FONT = `"Sidebar Inter", system-ui, sans-serif`;
-const MONO_FONT = `"JetBrains Mono", ui-monospace, monospace`;
+export const UI_FONT = `"Sidebar Inter", system-ui, sans-serif`;
+export const MONO_FONT = `"JetBrains Mono", ui-monospace, monospace`;
 
 // ---------------------------------------------------------------------------------------------
 // Math helpers
@@ -276,10 +276,7 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, theme: Theme, t: number): v
 
 function drawChrome(ctx: CanvasRenderingContext2D, theme: Theme, chapter: number, t: number): void {
   // Wordmark
-  ctx.fillStyle = theme.accent;
-  ctx.beginPath();
-  ctx.arc(86, 66, 5, 0, Math.PI * 2);
-  ctx.fill();
+  disc(ctx, 86, 66, 5, theme.accent);
   setFont(ctx, 19, 600, false, -0.3);
   ctx.fillStyle = theme.ink;
   ctx.textAlign = "left";
@@ -312,16 +309,9 @@ function drawChrome(ctx: CanvasRenderingContext2D, theme: Theme, chapter: number
     ctx.fillText(`0${index + 1}`, x, y - 18);
     setFont(ctx, 14, active ? 600 : 500);
     ctx.fillText(name, x + 28, y - 18);
-    ctx.fillStyle = theme.faint;
-    ctx.beginPath();
-    ctx.roundRect(x, y, width, 4, 2);
-    ctx.fill();
-    if (fill > 0) {
-      ctx.fillStyle = active ? theme.accent : theme.muted;
-      ctx.beginPath();
-      ctx.roundRect(x, y, Math.max(4, width * fill), 4, 2);
-      ctx.fill();
-    }
+    panel(ctx, x, y, width, 4, 2, theme.faint);
+    if (fill > 0)
+      panel(ctx, x, y, Math.max(4, width * fill), 4, 2, active ? theme.accent : theme.muted);
   });
 }
 
@@ -358,20 +348,36 @@ function withAlpha(ctx: CanvasRenderingContext2D, alpha: number, draw: () => voi
   ctx.restore();
 }
 
-function panel(
+/** A filled circle. */
+export function disc(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  fill: string,
+): void {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** A filled rounded rectangle, outlined 1px wide in `stroke` when given. */
+export function panel(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   w: number,
   h: number,
   r: number,
-  fill: string,
-  stroke: string,
+  fill: string | CanvasGradient,
+  stroke?: string,
 ): void {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
   ctx.fillStyle = fill;
   ctx.fill();
+  if (stroke === undefined) return;
   ctx.strokeStyle = stroke;
   ctx.lineWidth = 1;
   ctx.stroke();
@@ -479,12 +485,9 @@ function drawTrimChapter(ctx: CanvasRenderingContext2D, score: Score, u: number)
     ctx.fillRect(playX - 1, ty - 6, 2, th + 12);
 
     // Handles with grip lines and timecode badges.
-    const handle = (x: number, side: -1 | 1, seconds: number): void => {
-      const hx = side === -1 ? x - 7 : x - 7;
-      ctx.fillStyle = theme.accent;
-      ctx.beginPath();
-      ctx.roundRect(hx, ty - 8, 14, th + 16, 6);
-      ctx.fill();
+    const handle = (x: number, seconds: number): void => {
+      const hx = x - 7;
+      panel(ctx, hx, ty - 8, 14, th + 16, 6, theme.accent);
       ctx.fillStyle = "rgba(15, 13, 20, 0.55)";
       for (const dy of [-6, 0, 6]) ctx.fillRect(hx + 4, ty + th / 2 + dy - 1, 6, 2);
       const label = formatClock(seconds);
@@ -492,18 +495,15 @@ function drawTrimChapter(ctx: CanvasRenderingContext2D, score: Score, u: number)
       const lw = ctx.measureText(label).width + 16;
       const bx = x - lw / 2;
       const by = ty - 40;
-      ctx.fillStyle = "rgba(246, 242, 252, 0.96)";
-      ctx.beginPath();
-      ctx.roundRect(bx, by, lw, 22, 6);
-      ctx.fill();
+      panel(ctx, bx, by, lw, 22, 6, "rgba(246, 242, 252, 0.96)");
       ctx.fillStyle = "#17171a";
       ctx.textAlign = "center";
       ctx.fillText(label, x, by + 11.5);
     };
     const inSeconds = lerp(0, 0.2, glide) * SECONDS;
     const outSeconds = lerp(1, 0.72, glide) * SECONDS;
-    handle(inX, -1, inSeconds);
-    handle(outX, 1, outSeconds);
+    handle(inX, inSeconds);
+    handle(outX, outSeconds);
 
     // Waveform strip from the real score.
     const wy = ty + th + 22;
@@ -515,10 +515,8 @@ function drawTrimChapter(ctx: CanvasRenderingContext2D, score: Score, u: number)
       const h = Math.max(2, level * 22);
       const x = tx + i * bw;
       const kept = x + bw / 2 >= inX && x + bw / 2 <= outX;
-      ctx.fillStyle = kept ? "rgba(213, 173, 255, 0.75)" : "rgba(255, 255, 255, 0.16)";
-      ctx.beginPath();
-      ctx.roundRect(x + 1, wy + 12 - h / 2, Math.max(1, bw - 3), h, 1.5);
-      ctx.fill();
+      const color = kept ? "rgba(213, 173, 255, 0.75)" : "rgba(255, 255, 255, 0.16)";
+      panel(ctx, x + 1, wy + 12 - h / 2, Math.max(1, bw - 3), h, 1.5, color);
     }
 
     setFont(ctx, 13, 500, true);
@@ -564,10 +562,7 @@ function drawSpeedChapter(ctx: CanvasRenderingContext2D, u: number): void {
       const length = 120 + ((i * 53) % 140);
       const loop = W + 400;
       const wrapped = ((((i * 211 - u * 620 * speed) % loop) + loop) % loop) - 200;
-      ctx.fillStyle = "rgba(23, 23, 26, 0.05)";
-      ctx.beginPath();
-      ctx.roundRect(wrapped, y, length, 3, 1.5);
-      ctx.fill();
+      panel(ctx, wrapped, y, length, 3, 1.5, "rgba(23, 23, 26, 0.05)");
     }
   });
 
@@ -600,15 +595,8 @@ function drawSpeedChapter(ctx: CanvasRenderingContext2D, u: number): void {
       const label = `${preset}×`;
       const pw = ctx.measureText(label).width + 28;
       const active = preset === nearest;
-      ctx.beginPath();
-      ctx.roundRect(px, py, pw, 38, 19);
-      ctx.fillStyle = active ? theme.ink : "rgba(255, 255, 255, 0.72)";
-      ctx.fill();
-      if (!active) {
-        ctx.strokeStyle = "rgba(23, 23, 26, 0.1)";
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
+      const fill = active ? theme.ink : "rgba(255, 255, 255, 0.72)";
+      panel(ctx, px, py, pw, 38, 19, fill, active ? undefined : "rgba(23, 23, 26, 0.1)");
       ctx.fillStyle = active ? "#fafafa" : theme.ink;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -664,26 +652,14 @@ function drawSpeedChapter(ctx: CanvasRenderingContext2D, u: number): void {
       ctx.stroke();
     }
     const tip = startAngle + sweep * fraction;
-    ctx.fillStyle = "#7d43bd";
-    ctx.beginPath();
-    ctx.arc(
-      gx + Math.cos(tip) * (radius - 40),
-      gy + Math.sin(tip) * (radius - 40),
-      13,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(
-      gx + Math.cos(tip) * (radius - 40),
-      gy + Math.sin(tip) * (radius - 40),
-      5,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
+    const tipX = gx + Math.cos(tip) * (radius - 40);
+    const tipY = gy + Math.sin(tip) * (radius - 40);
+    for (const [size, color] of [
+      [13, "#7d43bd"],
+      [5, "#ffffff"],
+    ] as const) {
+      disc(ctx, tipX, tipY, size, color);
+    }
 
     setFont(ctx, 44, 600, false, -1.5);
     ctx.fillStyle = theme.ink;
@@ -727,19 +703,10 @@ function drawAudioChapter(ctx: CanvasRenderingContext2D, score: Score, u: number
     const sx = cx + 26;
     const sw = cw - 52;
     const sy = cy + 70;
-    ctx.fillStyle = theme.faint;
-    ctx.beginPath();
-    ctx.roundRect(sx, sy - 3, sw, 6, 3);
-    ctx.fill();
+    panel(ctx, sx, sy - 3, sw, 6, 3, theme.faint);
     const knob = sx + (sw * volume) / 200;
-    ctx.fillStyle = theme.accent;
-    ctx.beginPath();
-    ctx.roundRect(sx, sy - 3, knob - sx, 6, 3);
-    ctx.fill();
-    ctx.fillStyle = "#fff7f0";
-    ctx.beginPath();
-    ctx.arc(knob, sy, 10, 0, Math.PI * 2);
-    ctx.fill();
+    panel(ctx, sx, sy - 3, knob - sx, 6, 3, theme.accent);
+    disc(ctx, knob, sy, 10, "#fff7f0");
 
     const chips: ReadonlyArray<[string, readonly string[], number]> = [
       ["Fade in", ["Off", "0.5s", "1s"], 1],
@@ -758,10 +725,7 @@ function drawAudioChapter(ctx: CanvasRenderingContext2D, score: Score, u: number
         const ow = ctx.measureText(text).width + 22;
         ox -= ow;
         const on = i === active && u > 0.9 + row * 0.25;
-        ctx.beginPath();
-        ctx.roundRect(ox, ry - 14, ow, 28, 8);
-        ctx.fillStyle = on ? theme.accent : "rgba(255, 255, 255, 0.06)";
-        ctx.fill();
+        panel(ctx, ox, ry - 14, ow, 28, 8, on ? theme.accent : "rgba(255, 255, 255, 0.06)");
         ctx.fillStyle = on ? "#1a1411" : theme.ink;
         ctx.textAlign = "center";
         ctx.fillText(text, ox + ow / 2, ry + 0.5);
@@ -789,17 +753,12 @@ function drawAudioChapter(ctx: CanvasRenderingContext2D, score: Score, u: number
       const gradient = ctx.createLinearGradient(0, mid - h / 2, 0, mid + h / 2);
       gradient.addColorStop(0, "#f2c48f");
       gradient.addColorStop(1, "#c6846e");
-      ctx.fillStyle = gradient;
-      ctx.beginPath();
-      ctx.roundRect(left + i * bw + 2, mid - h / 2, bw - 4, h, 3);
-      ctx.fill();
+      panel(ctx, left + i * bw + 2, mid - h / 2, bw - 4, h, 3, gradient);
     }
     ctx.globalAlpha = 1;
     ctx.fillStyle = "rgba(255, 247, 240, 0.9)";
     ctx.fillRect(W / 2 - 1, mid - 96, 2, 192);
-    ctx.beginPath();
-    ctx.arc(W / 2, mid - 96, 5, 0, Math.PI * 2);
-    ctx.fill();
+    disc(ctx, W / 2, mid - 96, 5, "rgba(255, 247, 240, 0.9)");
   });
 }
 
@@ -995,22 +954,25 @@ function recordWithMediaRecorder(
   });
 }
 
-async function ensureFonts(): Promise<void> {
+/** Waits for the app fonts so sample text renders in Inter and JetBrains Mono, not a fallback. */
+export async function ensureFonts(fonts: readonly string[]): Promise<void> {
   if (!("fonts" in document)) return;
-  await Promise.allSettled([
-    document.fonts.load(`400 16px ${UI_FONT}`),
-    document.fonts.load(`600 16px ${UI_FONT}`),
-    document.fonts.load(`500 16px ${MONO_FONT}`),
-  ]);
+  await Promise.allSettled(fonts.map((font) => document.fonts.load(font)));
+}
+
+/** A canvas of `width` × `height` with its 2D context. */
+export function createCanvas(width: number, height: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) throw new Error("Canvas 2D is not available in this browser.");
+  return { canvas, ctx };
 }
 
 export async function createSampleVideoFile(): Promise<File> {
-  await ensureFonts();
-  const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext("2d");
-  if (ctx === null) throw new Error("Canvas 2D is not available in this browser.");
+  await ensureFonts([`400 16px ${UI_FONT}`, `600 16px ${UI_FONT}`, `500 16px ${MONO_FONT}`]);
+  const { canvas, ctx } = createCanvas(W, H);
   const score = synthesizeScore();
   let blob: Blob | null = null;
   try {

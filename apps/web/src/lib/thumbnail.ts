@@ -9,12 +9,6 @@ export const THUMBNAIL_EDGE = 320;
 
 const QUALITY = 0.8;
 
-/** The scale that brings `size` down to `THUMBNAIL_EDGE` on its longest side (never up). */
-export function thumbnailScale(size: { readonly width: number; readonly height: number }): number {
-  const longest = Math.max(size.width, size.height);
-  return longest <= THUMBNAIL_EDGE || longest <= 0 ? 1 : THUMBNAIL_EDGE / longest;
-}
-
 type ThumbnailCanvas = HTMLCanvasElement | OffscreenCanvas;
 
 /** True for an OffscreenCanvas; `typeof` first, since some browsers have no such global. */
@@ -63,10 +57,9 @@ function blobToDataUrl(blob: Blob): Promise<string | null> {
  * browser can't encode WebP. The canvas is read right away, so its sources may close after.
  */
 export async function encodeThumbnailCanvas(canvas: ThumbnailCanvas): Promise<string | null> {
-  const webp = encodeCanvas(canvas, "image/webp");
   // Browsers that can't encode WebP hand back a PNG instead; the matte goes on only then, and
   // only after the pixels for the WebP attempt were read.
-  const blob = await webp;
+  const blob = await encodeCanvas(canvas, "image/webp");
   if (blob !== null && blob.type === "image/webp") return blobToDataUrl(blob);
   const ctx = context2d(canvas);
   if (ctx === null) return null;
@@ -88,7 +81,9 @@ export function encodeThumbnail(
   height: number,
 ): Promise<string | null> {
   if (width <= 0 || height <= 0) return Promise.resolve(null);
-  const scale = thumbnailScale({ width, height });
+  // Brings the longest side down to `THUMBNAIL_EDGE` (never up).
+  const longest = Math.max(width, height);
+  const scale = longest <= THUMBNAIL_EDGE || longest <= 0 ? 1 : THUMBNAIL_EDGE / longest;
   const canvas = createThumbnailCanvas(
     Math.max(1, Math.round(width * scale)),
     Math.max(1, Math.round(height * scale)),

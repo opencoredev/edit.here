@@ -33,9 +33,6 @@ export function usePlayhead(store: PlayheadStore): number {
 
 /** Re-renders only when the derived value changes (e.g. the segment under the playhead). */
 export function usePlayheadSelector<T>(store: PlayheadStore, select: (time: number) => T): T {
-  return useSyncExternalStore(
-    store.subscribe,
-    () => select(store.get()),
-    () => select(store.get()),
-  );
+  const snapshot = () => select(store.get());
+  return useSyncExternalStore(store.subscribe, snapshot, snapshot);
 }

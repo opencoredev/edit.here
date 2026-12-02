@@ -172,14 +172,14 @@ function placeRedactions(pass: RedactionPass, within: NormalizedRect | null): Pl
   return placed;
 }
 
-/** Applies the redactions to the canvas, limited to `within` (view space) when given. */
+/** Applies the redactions at exact quality, limited to `within` (view space) when given. */
 function applyRedactions(
-  ctx: Ctx,
-  canvas: AnyCanvas,
-  pass: RedactionPass,
+  args: Omit<RedactionPass, "drafts"> & { readonly ctx: Ctx; readonly canvas: AnyCanvas },
   within: NormalizedRect | null,
 ): void {
-  for (const placed of placeRedactions(pass, within)) applyRedaction({ ctx, canvas, ...placed });
+  for (const placed of placeRedactions({ ...args, drafts: NO_DRAFTS }, within)) {
+    applyRedaction({ ctx: args.ctx, canvas: args.canvas, ...placed });
+  }
 }
 
 /**
@@ -209,24 +209,14 @@ export function renderImageCanvas(args: {
   ctx.drawImage(args.source, 0, 0, sourceSize.width, sourceSize.height);
   ctx.restore();
 
-  const pass: RedactionPass = {
-    redactions: args.redactions,
-    geometry,
-    layout,
-    sourceSize,
-    drafts: NO_DRAFTS,
-  };
-  applyRedactions(ctx, canvas, pass, null);
+  applyRedactions({ ...args, ctx, canvas }, null);
   if (args.annotations !== undefined && args.annotations.length > 0) {
     drawAnnotations({
+      ...args,
       ctx,
       canvas,
       annotations: args.annotations,
-      geometry,
-      sourceSize,
-      layout,
       layers: args.layers ?? NO_LAYERS,
-      redactions: args.redactions,
     });
   }
   return canvas;
@@ -282,27 +272,11 @@ type RedactedBuffer = {
   holds: RedactedContent | null;
 };
 
-function holdsExactly(buffer: RedactedBuffer, content: RedactedContent): boolean {
-  const { holds } = buffer;
-  return (
-    holds !== null &&
-    holds.source === content.source &&
-    holds.baseKey === content.baseKey &&
-    planRedactionRepaint({ previous: holds.boxes, next: content.boxes }).kind === "none"
-  );
-}
-
 /**
  * Each placed box's footprint on a composition of `layout`, as `createRedactedCanvasCache`
  * records them: equal lists mean equal redacted pixels.
  */
-export function redactionFootprints(args: {
-  redactions: readonly RedactionBox[];
-  geometry: DocGeometry;
-  layout: ImageLayout;
-  sourceSize: ImageSize;
-  drafts: ReadonlySet<string>;
-}): RedactionFootprint[] {
+export function redactionFootprints(args: RedactionPass): RedactionFootprint[] {
   return placeRedactions(args, null).map((p) => redactionFootprint(p, args.layout.content));
 }
 
@@ -313,14 +287,7 @@ export type RedactedCanvasCache = {
    * the last one returned nor the retained one, so the result is a new object whenever its
    * pixels differ from either.
    */
-  readonly render: (args: {
-    source: CanvasImageSource;
-    sourceSize: ImageSize;
-    geometry: DocGeometry;
-    redactions: readonly RedactionBox[];
-    layout: ImageLayout;
-    drafts: ReadonlySet<string>;
-  }) => AnyCanvas;
+  readonly render: (args: RedactionPass & { readonly source: CanvasImageSource }) => AnyCanvas;
   /**
    * Marks the canvas the screen now shows (call it from a layout effect with what the committed
    * render got). Later calls never draw into it, so a render React throws away can't change the
@@ -379,14 +346,7 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
         );
       }
       const size = { width: base.width, height: base.height };
-      const pass: RedactionPass = {
-        redactions: args.redactions,
-        geometry,
-        layout,
-        sourceSize,
-        drafts: args.drafts,
-      };
-      const placed = placeRedactions(pass, null);
+      const placed = placeRedactions(args, null);
       const content: RedactedContent = {
         source: args.source,
         baseKey: key,
@@ -397,7 +357,12 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
         last = base;
         return base;
       }
-      const ready = buffers.find((b) => holdsExactly(b, content));
+      // What it takes to bring a canvas holding `holds` to `content`.
+      const planFrom = (holds: RedactedContent | null): RedactionRepaintPlan =>
+        holds === null || holds.source !== content.source || holds.baseKey !== content.baseKey
+          ? { kind: "full" }
+          : planRedactionRepaint({ previous: holds.boxes, next: content.boxes });
+      const ready = buffers.find((b) => planFrom(b.holds).kind === "none");
       if (ready !== undefined) {
         last = ready.canvas;
         return ready.canvas;
@@ -409,12 +374,7 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
         buffers.push(target);
       }
       const ctx = context2d(target.canvas);
-      const plan: RedactionRepaintPlan =
-        target.holds === null ||
-        target.holds.source !== content.source ||
-        target.holds.baseKey !== content.baseKey
-          ? { kind: "full" }
-          : planRedactionRepaint({ previous: target.holds.boxes, next: content.boxes });
+      const plan = planFrom(target.holds);
       switch (plan.kind) {
         case "none":
           break;
@@ -551,12 +511,7 @@ export function drawAnnotations(args: {
         rect.height,
       );
       ctx.restore();
-      applyRedactions(
-        ctx,
-        args.canvas,
-        { redactions: args.redactions, geometry, layout, sourceSize, drafts: NO_DRAFTS },
-        sourceRectToView(annotation.rect, geometry),
-      );
+      applyRedactions(args, sourceRectToView(annotation.rect, geometry));
       continue;
     }
     const view = annotationToView(annotation, geometry);
@@ -740,21 +695,15 @@ function textInkRect(args: {
  * onto the top-left `size` of `canvas`, only inside `region` when given. What lands inside the
  * region is exactly what a full repaint would put there.
  */
-export function paintComposition(args: {
-  ctx: Ctx;
-  canvas: AnyCanvas;
-  size: ImageSize;
-  under: AnyCanvas;
-  underAt: PixelOffset;
-  region: PixelRect | null;
-  annotations: readonly ImageAnnotation[];
-  geometry: DocGeometry;
-  sourceSize: ImageSize;
-  layout: ImageLayout;
-  layers: LayerSources;
-  redactions: readonly RedactionBox[];
-}): void {
-  const { ctx, canvas, under, underAt } = args;
+export function paintComposition(
+  args: Parameters<typeof drawAnnotations>[0] & {
+    size: ImageSize;
+    under: AnyCanvas;
+    underAt: PixelOffset;
+    region: PixelRect | null;
+  },
+): void {
+  const { ctx, under, underAt } = args;
   const r = args.region ?? { x: 0, y: 0, width: args.size.width, height: args.size.height };
   ctx.save();
   if (args.region !== null) {
@@ -768,18 +717,7 @@ export function paintComposition(args: {
   } else {
     ctx.drawImage(under, underAt.x, underAt.y);
   }
-  if (args.annotations.length > 0) {
-    drawAnnotations({
-      ctx,
-      canvas,
-      annotations: args.annotations,
-      geometry: args.geometry,
-      sourceSize: args.sourceSize,
-      layout: args.layout,
-      layers: args.layers,
-      redactions: args.redactions,
-    });
-  }
+  if (args.annotations.length > 0) drawAnnotations(args);
   ctx.restore();
 }
 
@@ -990,13 +928,9 @@ function renderAtScale(args: {
  * Renders the result at full resolution and encodes it. If the browser refuses a canvas that
  * large (iOS caps canvas area), it retries at the largest size it will allocate.
  */
-export async function exportImageBlob(args: {
-  source: CanvasImageSource;
-  sourceSize: ImageSize;
-  state: ImageDocumentState;
-  layers: LayerSources;
-  format: ImageExportFormat;
-}): Promise<Blob> {
+export async function exportImageBlob(
+  args: Omit<Parameters<typeof renderAtScale>[0], "scale">,
+): Promise<Blob> {
   const { quality } = exportFormatInfo(args.format);
   try {
     return await canvasToBlob(renderAtScale({ ...args, scale: 1 }), args.format, quality);
@@ -1016,13 +950,9 @@ export async function exportImageBlob(args: {
  * a scale that brings its longest side down to about `edge` pixels. Draws synchronously, so it
  * can run while the editor's bitmaps are still open.
  */
-export function renderThumbnailCanvas(args: {
-  source: CanvasImageSource;
-  sourceSize: ImageSize;
-  state: ImageDocumentState;
-  layers: LayerSources;
-  edge: number;
-}): AnyCanvas {
+export function renderThumbnailCanvas(
+  args: Omit<Parameters<typeof renderAtScale>[0], "scale" | "format"> & { edge: number },
+): AnyCanvas {
   const full = layoutForState({ sourceSize: args.sourceSize, state: args.state });
   const longest = Math.max(full.output.width, full.output.height);
   const scale = longest > args.edge ? args.edge / longest : 1;

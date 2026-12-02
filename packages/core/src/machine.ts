@@ -202,9 +202,6 @@ export const editorMachine = setup({
   },
 });
 
-export type EditorMachine = typeof editorMachine;
-export type EditorStateValue = "idle" | "detecting" | "editing" | "exporting" | "error";
-
 /**
  * Starts the editor machine inside an Effect scope through `@xstate/effect`. The actor stops
  * when the surrounding scope closes. The browser shell can instead use XState's `createActor`.

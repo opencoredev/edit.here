@@ -80,8 +80,7 @@ export function useImageSource(file: File): ImageSourceState {
     takeDecode(file, controller.signal).then(
       (image) => {
         if (controller.signal.aborted) {
-          image.full.close();
-          if (image.preview !== image.full) image.preview.close();
+          closeDecodedImage(image);
           return;
         }
         decoded = image;
@@ -100,10 +99,7 @@ export function useImageSource(file: File): ImageSourceState {
     );
     return () => {
       controller.abort();
-      if (decoded !== null) {
-        decoded.full.close();
-        if (decoded.preview !== decoded.full) decoded.preview.close();
-      }
+      if (decoded !== null) closeDecodedImage(decoded);
     };
   }, [file]);
   return state;

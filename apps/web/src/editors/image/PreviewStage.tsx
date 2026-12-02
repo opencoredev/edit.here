@@ -404,18 +404,12 @@ export function PreviewStage({
     };
     switch (change.kind) {
       case "same":
-        return {
-          ...shared,
-          under: committedImage.canvas,
-          fonts: committedImage.fonts,
-          extras: NO_ANNOTATIONS,
-        };
       case "appended":
         return {
           ...shared,
           under: committedImage.canvas,
           fonts: committedImage.fonts,
-          extras: annotations.slice(change.index),
+          extras: change.kind === "same" ? NO_ANNOTATIONS : annotations.slice(change.index),
         };
       case "replaced":
         return underReplaced === null
@@ -541,6 +535,10 @@ export function PreviewStage({
     willChange: dragging ? "transform" : undefined,
     "--stage-zoom": viewport.zoom,
   };
+  const contentBox = {
+    ...placeRect(layout.content, layout.output),
+    borderRadius: layout.radius * k,
+  };
   // A drafting dot grid behind the canvas that pans and zooms with it.
   const spacing = dotGridSpacing(viewport.zoom);
   const gridStyle: CSSProperties = {
@@ -563,13 +561,7 @@ export function PreviewStage({
             style={backgroundStyle(background)}
           >
             <FrameShadowShapes layout={layout} k={k} />
-            <div
-              className="absolute overflow-hidden"
-              style={{
-                ...placeRect(layout.content, layout.output),
-                borderRadius: layout.radius * k,
-              }}
-            >
+            <div className="absolute overflow-hidden" style={contentBox}>
               <canvas ref={canvasRef} role="img" aria-label={label} className="block size-full" />
             </div>
             {layout.hairline > 0 ? (
@@ -577,8 +569,7 @@ export function PreviewStage({
                 aria-hidden="true"
                 className="pointer-events-none absolute"
                 style={{
-                  ...placeRect(layout.content, layout.output),
-                  borderRadius: layout.radius * k,
+                  ...contentBox,
                   boxShadow: `inset 0 0 0 ${layout.hairline * k}px ${HAIRLINE_COLOR}`,
                 }}
               />
@@ -657,20 +648,13 @@ const ZoomStepButton = memo(function ZoomStepButton({
   platform: Platform;
   controller: StageViewportController;
 }) {
-  return direction === "in" ? (
+  const zoomIn = direction === "in";
+  return (
     <HintButton
-      label="Zoom in"
-      icon={<Icon icon={PlusSignIcon} className="size-4" />}
-      onClick={controller.zoomIn}
-      combo="="
-      platform={platform}
-    />
-  ) : (
-    <HintButton
-      label="Zoom out"
-      icon={<Icon icon={MinusSignIcon} className="size-4" />}
-      onClick={controller.zoomOut}
-      combo="-"
+      label={zoomIn ? "Zoom in" : "Zoom out"}
+      icon={<Icon icon={zoomIn ? PlusSignIcon : MinusSignIcon} className="size-4" />}
+      onClick={zoomIn ? controller.zoomIn : controller.zoomOut}
+      combo={zoomIn ? "=" : "-"}
       platform={platform}
     />
   );

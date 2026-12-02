@@ -111,8 +111,7 @@ export function useStageViewport({
   const touches = useRef(new Map<number, { clientX: number; clientY: number }>());
 
   const apply = useCallback((next: (current: Viewport) => Viewport) => {
-    const { viewport: current, content: c, stage: s, maxZoom: m } = live.current;
-    const clamped = clampViewport({ viewport: next(current), content: c, stage: s, maxZoom: m });
+    const clamped = clampViewport({ ...live.current, viewport: next(live.current.viewport) });
     live.current = { ...live.current, viewport: clamped };
     setRaw(clamped);
   }, []);
@@ -210,16 +209,13 @@ export function useStageViewport({
       event.preventDefault();
       release();
     };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("keyup", onKeyUp, true);
-    window.addEventListener("blur", release);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("keyup", onKeyUp, true);
-      window.removeEventListener("blur", release);
-    };
+    const listening = new AbortController();
+    const { signal } = listening;
+    window.addEventListener("pointerdown", onPointerDown, { capture: true, signal });
+    window.addEventListener("keydown", onKeyDown, { capture: true, signal });
+    window.addEventListener("keyup", onKeyUp, { capture: true, signal });
+    window.addEventListener("blur", release, { signal });
+    return () => listening.abort();
   }, []);
 
   // Wheel and Safari's trackpad gesture events need non-passive listeners to stop page zoom.
@@ -269,16 +265,13 @@ export function useStageViewport({
       event.preventDefault();
       gestureStart = null;
     };
-    root.addEventListener("wheel", onWheel, { passive: false });
-    root.addEventListener("gesturestart", onGestureStart);
-    root.addEventListener("gesturechange", onGestureChange);
-    root.addEventListener("gestureend", onGestureEnd);
-    return () => {
-      root.removeEventListener("wheel", onWheel);
-      root.removeEventListener("gesturestart", onGestureStart);
-      root.removeEventListener("gesturechange", onGestureChange);
-      root.removeEventListener("gestureend", onGestureEnd);
-    };
+    const listening = new AbortController();
+    const { signal } = listening;
+    root.addEventListener("wheel", onWheel, { passive: false, signal });
+    root.addEventListener("gesturestart", onGestureStart, { signal });
+    root.addEventListener("gesturechange", onGestureChange, { signal });
+    root.addEventListener("gestureend", onGestureEnd, { signal });
+    return () => listening.abort();
   }, [rootRef, apply, zoomBy, toAnchor]);
 
   const touchPair = (ids: readonly [number, number]): [ViewPoint, ViewPoint] | null => {
@@ -294,9 +287,7 @@ export function useStageViewport({
       if (touches.current.size === 1 && dragRef.current === null) return;
       event.stopPropagation();
       event.preventDefault();
-      const ids = [...touches.current.keys()];
-      const first = ids[0];
-      const second = ids[1];
+      const [first, second] = touches.current.keys();
       if (touches.current.size !== 2 || first === undefined || second === undefined) return;
       // Taking capture of the first finger cancels the stroke the tool overlay began with it.
       const root = rootRef.current;

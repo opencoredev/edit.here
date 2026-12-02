@@ -10,7 +10,7 @@
  * Redactions live in source space so they stay on the same pixels when the crop, rotation or
  * flip change.
  */
-import { clamp, clampNormalizedRect, MIN_RECT_SIZE } from "../operations";
+import { clamp, clampNormalizedRect, CW_TURN, MIN_RECT_SIZE } from "../operations";
 import type { ImageRotation, NormalizedRect } from "../types";
 
 export type ImageSize = {
@@ -27,8 +27,6 @@ export type ImageGeometry = ImageOrientation & {
   /** Crop in oriented space. */
   readonly crop: NormalizedRect;
 };
-
-export const IDENTITY_ORIENTATION: ImageOrientation = { rotation: 0, flipX: false };
 
 export function orientedSize(size: ImageSize, rotation: ImageRotation): ImageSize {
   return rotation === 90 || rotation === 270 ? { width: size.height, height: size.width } : size;
@@ -49,22 +47,13 @@ function rotateRectBy(rect: NormalizedRect, rotation: ImageRotation): Normalized
   return out;
 }
 
-function inverseRotation(rotation: ImageRotation): ImageRotation {
-  switch (rotation) {
-    case 0:
-      return 0;
-    case 90:
-      return 270;
-    case 180:
-      return 180;
-    case 270:
-      return 90;
-    default: {
-      const _exhaustive: never = rotation;
-      return _exhaustive;
-    }
-  }
-}
+/** The turn that undoes each turn. */
+export const INVERSE_TURN: Record<ImageRotation, ImageRotation> = {
+  0: 0,
+  90: 270,
+  180: 180,
+  270: 90,
+};
 
 /** Source space → oriented space. */
 export function orientRect(rect: NormalizedRect, orientation: ImageOrientation): NormalizedRect {
@@ -74,7 +63,7 @@ export function orientRect(rect: NormalizedRect, orientation: ImageOrientation):
 
 /** Oriented space → source space. */
 export function unorientRect(rect: NormalizedRect, orientation: ImageOrientation): NormalizedRect {
-  const unrotated = rotateRectBy(rect, inverseRotation(orientation.rotation));
+  const unrotated = rotateRectBy(rect, INVERSE_TURN[orientation.rotation]);
   return orientation.flipX ? mirrorRectX(unrotated) : unrotated;
 }
 
@@ -126,8 +115,7 @@ export function intersectRects(a: NormalizedRect, b: NormalizedRect): Normalized
 
 /** Turns the image 90° clockwise as the user sees it; the crop turns with it. */
 export function rotateGeometryCw<T extends ImageGeometry>(geometry: T): T {
-  const next: Record<ImageRotation, ImageRotation> = { 0: 90, 90: 180, 180: 270, 270: 0 };
-  return { ...geometry, rotation: next[geometry.rotation], crop: rotateRectCw(geometry.crop) };
+  return { ...geometry, rotation: CW_TURN[geometry.rotation], crop: rotateRectCw(geometry.crop) };
 }
 
 /**
@@ -138,7 +126,7 @@ export function flipGeometryX<T extends ImageGeometry>(geometry: T): T {
   return {
     ...geometry,
     flipX: !geometry.flipX,
-    rotation: inverseRotation(geometry.rotation),
+    rotation: INVERSE_TURN[geometry.rotation],
     crop: mirrorRectX(geometry.crop),
   };
 }
@@ -290,26 +278,16 @@ export function cropToCenter(crop: NormalizedRect): {
   };
 }
 
-export function cropFromCenter(value: {
-  readonly center: { readonly x: number; readonly y: number };
-  readonly size: { readonly width: number; readonly height: number };
-}): NormalizedRect {
+export function cropFromCenter(value: ReturnType<typeof cropToCenter>): NormalizedRect {
   const width = Math.min(1, value.size.width);
   const height = Math.min(1, value.size.height);
-  const rect = {
-    x: value.center.x - width / 2,
-    y: value.center.y - height / 2,
-    width,
-    height,
-  };
   // Snap float dust so a full crop reads as exactly full.
-  const snapped = {
-    x: snap(rect.x),
-    y: snap(rect.y),
-    width: snap(rect.width),
-    height: snap(rect.height),
-  };
-  return clampNormalizedRect(snapped);
+  return clampNormalizedRect({
+    x: snap(value.center.x - width / 2),
+    y: snap(value.center.y - height / 2),
+    width: snap(width),
+    height: snap(height),
+  });
 }
 
 function snap(value: number): number {

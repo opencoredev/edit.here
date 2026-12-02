@@ -78,15 +78,20 @@ const TOOLS = [
 const DISPLAY_MODES = ["browser", "standalone"] as const;
 const NETWORK_STATES = ["online", "offline"] as const;
 
-/** Error names that are sent as is. Any other name (a custom class, a library's) becomes "Error". */
-export const SAFE_ERROR_NAMES = [
-  "Error",
+/** Standard JavaScript errors with nothing more specific to say. */
+const RUNTIME_ERROR_NAMES = [
   "TypeError",
   "RangeError",
   "SyntaxError",
   "ReferenceError",
   "URIError",
   "EvalError",
+] as const;
+
+/** Error names that are sent as is. Any other name (a custom class, a library's) becomes "Error". */
+export const SAFE_ERROR_NAMES = [
+  "Error",
+  ...RUNTIME_ERROR_NAMES,
   "DOMException",
   "AbortError",
   "QuotaExceededError",
@@ -145,16 +150,14 @@ export function normalizeExportFormat(id: unknown): ExportFormat | undefined {
   return typeof id === "string" ? EXPORT_FORMAT_IDS.get(id) : undefined;
 }
 
-const exportFormat: Field<ExportFormat> = (value) => normalizeExportFormat(value);
-
 /**
  * Every event and the only properties it may carry. `trackEvent` builds a fresh object from these
  * keys alone and drops the event if any value fails its check, so extra properties never pass.
  */
 const EVENT_SCHEMA = {
   editor_opened: { kind: oneOf(MEDIA_KINDS), source: oneOf(OPEN_SOURCES) },
-  export_completed: { kind: oneOf(MEDIA_KINDS), format: exportFormat },
-  export_failed: { kind: oneOf(MEDIA_KINDS), format: exportFormat },
+  export_completed: { kind: oneOf(MEDIA_KINDS), format: normalizeExportFormat },
+  export_failed: { kind: oneOf(MEDIA_KINDS), format: normalizeExportFormat },
   image_copied: { kind: oneOf(MEDIA_KINDS) },
   tool_used: { kind: oneOf(MEDIA_KINDS), tool: oneOf(TOOLS) },
   app_started: { display: oneOf(DISPLAY_MODES), network: oneOf(NETWORK_STATES) },
@@ -184,7 +187,6 @@ export type OpenSource = (typeof OPEN_SOURCES)[number];
 export type StarPromptPlacement = (typeof PLACEMENTS)[number];
 export type ErrorSource = (typeof ERROR_SOURCES)[number];
 export type ErrorContext = { readonly source: ErrorSource };
-export type ToolName = (typeof TOOLS)[number];
 
 /** Events sent at most once per page load and set of properties (a tool picked again is not new). */
 const ONCE_PER_PAGE: ReadonlySet<AnalyticsEventName> = new Set(["tool_used", "app_started"]);
@@ -288,16 +290,6 @@ const ERROR_RULES: readonly {
   },
 ];
 
-/** Standard JavaScript errors with nothing more specific to say. */
-const RUNTIME_ERROR_NAMES: ReadonlySet<string> = new Set([
-  "TypeError",
-  "RangeError",
-  "ReferenceError",
-  "SyntaxError",
-  "URIError",
-  "EvalError",
-]);
-
 /**
  * The code for anything thrown. Reads the error's name and message to choose, and returns only
  * one of ERROR_CODES; an export failure nothing else explains counts as encode_failed.
@@ -309,32 +301,13 @@ export function classifyError(error: unknown, source: ErrorSource = "app"): Erro
   // A recognized name is more certain than a phrase in the message, so names go first.
   for (const rule of ERROR_RULES) if (rule.names?.includes(name) === true) return rule.code;
   for (const rule of ERROR_RULES) if (rule.message?.test(message) === true) return rule.code;
-  if (RUNTIME_ERROR_NAMES.has(name)) return "runtime_error";
+  if (RUNTIME_ERROR_NAMES.some((runtime) => runtime === name)) return "runtime_error";
   return source === "export" ? "encode_failed" : "unknown";
 }
 
 /** The name if it is a standard one, else "Error". */
 export function safeErrorName(name: unknown): SafeErrorName {
   return SAFE_ERROR_NAMES.find((allowed) => allowed === name) ?? "Error";
-}
-
-/** The js_error properties for anything thrown. */
-export function errorProperties(
-  error: unknown,
-  context: ErrorContext,
-): AnalyticsEvents["js_error"] {
-  if (error instanceof Error) {
-    return {
-      source: context.source,
-      name: safeErrorName(error.name),
-      code: classifyError(error, context.source),
-    };
-  }
-  return {
-    source: context.source,
-    name: "Error",
-    code: classifyError(error, context.source),
-  };
 }
 
 // --- browser surface ----------------------------------------------------------------------
@@ -431,29 +404,20 @@ function browserView(env: AnalyticsEnv<ScriptLike>): BrowserView {
   };
 }
 
-/** `window.databuddy.track`, once databuddy.js has defined it. */
-function databuddyTrack(win: AnalyticsWindow) {
+/** `window.databuddy[name]`, once databuddy.js has defined it. */
+function trackerMethod(win: AnalyticsWindow, name: "track" | "getTrackingIds") {
   const tracker = win.databuddy;
   if (typeof tracker !== "object" || tracker === null) return undefined;
-  const method: unknown = Reflect.get(tracker, "track");
+  const method: unknown = Reflect.get(tracker, name);
   return typeof method === "function"
-    ? (name: string, properties: Record<string, string>): unknown =>
-        Reflect.apply(method, tracker, [name, properties])
+    ? (...args: unknown[]): unknown => Reflect.apply(method, tracker, args)
     : undefined;
 }
 
 /** `window.databuddy.getTrackingIds()`, so an error row joins the visitor's session. */
-function trackingIds(win: AnalyticsWindow): {
-  readonly anonId: string | null;
-  readonly sessionId: string | null;
-} {
-  const tracker = win.databuddy;
-  const none = { anonId: null, sessionId: null };
-  if (typeof tracker !== "object" || tracker === null) return none;
-  const method: unknown = Reflect.get(tracker, "getTrackingIds");
-  if (typeof method !== "function") return none;
-  const ids: unknown = Reflect.apply(method, tracker, []);
-  if (typeof ids !== "object" || ids === null) return none;
+function trackingIds(win: AnalyticsWindow): Parameters<typeof errorSpan>[1] {
+  const ids: unknown = trackerMethod(win, "getTrackingIds")?.();
+  if (typeof ids !== "object" || ids === null) return { anonId: null, sessionId: null };
   const anonId: unknown = Reflect.get(ids, "anonId");
   const sessionId: unknown = Reflect.get(ids, "sessionId");
   return {
@@ -539,7 +503,7 @@ export function createAnalytics<E extends ScriptLike>(env: AnalyticsEnv<E>): Ana
 
     /** Runs `run` now if databuddy.js is ready, else once it loads. */
     const whenReady = (run: () => void) => {
-      if (databuddyTrack(win) !== undefined) {
+      if (trackerMethod(win, "track") !== undefined) {
         flush();
         run();
         return;
@@ -556,7 +520,7 @@ export function createAnalytics<E extends ScriptLike>(env: AnalyticsEnv<E>): Ana
         if (sentOnce.has(key)) return;
         sentOnce.add(key);
       }
-      whenReady(() => databuddyTrack(win)?.(name, picked));
+      whenReady(() => trackerMethod(win, "track")?.(name, picked));
     };
 
     /** Also files the error in Databuddy's error tracking, as a row built only from the codes. */
@@ -574,7 +538,11 @@ export function createAnalytics<E extends ScriptLike>(env: AnalyticsEnv<E>): Ana
     const report = (error: unknown, context: ErrorContext = { source: "app" }) => {
       try {
         if (reported.size >= MAX_ERRORS_PER_PAGE) return;
-        const properties = errorProperties(error, context);
+        const properties: AnalyticsEvents["js_error"] = {
+          source: context.source,
+          name: safeErrorName(error instanceof Error ? error.name : undefined),
+          code: classifyError(error, context.source),
+        };
         const key = `${properties.source}|${properties.name}|${properties.code}`;
         if (reported.has(key)) return;
         reported.add(key);
@@ -586,28 +554,26 @@ export function createAnalytics<E extends ScriptLike>(env: AnalyticsEnv<E>): Ana
     };
 
     // databuddy.js's own error capture is off (see top of file); report sanitized copies instead.
-    win.addEventListener("error", (event) => {
-      try {
-        if (typeof event !== "object" || event === null) return;
-        const error: unknown = Reflect.get(event, "error");
-        const message: unknown = Reflect.get(event, "message");
-        // Failed <script>/<img> loads fire `error` too, with no message; they are not app errors.
-        if (error == null && typeof message !== "string") return;
-        if (isNoise(error, message)) return;
-        report(error ?? message, { source: "window" });
-      } catch {
-        // Never let reporting throw from a global handler.
-      }
+    const listen = (type: "error" | "unhandledrejection", handle: (event: object) => void) =>
+      win.addEventListener(type, (event) => {
+        try {
+          if (typeof event === "object" && event !== null) handle(event);
+        } catch {
+          // Never let reporting throw from a global handler.
+        }
+      });
+    listen("error", (event) => {
+      const error: unknown = Reflect.get(event, "error");
+      const message: unknown = Reflect.get(event, "message");
+      // Failed <script>/<img> loads fire `error` too, with no message; they are not app errors.
+      if (error == null && typeof message !== "string") return;
+      if (isNoise(error, message)) return;
+      report(error ?? message, { source: "window" });
     });
-    win.addEventListener("unhandledrejection", (event) => {
-      try {
-        if (typeof event !== "object" || event === null) return;
-        const reason: unknown = Reflect.get(event, "reason");
-        if (isNoise(reason, undefined)) return;
-        report(reason, { source: "promise" });
-      } catch {
-        // Never let reporting throw from a global handler.
-      }
+    listen("unhandledrejection", (event) => {
+      const reason: unknown = Reflect.get(event, "reason");
+      if (isNoise(reason, undefined)) return;
+      report(reason, { source: "promise" });
     });
 
     return {
@@ -633,43 +599,39 @@ export function createAnalytics<E extends ScriptLike>(env: AnalyticsEnv<E>): Ana
 
 // --- the app's instance -------------------------------------------------------------------
 
-/** Databuddy's client id, inlined at build time; "" on every build but production's. */
-const CLIENT_ID: string = import.meta.env.VITE_DATABUDDY_CLIENT_ID?.trim() ?? "";
+/** Databuddy's client id, inlined at build time, also used for flag evaluation; "" on every build but production's. */
+export const DATABUDDY_CLIENT_ID: string = import.meta.env.VITE_DATABUDDY_CLIENT_ID?.trim() ?? "";
 
 let instance: Analytics = DISABLED;
 let started = false;
 
-/** Whether this runs in a browser page (not SSR, a worker or Node). */
-function hasBrowserGlobals(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof document !== "undefined" &&
-    typeof navigator !== "undefined"
-  );
-}
-
-/** Starts analytics for this page. Call once, before rendering; later calls change nothing. */
+/**
+ * Starts analytics for this page. Call once, before rendering; later calls change nothing. With
+ * no `env`, it needs a browser page (not SSR, a worker or Node).
+ */
 export function initAnalytics<E extends ScriptLike>(env?: AnalyticsEnv<E>): Analytics {
   if (started) return instance;
-  if (env === undefined) {
-    if (!hasBrowserGlobals()) return DISABLED;
-    started = true;
-    instance = createAnalytics<HTMLScriptElement>({
-      clientId: CLIENT_ID,
-      production: import.meta.env.PROD,
-      window,
-      navigator,
-      document,
-    });
-    return instance;
+  if (
+    env === undefined &&
+    (typeof window === "undefined" ||
+      typeof document === "undefined" ||
+      typeof navigator === "undefined")
+  ) {
+    return DISABLED;
   }
   started = true;
-  instance = createAnalytics(env);
+  instance =
+    env === undefined
+      ? createAnalytics<HTMLScriptElement>({
+          clientId: DATABUDDY_CLIENT_ID,
+          production: import.meta.env.PROD,
+          window,
+          navigator,
+          document,
+        })
+      : createAnalytics(env);
   return instance;
 }
-
-/** Databuddy's client id for flag evaluation; "" off production. */
-export const DATABUDDY_CLIENT_ID = CLIENT_ID;
 
 /** Whether this page loaded databuddy.js; flags are only evaluated then. */
 export function analyticsEnabled(): boolean {

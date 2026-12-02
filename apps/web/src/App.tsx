@@ -2,7 +2,6 @@ import {
   FILE_INPUT_ACCEPT,
   matchKeybind,
   type ColorMode,
-  type LoadedMediaMeta,
   type MediaKind,
   type ToastTone,
 } from "@edit-here/core";
@@ -10,6 +9,7 @@ import { domAnimation, LazyMotion } from "motion/react";
 import {
   lazy,
   Suspense,
+  type ComponentType,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -82,12 +82,14 @@ const SAMPLE_FACTORIES: Record<MediaKind, () => Promise<File>> = {
 };
 
 // Each editor is its own chunk so a visitor only downloads the one they open.
-const ImageEditor = lazy(() =>
-  import("./editors/image/ImageEditor").then((m) => ({ default: m.ImageEditor })),
-);
-const VideoEditor = lazy(() =>
-  import("./editors/video/VideoEditor").then((m) => ({ default: m.VideoEditor })),
-);
+const EDITORS: Record<MediaKind, ComponentType<EditorCommonProps>> = {
+  image: lazy(() =>
+    import("./editors/image/ImageEditor").then((m) => ({ default: m.ImageEditor })),
+  ),
+  video: lazy(() =>
+    import("./editors/video/VideoEditor").then((m) => ({ default: m.VideoEditor })),
+  ),
+};
 
 function EditorLoading() {
   return (
@@ -102,16 +104,8 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 function EditorSlot(props: EditorCommonProps) {
-  switch (props.meta.kind) {
-    case "image":
-      return <ImageEditor {...props} />;
-    case "video":
-      return <VideoEditor {...props} />;
-    default: {
-      const _exhaustive: never = props.meta.kind;
-      return _exhaustive;
-    }
-  }
+  const Editor = EDITORS[props.meta.kind];
+  return <Editor {...props} />;
 }
 
 /** Actions are tagged with the session that registered them so a stale editor can't leak in. */
@@ -204,18 +198,6 @@ export function App() {
       dismissStar();
     },
     [dismissStar],
-  );
-  const onStarShown = useCallback(
-    (placement: StarPromptPlacement) => trackEvent("star_prompt_shown", { placement }),
-    [],
-  );
-  const onStarClicked = useCallback(
-    (placement: StarPromptPlacement) => answerStar("star_prompt_clicked", placement),
-    [answerStar],
-  );
-  const onStarDismissed = useCallback(
-    (placement: StarPromptPlacement) => answerStar("star_prompt_dismissed", placement),
-    [answerStar],
   );
 
   // Starred, dismissed, or cleared in another tab: hide it here too.
@@ -556,27 +538,22 @@ export function App() {
 
   // --- global keyboard, paste and drag ------------------------------------------------------
   // Listeners read the latest values through a ref so they subscribe once.
-  const latest = useRef({
+  const listenerState = {
     actions,
-    keybindsOpen,
+    sheetOpen: keybindsOpen,
     kind: session?.kind ?? null,
-    runExport,
-    runCopy,
-  });
+    exportNow: runExport,
+    copyNow: runCopy,
+  };
+  const latest = useRef(listenerState);
   useLayoutEffect(() => {
-    latest.current = { actions, keybindsOpen, kind: session?.kind ?? null, runExport, runCopy };
+    latest.current = listenerState;
   });
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || isEditableTarget(event.target)) return;
-      const {
-        actions: current,
-        keybindsOpen: sheetOpen,
-        kind,
-        runExport: exportNow,
-        runCopy: copyNow,
-      } = latest.current;
+      const { actions: current, sheetOpen, kind, exportNow, copyNow } = latest.current;
       const action = matchKeybind(event, kind);
       switch (action) {
         case "global.help":
@@ -587,15 +564,13 @@ export function App() {
           // The dialog closes itself on Escape; editors handle deselection.
           return;
         case "global.undo":
-          if (sheetOpen || current.undo === undefined) return;
+        case "global.redo": {
+          const step = action === "global.undo" ? current.undo : current.redo;
+          if (sheetOpen || step === undefined) return;
           event.preventDefault();
-          current.undo();
+          step();
           return;
-        case "global.redo":
-          if (sheetOpen || current.redo === undefined) return;
-          event.preventDefault();
-          current.redo();
-          return;
+        }
         case "global.export":
           if (sheetOpen || current.exportFile === undefined) return;
           event.preventDefault();
@@ -635,46 +610,35 @@ export function App() {
       openFiles(pasted);
     };
 
-    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") === true;
-    const onDragEnter = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+    /** Drag handlers act only on drags that carry files. */
+    const withFiles = (handle: (event: DragEvent) => void) => (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files") === true) handle(event);
+    };
+    const onDragEnter = withFiles((event) => {
       event.preventDefault();
       setDragDepth((depth) => depth + 1);
-    };
-    const onDragOver = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
-      event.preventDefault();
-    };
-    const onDragLeave = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
-      setDragDepth((depth) => Math.max(0, depth - 1));
-    };
-    const onDrop = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+    });
+    const onDragOver = withFiles((event) => event.preventDefault());
+    const onDragLeave = withFiles(() => setDragDepth((depth) => Math.max(0, depth - 1)));
+    const onDrop = withFiles((event) => {
       event.preventDefault();
       setDragDepth(0);
       openFiles(Array.from(event.dataTransfer?.files ?? []));
-    };
+    });
 
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("paste", onPaste);
-    window.addEventListener("dragenter", onDragEnter);
-    window.addEventListener("dragover", onDragOver);
-    window.addEventListener("dragleave", onDragLeave);
-    window.addEventListener("drop", onDrop);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("paste", onPaste);
-      window.removeEventListener("dragenter", onDragEnter);
-      window.removeEventListener("dragover", onDragOver);
-      window.removeEventListener("dragleave", onDragLeave);
-      window.removeEventListener("drop", onDrop);
-    };
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener("keydown", onKeyDown, { signal });
+    window.addEventListener("paste", onPaste, { signal });
+    window.addEventListener("dragenter", onDragEnter, { signal });
+    window.addEventListener("dragover", onDragOver, { signal });
+    window.addEventListener("dragleave", onDragLeave, { signal });
+    window.addEventListener("drop", onDrop, { signal });
+    return () => listeners.abort();
   }, [openFiles, send]);
 
-  const meta: LoadedMediaMeta | null = session;
-  const restoring = meta !== null && restore !== null && restore.sessionId === meta.id;
-  const showHome = boot === "ready" && (meta === null || sessionFile === undefined);
+  const restoring = session !== null && restore !== null && restore.sessionId === session.id;
+  const showHome = boot === "ready" && (session === null || sessionFile === undefined);
 
   // Home lists what is saved each time it shows, after any save the closed editor queued.
   useEffect(() => {
@@ -698,7 +662,7 @@ export function App() {
         <Tooltip.Provider delay={350}>
           <div className="app-root" data-state={String(snapshot.value)}>
             <ShellHeader
-              meta={meta}
+              meta={session}
               actions={actions}
               exporting={exporting}
               copied={copied}
@@ -717,21 +681,21 @@ export function App() {
             {starMounted ? (
               <StarPromptHost
                 active={starEligible && boot === "ready"}
-                kind={meta?.kind ?? null}
-                onShown={onStarShown}
-                onStar={onStarClicked}
-                onDismiss={onStarDismissed}
+                kind={session?.kind ?? null}
+                onShown={(placement) => trackEvent("star_prompt_shown", { placement })}
+                onStar={(placement) => answerStar("star_prompt_clicked", placement)}
+                onDismiss={(placement) => answerStar("star_prompt_dismissed", placement)}
               />
             ) : null}
 
             <main className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
-              {meta !== null && sessionFile !== undefined ? (
+              {session !== null && sessionFile !== undefined ? (
                 <div className="flex min-h-0 flex-1 flex-col">
-                  <EditorErrorBoundary key={meta.id} onClose={closeFile}>
+                  <EditorErrorBoundary key={session.id} onClose={closeFile}>
                     <Suspense fallback={<EditorLoading />}>
                       <EditorSlot
                         file={sessionFile}
-                        meta={meta}
+                        meta={session}
                         onStatus={onStatus}
                         onRegisterActions={onRegisterActions}
                         onReplaceFile={openFile}
@@ -768,14 +732,14 @@ export function App() {
 
             <KeybindsDialog
               open={keybindsOpen}
-              activeKind={meta?.kind ?? null}
+              activeKind={session?.kind ?? null}
               platform={platform}
               onOpenChange={(open) => send({ type: open ? "keybinds.open" : "keybinds.close" })}
             />
             <ToastBar toast={toast} onDismiss={(id) => send({ type: "toast.dismiss", id })} />
             <DropOverlay
               visible={dragDepth > 0}
-              hasSession={meta !== null}
+              hasSession={session !== null}
               canAppend={actions.appendFiles !== undefined}
               appendLabel={actions.appendLabel ?? "Add to file"}
               appendDetail={actions.appendDetail ?? "Keep editing this file"}

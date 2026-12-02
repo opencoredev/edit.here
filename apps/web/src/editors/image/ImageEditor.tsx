@@ -49,6 +49,7 @@ import {
   type ImageHistory,
   type ImageLayer,
   type ImageTool,
+  type KeybindAction,
   type RedactionStyle,
 } from "@edit-here/core";
 import { AlertCircleIcon } from "@hugeicons/core-free-icons";
@@ -71,7 +72,7 @@ import { randomId } from "../../lib/new-id";
 import { detectPlatform, isEditableTarget } from "../../lib/platform";
 import { usePersist } from "../../lib/use-persist";
 import type { EditorCommonProps, ExportedFile } from "../types";
-import { aspectFits, turnAspect, type AspectPreset } from "./aspect";
+import { aspectFits, TURNED_ASPECT, type AspectPreset } from "./aspect";
 import { CropStage } from "./CropStage";
 import { EditorFrame } from "../../components/EditorFrame";
 import { AnnotationOverlay } from "./AnnotationOverlay";
@@ -81,6 +82,7 @@ import {
   ImageOptions,
   ImageToolBar,
   imageOptionsLabel,
+  toolForAction,
   type CropTargetOption,
 } from "./ImageDock";
 import { PreviewStage } from "./PreviewStage";
@@ -342,7 +344,7 @@ function ImageWorkspace({
 
   const rotate = useCallback(() => {
     update(rotateGeometryCw);
-    setAspect(turnAspect);
+    setAspect((current) => TURNED_ASPECT[current]);
   }, [update]);
   const flip = useCallback(() => update(flipGeometryX), [update]);
   const reset = useCallback(() => {
@@ -682,7 +684,7 @@ function ImageWorkspace({
   // --- keyboard -----------------------------------------------------------------------------
   // Enter finishes the crop; `finishCrop` is defined with the crop target below.
   const finishCropRef = useRef<() => void>(() => undefined);
-  const keyHandlers = useRef({
+  const handlers = {
     setTool,
     rotate,
     flip,
@@ -696,23 +698,10 @@ function ImageWorkspace({
     selectRedaction,
     selectAnnotation,
     present,
-  });
+  };
+  const keyHandlers = useRef(handlers);
   useLayoutEffect(() => {
-    keyHandlers.current = {
-      setTool,
-      rotate,
-      flip,
-      reset,
-      toggleTransparent,
-      deleteSelected,
-      duplicateSelected,
-      bringForward,
-      sendBackward,
-      nudge,
-      selectRedaction,
-      selectAnnotation,
-      present,
-    };
+    keyHandlers.current = handlers;
   });
 
   useEffect(() => {
@@ -739,100 +728,46 @@ function ImageWorkspace({
         return;
       }
       const action = matchKeybind(event, "image");
+      if (action === null) return;
+      const tool = toolForAction(action);
+      if (tool !== undefined) {
+        event.preventDefault();
+        h.setTool(tool);
+        return;
+      }
+      const command: Partial<Record<KeybindAction, () => void>> = {
+        "image.transparent": h.toggleTransparent,
+        "image.rotate": h.rotate,
+        "image.flip": h.flip,
+        "image.reset": h.reset,
+        "image.zoomIn": () => viewportRef.current?.zoomIn(),
+        "image.zoomOut": () => viewportRef.current?.zoomOut(),
+        "image.zoomReset": () => viewportRef.current?.fit(),
+        "image.zoomActual": () => viewportRef.current?.actual(),
+      };
+      const onSelection: Partial<Record<KeybindAction, () => void>> = {
+        "image.duplicate": h.duplicateSelected,
+        "image.bringForward": h.bringForward,
+        "image.sendBackward": h.sendBackward,
+      };
+      const run = command[action] ?? onSelection[action];
+      if (run !== undefined) {
+        if (action in onSelection && selectedAnnotation(h.present) === null) return;
+        event.preventDefault();
+        run();
+        return;
+      }
       switch (action) {
-        case "image.select":
-          event.preventDefault();
-          h.setTool("select");
-          return;
-        case "image.pen":
-          event.preventDefault();
-          h.setTool("pen");
-          return;
-        case "image.highlighter":
-          event.preventDefault();
-          h.setTool("highlighter");
-          return;
-        case "image.arrow":
-          event.preventDefault();
-          h.setTool("arrow");
-          return;
-        case "image.rectangle":
-          event.preventDefault();
-          h.setTool("rectangle");
-          return;
-        case "image.text":
-          event.preventDefault();
-          h.setTool("text");
-          return;
-        case "image.crop":
-          event.preventDefault();
-          h.setTool("crop");
-          return;
         case "image.done":
           // Enter finishes the crop; elsewhere it still presses a focused button.
           if (h.present.tool !== "crop" || isControl(event.target)) return;
           event.preventDefault();
           finishCropRef.current();
           return;
-        case "image.redact":
-          event.preventDefault();
-          h.setTool("redact");
-          return;
-        case "image.frame":
-          event.preventDefault();
-          h.setTool("frame");
-          return;
-        case "image.transparent":
-          event.preventDefault();
-          h.toggleTransparent();
-          return;
-        case "image.rotate":
-          event.preventDefault();
-          h.rotate();
-          return;
-        case "image.flip":
-          event.preventDefault();
-          h.flip();
-          return;
-        case "image.reset":
-          event.preventDefault();
-          h.reset();
-          return;
-        case "image.zoomIn":
-          event.preventDefault();
-          viewportRef.current?.zoomIn();
-          return;
-        case "image.zoomOut":
-          event.preventDefault();
-          viewportRef.current?.zoomOut();
-          return;
-        case "image.zoomReset":
-          event.preventDefault();
-          viewportRef.current?.fit();
-          return;
-        case "image.zoomActual":
-          event.preventDefault();
-          viewportRef.current?.actual();
-          return;
         case "image.deleteRedaction":
           if (!hasSelection(h.present)) return;
           event.preventDefault();
           h.deleteSelected();
-          return;
-        case "image.duplicate":
-          if (selectedAnnotation(h.present) === null) return;
-          event.preventDefault();
-          h.duplicateSelected();
-          return;
-        case "image.bringForward":
-          if (selectedAnnotation(h.present) === null) return;
-          event.preventDefault();
-          h.bringForward();
-          return;
-        case "image.sendBackward":
-          if (selectedAnnotation(h.present) === null) return;
-          event.preventDefault();
-          h.sendBackward();
           return;
         case "global.escape":
           // First clear the selection, then leave the tool for select mode.
@@ -858,15 +793,9 @@ function ImageWorkspace({
     [update],
   );
 
-  const onIntensity = useCallback(
-    (intensity: number, phase: "live" | "commit") => {
-      const apply = (s: ImageDocumentState): ImageDocumentState =>
-        s.selectedRedactionId === null
-          ? s
-          : {
-              ...s,
-              redactions: updateRedaction(s.redactions, s.selectedRedactionId, { intensity }),
-            };
+  /** Shows `apply` while a control drags; its final value makes one undo step. */
+  const preview = useCallback(
+    (apply: (s: ImageDocumentState) => ImageDocumentState, phase: "live" | "commit") => {
       if (phase === "live") {
         setDraft(apply(presentRef.current));
         return;
@@ -875,47 +804,43 @@ function ImageWorkspace({
       update(apply);
     },
     [update],
+  );
+
+  const onIntensity = useCallback(
+    (intensity: number, phase: "live" | "commit") =>
+      preview(
+        (s) =>
+          s.selectedRedactionId === null
+            ? s
+            : {
+                ...s,
+                redactions: updateRedaction(s.redactions, s.selectedRedactionId, { intensity }),
+              },
+        phase,
+      ),
+    [preview],
   );
 
   const onFrame = useCallback(
-    (patch: Partial<FrameConfig>, phase: "live" | "commit") => {
-      if (phase === "live") {
-        setDraft(updateImageFrame(presentRef.current, patch));
-        return;
-      }
-      setDraft(null);
-      update((s) => updateImageFrame(s, patch));
-    },
-    [update],
+    (patch: Partial<FrameConfig>, phase: "live" | "commit") =>
+      preview((s) => updateImageFrame(s, patch), phase),
+    [preview],
   );
 
+  // The color picker reports every drag step; only its final value makes an undo step.
   const onAnnotationStyle = useCallback(
-    (patch: Partial<AnnotationStyle>, phase: "live" | "commit") => {
-      // The color picker reports every drag step; only its final value makes an undo step.
-      if (phase === "live") {
-        setDraft(applyAnnotationStyle(presentRef.current, patch));
-        return;
-      }
-      setDraft(null);
-      update((s) => applyAnnotationStyle(s, patch));
-    },
-    [update],
+    (patch: Partial<AnnotationStyle>, phase: "live" | "commit") =>
+      preview((s) => applyAnnotationStyle(s, patch), phase),
+    [preview],
   );
 
   const onLayerRadius = useCallback(
-    (radius: number, phase: "live" | "commit") => {
-      const apply = (s: ImageDocumentState): ImageDocumentState => {
+    (radius: number, phase: "live" | "commit") =>
+      preview((s) => {
         const selected = selectedAnnotation(s);
         return selected?.kind === "image" ? replaceImageAnnotation(s, { ...selected, radius }) : s;
-      };
-      if (phase === "live") {
-        setDraft(apply(presentRef.current));
-        return;
-      }
-      setDraft(null);
-      update(apply);
-    },
-    [update],
+      }, phase),
+    [preview],
   );
 
   // --- crop target ----------------------------------------------------------------------------
@@ -1000,10 +925,6 @@ function ImageWorkspace({
     cropSize,
     aspect,
     onAspect: setAspect,
-    onTool: setTool,
-    onRotate: rotate,
-    onFlip: flip,
-    onReset: reset,
     onFinishCrop: finishCrop,
     onRedactionStyle,
     onIntensity,
@@ -1012,7 +933,6 @@ function ImageWorkspace({
     onBringForward: bringForward,
     onSendBackward: sendBackward,
     onLayerRadius,
-    onAddImage: chooseImages,
     onAnnotationStyle,
     onFrame,
     onTransparent: setTransparent,

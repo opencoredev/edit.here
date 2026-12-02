@@ -10,20 +10,20 @@ import {
   updateRedaction,
   viewRectToSource,
   type ImageDocumentState,
+  type NormalizedPoint,
   type NormalizedRect,
   type RectHandle,
 } from "@edit-here/core";
 import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { randomId } from "../../lib/new-id";
-
-type Point = { readonly x: number; readonly y: number };
+import { placePct, unzoomedPx, viewPoint } from "./AnnotationOverlay";
 
 type Gesture =
   | {
       readonly kind: "draw";
       readonly pointerId: number;
       readonly id: string;
-      readonly start: Point;
+      readonly start: NormalizedPoint;
       readonly base: ImageDocumentState;
     }
   | {
@@ -31,7 +31,7 @@ type Gesture =
       readonly pointerId: number;
       readonly id: string;
       readonly handle: RectHandle;
-      readonly start: Point;
+      readonly start: NormalizedPoint;
       readonly startRect: NormalizedRect;
       readonly base: ImageDocumentState;
     };
@@ -70,11 +70,6 @@ const HANDLE_CURSOR: Record<Exclude<RectHandle, "move">, string> = {
 
 /** Keeps handles and outlines the same size on screen at any stage zoom. */
 const UNZOOM = "calc(1 / var(--stage-zoom, 1))";
-const outlinePx = (px: number): string => `calc(${px}px / var(--stage-zoom, 1))`;
-
-function pct(value: number): string {
-  return `${value * 100}%`;
-}
 
 /**
  * Draw, select, move and resize redaction boxes over the preview. Coordinates are view space
@@ -91,14 +86,8 @@ export function RedactionOverlay({
   const gestureRef = useRef<Gesture | null>(null);
   const draftRef = useRef<ImageDocumentState | null>(null);
 
-  const toView = (event: { clientX: number; clientY: number }): Point => {
-    const rect = surfaceRef.current?.getBoundingClientRect();
-    if (rect === undefined || rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
-    return {
-      x: (event.clientX - rect.left) / rect.width,
-      y: (event.clientY - rect.top) / rect.height,
-    };
-  };
+  const toView = (event: { clientX: number; clientY: number }) =>
+    viewPoint(surfaceRef.current, event);
 
   const setDraft = (draft: ImageDocumentState | null) => {
     draftRef.current = draft;
@@ -235,11 +224,8 @@ export function RedactionOverlay({
                 : "outline-1 outline-dashed outline-n10/70 hover:outline-brand"
             }`}
             style={{
-              left: pct(view.x),
-              top: pct(view.y),
-              width: pct(view.width),
-              height: pct(view.height),
-              outlineWidth: outlinePx(selected ? 2 : 1),
+              ...placePct(view),
+              outlineWidth: unzoomedPx(selected ? 2 : 1),
             }}
             onPointerDown={(event) => onBoxDown(event, redaction.id, "move", view)}
           >

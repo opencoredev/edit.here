@@ -30,24 +30,17 @@ export type PixelCrop = {
 
 export type CropHandle = "move" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
+const ASPECT_RATIOS: Readonly<Record<VideoCropAspect, number | null>> = {
+  free: null,
+  "16:9": 16 / 9,
+  "9:16": 9 / 16,
+  "1:1": 1,
+  "4:5": 4 / 5,
+};
+
 /** Width over height for a preset; null for free. */
 export function cropAspectRatio(aspect: VideoCropAspect): number | null {
-  switch (aspect) {
-    case "free":
-      return null;
-    case "16:9":
-      return 16 / 9;
-    case "9:16":
-      return 9 / 16;
-    case "1:1":
-      return 1;
-    case "4:5":
-      return 4 / 5;
-    default: {
-      const _exhaustive: never = aspect;
-      return _exhaustive;
-    }
-  }
+  return ASPECT_RATIOS[aspect];
 }
 
 type PxRect = { x: number; y: number; w: number; h: number };

@@ -3,7 +3,7 @@
  * plus the audio math export and preview share (gain envelope, soft clip, time scaling). Pure.
  */
 import { rotateRectCw } from "../image/geometry";
-import { clamp, pushHistory } from "../operations";
+import { clamp, CW_TURN, pushHistory } from "../operations";
 import type {
   HistoryStack,
   ImageRotation,
@@ -69,12 +69,6 @@ export function orientedFrameSize(frame: FrameSize, rotation: ImageRotation): Fr
   return rotation === 90 || rotation === 270 ? { width: frame.height, height: frame.width } : frame;
 }
 
-const NEXT_CW: Readonly<Record<ImageRotation, ImageRotation>> = {
-  0: 90,
-  90: 180,
-  180: 270,
-  270: 0,
-};
 const NEXT_CCW: Readonly<Record<ImageRotation, ImageRotation>> = {
   0: 270,
   90: 0,
@@ -83,23 +77,13 @@ const NEXT_CCW: Readonly<Record<ImageRotation, ImageRotation>> = {
 };
 
 /** The preset that keeps the same pixels after a quarter turn; 4:5 has no turned preset. */
-function turnAspect(aspect: VideoCropAspect): VideoCropAspect {
-  switch (aspect) {
-    case "16:9":
-      return "9:16";
-    case "9:16":
-      return "16:9";
-    case "free":
-    case "1:1":
-      return aspect;
-    case "4:5":
-      return "free";
-    default: {
-      const _exhaustive: never = aspect;
-      return _exhaustive;
-    }
-  }
-}
+const TURNED_ASPECT: Readonly<Record<VideoCropAspect, VideoCropAspect>> = {
+  free: "free",
+  "16:9": "9:16",
+  "9:16": "16:9",
+  "1:1": "1:1",
+  "4:5": "free",
+};
 
 /**
  * Turns the picture 90° clockwise as the viewer sees it; the crop turns with it. The flip is
@@ -109,9 +93,9 @@ function turnAspect(aspect: VideoCropAspect): VideoCropAspect {
 export function rotateVideoCw(state: VideoDocumentState): VideoDocumentState {
   return {
     ...state,
-    rotation: (state.flipX ? NEXT_CCW : NEXT_CW)[state.rotation],
+    rotation: (state.flipX ? NEXT_CCW : CW_TURN)[state.rotation],
     crop: rotateRectCw(state.crop),
-    cropAspect: turnAspect(state.cropAspect),
+    cropAspect: TURNED_ASPECT[state.cropAspect],
   };
 }
 
@@ -168,37 +152,31 @@ export type VideoAdjustTarget =
 type OverrideKey = "speed" | "volume" | "muted";
 
 function clearOverride(segment: VideoSegment, key: OverrideKey): VideoSegment {
-  switch (key) {
-    case "speed": {
-      const { speed: _speed, ...rest } = segment;
-      return rest;
-    }
-    case "volume": {
-      const { volume: _volume, ...rest } = segment;
-      return rest;
-    }
-    case "muted": {
-      const { muted: _muted, ...rest } = segment;
-      return rest;
-    }
-    default: {
-      const _exhaustive: never = key;
-      return _exhaustive;
-    }
-  }
+  const { [key]: _cleared, ...rest } = segment;
+  return rest;
 }
 
 /**
- * Sets `key` on the target segment. A value equal to the document's is stored as no override, so
- * the clip inherits again and shows no badge. Returns `state` unchanged when nothing moves.
+ * Sets `key` on `target`. On one clip, a value equal to the document's is stored as no override,
+ * so the clip inherits again and shows no badge. On "all", sets the document's `key` and clears
+ * that override from every segment. Returns `state` unchanged when nothing moves.
  */
-function setSegmentOverride<K extends OverrideKey>(
+function setOverride<K extends OverrideKey>(
   state: VideoDocumentState,
-  id: string,
+  target: VideoAdjustTarget,
   key: K,
   value: VideoDocumentState[K],
 ): VideoDocumentState {
-  const index = state.segments.findIndex((s) => s.id === id);
+  if (target.kind === "all") {
+    const overridden = state.segments.some((s) => s[key] !== undefined);
+    if (Object.is(state[key], value) && !overridden) return state;
+    return {
+      ...state,
+      [key]: value,
+      segments: overridden ? state.segments.map((s) => clearOverride(s, key)) : state.segments,
+    };
+  }
+  const index = state.segments.findIndex((s) => s.id === target.id);
   const segment = state.segments[index];
   if (segment === undefined) return state;
   const inherits = Object.is(value, state[key]);
@@ -211,30 +189,12 @@ function setSegmentOverride<K extends OverrideKey>(
   };
 }
 
-/** Sets the document's `key` and clears that override from every segment. */
-function setOverrideForAll<K extends OverrideKey>(
-  state: VideoDocumentState,
-  key: K,
-  value: VideoDocumentState[K],
-): VideoDocumentState {
-  const overridden = state.segments.some((s) => s[key] !== undefined);
-  if (Object.is(state[key], value) && !overridden) return state;
-  return {
-    ...state,
-    [key]: value,
-    segments: overridden ? state.segments.map((s) => clearOverride(s, key)) : state.segments,
-  };
-}
-
 export function setSegmentSpeed(
   state: VideoDocumentState,
   target: VideoAdjustTarget,
   speed: number,
 ): VideoDocumentState {
-  const next = clampVideoSpeed(speed);
-  return target.kind === "all"
-    ? setOverrideForAll(state, "speed", next)
-    : setSegmentOverride(state, target.id, "speed", next);
+  return setOverride(state, target, "speed", clampVideoSpeed(speed));
 }
 
 export function setSegmentVolume(
@@ -242,10 +202,7 @@ export function setSegmentVolume(
   target: VideoAdjustTarget,
   volume: number,
 ): VideoDocumentState {
-  const next = clampVideoVolume(volume);
-  return target.kind === "all"
-    ? setOverrideForAll(state, "volume", next)
-    : setSegmentOverride(state, target.id, "volume", next);
+  return setOverride(state, target, "volume", clampVideoVolume(volume));
 }
 
 export function setSegmentMuted(
@@ -253,9 +210,7 @@ export function setSegmentMuted(
   target: VideoAdjustTarget,
   muted: boolean,
 ): VideoDocumentState {
-  return target.kind === "all"
-    ? setOverrideForAll(state, "muted", muted)
-    : setSegmentOverride(state, target.id, "muted", muted);
+  return setOverride(state, target, "muted", muted);
 }
 
 /**
@@ -347,11 +302,6 @@ export function softClipSample(value: number): number {
   return Math.sign(value) * bent;
 }
 
-/** Output frame count for `inputFrames` played at `speed`. */
-export function timeScaledFrameCount(inputFrames: number, speed: number): number {
-  return Math.max(0, Math.round(inputFrames / clampVideoSpeed(speed)));
-}
-
 /**
  * Resamples one channel so it plays `speed` times faster (pitch follows, like tape). Output
  * frame `i` reads the input at `i * speed` with linear interpolation; reads past the end hold
@@ -359,7 +309,7 @@ export function timeScaledFrameCount(inputFrames: number, speed: number): number
  */
 export function timeScaleChannel(input: Float32Array, speed: number): Float32Array {
   const rate = clampVideoSpeed(speed);
-  const out = new Float32Array(timeScaledFrameCount(input.length, rate));
+  const out = new Float32Array(Math.max(0, Math.round(input.length / rate)));
   const last = input.length - 1;
   if (last < 0) return out;
   for (let i = 0; i < out.length; i++) {

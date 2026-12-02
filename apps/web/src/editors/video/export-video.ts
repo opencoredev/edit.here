@@ -90,18 +90,15 @@ type Retime = {
   readonly trimStart: number;
 };
 
-function outputSize(args: ExportArgs): { width: number; height: number } {
-  return args.plan.kind === "reencode"
-    ? { width: args.plan.outputWidth, height: args.plan.outputHeight }
-    : { width: args.width, height: args.height };
-}
-
 /**
  * The codec `chooseVideoEncoder` would pick, as a set: candidates are asked in preference order
  * and the first that works wins, so later ones (each a slow browser check) are never asked.
  */
 async function encodableVideoCodecs(args: ExportArgs): Promise<ReadonlySet<ExportVideoCodec>> {
-  const size = outputSize(args);
+  const size =
+    args.plan.kind === "reencode"
+      ? { width: args.plan.outputWidth, height: args.plan.outputHeight }
+      : { width: args.width, height: args.height };
   const first = await firstSupported(videoEncodeCandidates(args.plan.format), (codec) =>
     canEncodeVideo(codec, size),
   );
@@ -204,24 +201,20 @@ function processAudio(retime: Retime, gain: Pick<Plan, "outputDuration" | "fadeI
       const timestamp = piece.outputStart;
       // Zero-filled: a muted range stays silent without touching the decoded samples.
       const data = new Float32Array(frames * numberOfChannels);
-      if (muted) {
-        out.push(
-          new AudioSample({ data, format: "f32-planar", numberOfChannels, sampleRate, timestamp }),
-        );
-        continue;
-      }
-      for (let frame = 0; frame < frames; frame++) {
-        const level = computeAudioGainAt({
-          outputTime: timestamp + frame / sampleRate,
-          outputDuration: gain.outputDuration,
-          volume,
-          muted: false,
-          fadeIn: gain.fadeIn,
-          fadeOut: gain.fadeOut,
-        });
-        for (let channel = 0; channel < numberOfChannels; channel++) {
-          const value = channels[channel]?.[frame] ?? 0;
-          data[channel * frames + frame] = softClipSample(value * level);
+      if (!muted) {
+        for (let frame = 0; frame < frames; frame++) {
+          const level = computeAudioGainAt({
+            outputTime: timestamp + frame / sampleRate,
+            outputDuration: gain.outputDuration,
+            volume,
+            muted: false,
+            fadeIn: gain.fadeIn,
+            fadeOut: gain.fadeOut,
+          });
+          for (let channel = 0; channel < numberOfChannels; channel++) {
+            const value = channels[channel]?.[frame] ?? 0;
+            data[channel * frames + frame] = softClipSample(value * level);
+          }
         }
       }
       out.push(

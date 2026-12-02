@@ -144,32 +144,13 @@ export function enterFrameTool(state: ImageDocumentState, firstVisit: boolean): 
   };
 }
 
+const QUARTER_TURNS: Record<ImageRotation, 0 | 1 | 2 | 3> = { 0: 0, 90: 1, 180: 2, 270: 3 };
+const ROTATIONS: readonly ImageRotation[] = [0, 90, 180, 270];
+
 export function quarterTurns(rotation: ImageRotation): 0 | 1 | 2 | 3 {
-  switch (rotation) {
-    case 0:
-      return 0;
-    case 90:
-      return 1;
-    case 180:
-      return 2;
-    case 270:
-      return 3;
-    default: {
-      const _exhaustive: never = rotation;
-      return _exhaustive;
-    }
-  }
+  return QUARTER_TURNS[rotation];
 }
 
 export function rotationFromQuarterTurns(turns: number): ImageRotation {
-  switch (((Math.round(turns) % 4) + 4) % 4) {
-    case 1:
-      return 90;
-    case 2:
-      return 180;
-    case 3:
-      return 270;
-    default:
-      return 0;
-  }
+  return ROTATIONS[((Math.round(turns) % 4) + 4) % 4] ?? 0;
 }

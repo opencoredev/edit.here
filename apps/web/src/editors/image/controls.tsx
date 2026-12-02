@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from "react";
-import { Slider, Switch, Toggle, ToggleGroup } from "../../components/graphical/index";
+import { Slider, Toggle, ToggleGroup } from "../../components/graphical/index";
 
 /** Single-choice segmented control on the themed ToggleGroup. Never ends up empty. */
 export function Segmented<Value extends string>({
@@ -56,32 +56,6 @@ export function Segmented<Value extends string>({
         </Toggle>
       ))}
     </ToggleGroup>
-  );
-}
-
-export function LabeledSwitch({
-  label,
-  checked,
-  onChange,
-  hint,
-  className = "flex w-full items-center justify-between gap-3",
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  hint?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <Switch.Row className={className}>
-      <Switch.Label className="flex items-center gap-2">
-        {label}
-        {hint}
-      </Switch.Label>
-      <Switch.Root checked={checked} onCheckedChange={(next) => onChange(next)}>
-        <Switch.Thumb />
-      </Switch.Root>
-    </Switch.Row>
   );
 }
 

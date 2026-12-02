@@ -24,6 +24,7 @@ import type {
   StrokeAnnotation,
 } from "../types";
 import {
+  INVERSE_TURN,
   orientedSize,
   sourceRectToView,
   viewRectToSource,
@@ -45,13 +46,6 @@ export const ANNOTATION_COLORS: ReadonlyArray<{ readonly label: string; readonly
   { label: "Purple", hex: "#af52de" },
   { label: "White", hex: "#ffffff" },
   { label: "Black", hex: "#1c1c1e" },
-];
-
-/** Stroke presets as fractions of the long edge. */
-export const ANNOTATION_SIZES: ReadonlyArray<{ readonly label: string; readonly value: number }> = [
-  { label: "Small", value: 0.0025 },
-  { label: "Medium", value: 0.005 },
-  { label: "Large", value: 0.01 },
 ];
 
 /** Smallest and largest `size` the size slider and resize handles allow (fractions of the long edge). */
@@ -143,14 +137,10 @@ function mirrorPointX(point: NormalizedPoint): NormalizedPoint {
   return { x: 1 - point.x, y: point.y };
 }
 
-/** Turns a point 90° clockwise inside the unit square (matches `rotateRectCw`). */
-function rotatePointCw(point: NormalizedPoint): NormalizedPoint {
-  return { x: 1 - point.y, y: point.x };
-}
-
+/** Turns a point clockwise by `rotation` inside the unit square (matches `rotateRectCw`). */
 function rotatePointBy(point: NormalizedPoint, rotation: ImageRotation): NormalizedPoint {
   let out = point;
-  for (let turned = 0; turned < rotation; turned += 90) out = rotatePointCw(out);
+  for (let turned = 0; turned < rotation; turned += 90) out = { x: 1 - out.y, y: out.x };
   return out;
 }
 
@@ -168,15 +158,7 @@ export function unorientPoint(
   point: NormalizedPoint,
   orientation: ImageOrientation,
 ): NormalizedPoint {
-  const back: ImageRotation =
-    orientation.rotation === 0
-      ? 0
-      : orientation.rotation === 180
-        ? 180
-        : orientation.rotation === 90
-          ? 270
-          : 90;
-  const unrotated = rotatePointBy(point, back);
+  const unrotated = rotatePointBy(point, INVERSE_TURN[orientation.rotation]);
   return orientation.flipX ? mirrorPointX(unrotated) : unrotated;
 }
 
@@ -432,10 +414,6 @@ function distanceToSegmentXY(
   return Math.hypot(p.x - (ax + t * dx), p.y - (ay + t * dy));
 }
 
-function distanceToSegment(p: PixelPoint, a: PixelPoint, b: PixelPoint): number {
-  return distanceToSegmentXY(p, a.x, a.y, b.x, b.y);
-}
-
 /**
  * `distanceToPolyline(p, points.map((q) => toPx(sourcePointToView(q, geometry))))` with the same
  * arithmetic on plain numbers, so a pen stroke's points cost no object each.
@@ -484,7 +462,9 @@ function distanceToPolyline(p: PixelPoint, points: readonly PixelPoint[]): numbe
   for (let i = 1; i < points.length; i += 1) {
     const a = points[i - 1];
     const b = points[i];
-    if (a !== undefined && b !== undefined) best = Math.min(best, distanceToSegment(p, a, b));
+    if (a !== undefined && b !== undefined) {
+      best = Math.min(best, distanceToSegmentXY(p, a.x, a.y, b.x, b.y));
+    }
   }
   return best;
 }
@@ -499,15 +479,7 @@ export type HitContext = {
 };
 
 /** Bounds of an annotation in view space (0..1), including its stroke. */
-export function annotationBounds(
-  annotation: ImageAnnotation,
-  context: HitContext,
-): {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-} {
+export function annotationBounds(annotation: ImageAnnotation, context: HitContext): NormalizedRect {
   const { view } = context;
   const scale = viewScale({
     source: context.source,
@@ -633,17 +605,7 @@ export function annotationAt(args: {
 }): ImageAnnotation | null {
   for (let i = args.annotations.length - 1; i >= 0; i -= 1) {
     const annotation = args.annotations[i];
-    if (annotation === undefined) continue;
-    if (
-      hitsAnnotation({
-        annotation,
-        point: args.point,
-        context: args.context,
-        ...(args.tolerance === undefined ? {} : { tolerance: args.tolerance }),
-      })
-    ) {
-      return annotation;
-    }
+    if (annotation !== undefined && hitsAnnotation({ ...args, annotation })) return annotation;
   }
   return null;
 }
@@ -878,12 +840,7 @@ export function annotationChangeRegion(args: {
       return { kind: "none" };
     case "other":
       return { kind: "full" };
-    case "appended": {
-      const added = after[change.index];
-      rect = added === undefined ? null : footprint(added);
-      above = change.index + 1;
-      break;
-    }
+    case "appended":
     case "replaced": {
       const was = before[change.index];
       const now = after[change.index];

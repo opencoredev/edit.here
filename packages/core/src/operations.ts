@@ -127,13 +127,6 @@ export function createRedaction(args: {
   };
 }
 
-export function addRedaction(
-  redactions: readonly RedactionBox[],
-  redaction: RedactionBox,
-): readonly RedactionBox[] {
-  return [...redactions.filter((r) => r.id !== redaction.id), redaction];
-}
-
 export function updateRedaction(
   redactions: readonly RedactionBox[],
   id: string,
@@ -149,13 +142,6 @@ export function updateRedaction(
         })
       : r,
   );
-}
-
-export function removeRedaction(
-  redactions: readonly RedactionBox[],
-  id: string,
-): readonly RedactionBox[] {
-  return redactions.filter((r) => r.id !== id);
 }
 
 // ---------------------------------------------------------------------------
@@ -305,9 +291,11 @@ export function createInitialImageState(): ImageDocumentState {
   };
 }
 
+/** Where a quarter turn clockwise lands. */
+export const CW_TURN: Record<ImageRotation, ImageRotation> = { 0: 90, 90: 180, 180: 270, 270: 0 };
+
 export function rotateImage(state: ImageDocumentState): ImageDocumentState {
-  const next: Record<ImageRotation, ImageRotation> = { 0: 90, 90: 180, 180: 270, 270: 0 };
-  return { ...state, rotation: next[state.rotation] };
+  return { ...state, rotation: CW_TURN[state.rotation] };
 }
 
 export function flipImage(state: ImageDocumentState): ImageDocumentState {
@@ -324,7 +312,7 @@ export function addImageRedaction(
 ): ImageDocumentState {
   return {
     ...state,
-    redactions: addRedaction(state.redactions, redaction),
+    redactions: [...state.redactions.filter((r) => r.id !== redaction.id), redaction],
     selectedRedactionId: redaction.id,
   };
 }
@@ -332,7 +320,7 @@ export function addImageRedaction(
 export function removeImageRedaction(state: ImageDocumentState, id: string): ImageDocumentState {
   return {
     ...state,
-    redactions: removeRedaction(state.redactions, id),
+    redactions: state.redactions.filter((r) => r.id !== id),
     selectedRedactionId: state.selectedRedactionId === id ? null : state.selectedRedactionId,
   };
 }

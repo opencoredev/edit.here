@@ -120,11 +120,6 @@ export type AudioRanges = {
   readonly fadeOut: number;
 };
 
-/** Whether nothing in the export will be heard: no kept range, or every kept range muted. */
-export function isAudioSilent(audio: Pick<AudioRanges, "ranges">): boolean {
-  return audio.ranges.every((r) => r.muted);
-}
-
 /**
  * Whether the audio samples must be decoded and rewritten instead of copied: several ranges
  * (cut points or per-clip settings), any audible range with a volume or speed change, or a fade.
@@ -151,7 +146,7 @@ export function chooseAudioExport(
   },
 ): AudioExportChoice {
   const { format, source } = args;
-  if (source === null || isAudioSilent(args)) return { kind: "none" };
+  if (source === null || args.ranges.every((r) => r.muted)) return { kind: "none" };
   const copyable = !audioNeedsProcessing(args);
   if (copyable && source.codec !== null && COPYABLE_AUDIO[format].has(source.codec)) {
     return { kind: "copy" };

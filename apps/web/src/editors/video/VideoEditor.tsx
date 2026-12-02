@@ -289,29 +289,6 @@ function trimBoundsOf(segments: readonly VideoSegment[]): TrimBounds | null {
 
 type WorkspaceProps = EditorCommonProps & { readonly probe: VideoProbe };
 
-type Commands = {
-  readonly togglePlay: () => void;
-  readonly shuttle: (key: ShuttleKey) => void;
-  readonly step: (direction: 1 | -1) => void;
-  readonly split: () => void;
-  readonly cut: () => void;
-  readonly toggleSegment: (id: string) => void;
-  readonly inPoint: () => void;
-  readonly outPoint: () => void;
-  readonly resetTrim: () => void;
-  readonly toggleTool: (tool: Exclude<VideoTool, "none">) => void;
-  readonly closeTool: () => void;
-  readonly toggleMute: () => void;
-  readonly rotate: () => void;
-  readonly flip: () => void;
-  readonly setAspect: (aspect: VideoCropAspect) => void;
-  readonly setFormat: (format: VideoExportFormat) => void;
-  readonly setCrop: (rect: NormalizedRect) => void;
-  readonly removeCrop: () => void;
-  readonly setSpeed: (speed: number) => void;
-  readonly setFade: (edge: "in" | "out", seconds: number) => void;
-};
-
 function VideoWorkspace({
   file,
   meta,
@@ -377,12 +354,8 @@ function VideoWorkspace({
       : (previewCrop.width * oriented.width) / (previewCrop.height * oriented.height);
   const box = useFittedSize(stageRef, previewAspect);
   const exporting = exportProgress !== null;
-  const hasAudio = probe.sourceAudio !== null;
 
   const docRef = useRef(doc);
-  useLayoutEffect(() => {
-    docRef.current = doc;
-  });
 
   // --- per-clip scope: the clip under the playhead ------------------------------------------
   const activeId = usePlayheadSelector(
@@ -398,9 +371,6 @@ function VideoWorkspace({
     [scope, activeId],
   );
   const adjustTargetRef = useRef(adjustTarget);
-  useLayoutEffect(() => {
-    adjustTargetRef.current = adjustTarget;
-  });
 
   // Every write to the element's time goes through the seeker, which holds the latest time the
   // user wants until it lands, whether playback runs or not (see `seeker.ts`).
@@ -419,17 +389,6 @@ function VideoWorkspace({
     setHistory((h) => commitVideoState(h, update(h.present)));
   }, []);
 
-  /** Seeks to the middle of the frame at `time` so the browser shows exactly that frame. */
-  const seek = useCallback(
-    (time: number) => {
-      const t = clamp(time, 0, duration);
-      const centered = Math.min(duration, (frameIndexAt(t, fps) + 0.5) / fps);
-      seekerRef.current?.seek(centered);
-      playhead.set(centered);
-    },
-    [duration, fps, playhead],
-  );
-
   /** Seeks to exactly `time`, for callers that already picked a time inside a kept frame. */
   const seekExact = useCallback(
     (time: number) => {
@@ -438,6 +397,12 @@ function VideoWorkspace({
       playhead.set(t);
     },
     [duration, playhead],
+  );
+
+  /** Seeks to the middle of the frame at `time` so the browser shows exactly that frame. */
+  const seek = useCallback(
+    (time: number) => seekExact(Math.min(duration, (frameIndexAt(time, fps) + 0.5) / fps)),
+    [duration, fps, seekExact],
   );
 
   // --- live audio: each clip's volume and mute, and the fades, follow the playhead -----------
@@ -549,34 +514,30 @@ function VideoWorkspace({
         raf = requestAnimationFrame(tick);
       };
       raf = requestAnimationFrame(tick);
-      return () => {
-        cancelAnimationFrame(raf);
-        seeker.stop();
+    } else {
+      video.pause();
+      let t = current;
+      const head = firstKeptTime(segments());
+      if (head !== null && t <= head + 1e-3) t = lastKeptTime(segments()) ?? t;
+      let last = performance.now();
+      const speed = shuttle.speed;
+      const tick = (now: number) => {
+        const dt = (now - last) / 1000;
+        last = now;
+        const previous = previousKeptTime(segments(), t - dt * speed * clipSpeed(t));
+        if (previous === null) {
+          stop(firstKeptTime(segments()) ?? 0);
+          return;
+        }
+        t = previous;
+        // Reverse "playback" is a stream of seeks; the seeker drops a frame while the last is
+        // still decoding or the user's queued target has yet to land.
+        seeker.frame(t);
+        playhead.set(t);
+        raf = requestAnimationFrame(tick);
       };
-    }
-
-    video.pause();
-    let t = current;
-    const head = firstKeptTime(segments());
-    if (head !== null && t <= head + 1e-3) t = lastKeptTime(segments()) ?? t;
-    let last = performance.now();
-    const speed = shuttle.speed;
-    const tick = (now: number) => {
-      const dt = (now - last) / 1000;
-      last = now;
-      const previous = previousKeptTime(segments(), t - dt * speed * clipSpeed(t));
-      if (previous === null) {
-        stop(firstKeptTime(segments()) ?? 0);
-        return;
-      }
-      t = previous;
-      // Reverse "playback" is a stream of seeks; the seeker drops a frame while the last is
-      // still decoding or the user's queued target has yet to land.
-      seeker.frame(t);
-      playhead.set(t);
       raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
+    }
     return () => {
       cancelAnimationFrame(raf);
       seeker.stop();
@@ -584,10 +545,17 @@ function VideoWorkspace({
   }, [shuttle, duration, fps, playhead, onStatus]);
 
   // --- commands -------------------------------------------------------------------------------
-  const commands = useMemo<Commands>(() => {
+  const commands = useMemo(() => {
     const cropFrame = (s: VideoDocumentState) => orientedFrameSize(frame, s.rotation);
     const setSegments = (next: readonly VideoSegment[]) =>
       commit((s) => (videoSegmentsEqual(s.segments, next) ? s : { ...s, segments: next }));
+    /** Applies an edit at `time`, or says why it changed nothing. */
+    const editAt = (edit: typeof splitVideoAtTime, time: number, unchanged: string) => {
+      const { segments } = docRef.current;
+      const next = edit({ segments, time, newId: randomId() });
+      if (videoSegmentsEqual(next, segments)) onStatus(unchanged, "info");
+      else setSegments(next);
+    };
     return {
       togglePlay: () => {
         wakeAudio();
@@ -597,63 +565,50 @@ function VideoWorkspace({
             : SHUTTLE_PAUSED,
         );
       },
-      shuttle: (key) => {
+      shuttle: (key: ShuttleKey) => {
         if (key !== "k") wakeAudio();
         setShuttle((s) => nextShuttle(s, key));
       },
-      step: (direction) => {
+      step: (direction: 1 | -1) => {
         setShuttle(SHUTTLE_PAUSED);
         seek(stepFrame({ time: playhead.get(), fps, direction, duration }));
       },
-      split: () => {
-        const time = snapToFrame(playhead.get(), fps);
-        const { segments } = docRef.current;
-        const next = splitVideoAtTime({ segments, time, newId: randomId() });
-        if (next === segments) {
-          onStatus("Move playhead inside a clip to split", "info");
-          return;
-        }
-        setSegments(next);
-      },
+      split: () =>
+        editAt(
+          splitVideoAtTime,
+          snapToFrame(playhead.get(), fps),
+          "Move playhead inside a clip to split",
+        ),
       cut: () => {
         const target = findSegmentAt(docRef.current.segments, playhead.get());
         if (target === undefined) return;
         setSegments(toggleDeleteVideoSegment(docRef.current.segments, target.id));
       },
-      toggleSegment: (id) => setSegments(toggleDeleteVideoSegment(docRef.current.segments, id)),
+      toggleSegment: (id: string) =>
+        setSegments(toggleDeleteVideoSegment(docRef.current.segments, id)),
       inPoint: () => {
         const time = snapToFrame(playhead.get(), fps);
-        const { segments } = docRef.current;
-        const next = setVideoInPoint({ segments, time, newId: randomId() });
-        if (videoSegmentsEqual(next, segments)) {
-          onStatus(
-            duration - time < 0.1
-              ? "Move the playhead earlier to set an in point"
-              : "The in point is already here",
-            "info",
-          );
-          return;
-        }
-        setSegments(next);
+        editAt(
+          setVideoInPoint,
+          time,
+          duration - time < 0.1
+            ? "Move the playhead earlier to set an in point"
+            : "The in point is already here",
+        );
       },
       outPoint: () => {
         // The out point keeps the frame under the playhead.
         const time = Math.min(duration, snapToFrame(playhead.get(), fps) + 1 / fps);
-        const { segments } = docRef.current;
-        const next = setVideoOutPoint({ segments, time, newId: randomId() });
-        if (videoSegmentsEqual(next, segments)) {
-          onStatus(
-            time < 0.1
-              ? "Move the playhead later to set an out point"
-              : "The out point is already here",
-            "info",
-          );
-          return;
-        }
-        setSegments(next);
+        editAt(
+          setVideoOutPoint,
+          time,
+          time < 0.1
+            ? "Move the playhead later to set an out point"
+            : "The out point is already here",
+        );
       },
       resetTrim: () => setSegments(restoreAllVideoSegments(docRef.current.segments)),
-      toggleTool: (tool) => {
+      toggleTool: (tool: Exclude<VideoTool, "none">) => {
         trackEvent("tool_used", { kind: "video", tool });
         if (tool !== "crop") {
           commit((s) => toggleVideoTool(s, tool));
@@ -676,13 +631,15 @@ function VideoWorkspace({
       rotate: () => commit(rotateVideoCw),
       flip: () => commit(flipVideoX),
       removeCrop: () => commit((s) => ({ ...s, crop: FULL_RECT, cropAspect: "free" })),
-      setAspect: (next) =>
+      setAspect: (next: VideoCropAspect) =>
         commit((s) => setVideoCropAspect({ state: s, aspect: next, frame: cropFrame(s) })),
-      setFormat: (format) =>
+      setFormat: (format: VideoExportFormat) =>
         commit((s) => (s.exportFormat === format ? s : { ...s, exportFormat: format })),
-      setCrop: (rect) => commit((s) => ({ ...s, crop: rect })),
-      setSpeed: (speed) => commit((s) => setSegmentSpeed(s, adjustTargetRef.current, speed)),
-      setFade: (edge, seconds) => commit((s) => setVideoFade(s, edge, seconds)),
+      setCrop: (rect: NormalizedRect) => commit((s) => ({ ...s, crop: rect })),
+      setSpeed: (speed: number) =>
+        commit((s) => setSegmentSpeed(s, adjustTargetRef.current, speed)),
+      setFade: (edge: "in" | "out", seconds: number) =>
+        commit((s) => setVideoFade(s, edge, seconds)),
     };
   }, [commit, seek, playhead, fps, duration, frame, onStatus, wakeAudio]);
 
@@ -723,19 +680,15 @@ function VideoWorkspace({
 
   const onCropChange = useCallback(
     (rect: NormalizedRect, done: boolean) => {
-      if (done) {
-        setDraftCrop(null);
-        commands.setCrop(rect);
-      } else {
-        setDraftCrop(rect);
-      }
+      setDraftCrop(done ? null : rect);
+      if (done) commands.setCrop(rect);
     },
     [commands],
   );
 
   // --- copy and export --------------------------------------------------------------------------
   /** Resolves once the frame is on the clipboard; rejects (after its toast) when it isn't. */
-  const copyFrame = useCallback((): Promise<void> | undefined => {
+  const copyFrame = (): Promise<void> | undefined => {
     const video = videoRef.current;
     if (video === null || video.videoWidth === 0) {
       onStatus("The video isn't ready to copy yet.", "error");
@@ -757,9 +710,9 @@ function VideoWorkspace({
       toItem: (data) => new ClipboardItem({ "image/png": data }),
       onStatus,
     });
-  }, [onStatus]);
+  };
 
-  const exportFile = useCallback(async (): Promise<ExportedFile> => {
+  const exportFile = async (): Promise<ExportedFile> => {
     const plan = planVideoExport({ state: docRef.current, frame });
     if (plan.kind === "empty") throw new Error("Every segment is cut. Restore one to export.");
     setShuttle(SHUTTLE_PAUSED);
@@ -788,12 +741,15 @@ function VideoWorkspace({
     } finally {
       setExportProgress(null);
     }
-  }, [file, frame, meta.name, narrow, onStatus, probe]);
+  };
 
-  // Header actions: stable wrappers so registering doesn't loop through the shell.
-  const latest = useRef({ copyFrame, exportFile });
+  // Header actions and keys read this render through refs, so registering doesn't loop through
+  // the shell.
+  const latest = useRef({ copyFrame, exportFile, commands, exporting });
   useLayoutEffect(() => {
-    latest.current = { copyFrame, exportFile };
+    docRef.current = doc;
+    adjustTargetRef.current = adjustTarget;
+    latest.current = { copyFrame, exportFile, commands, exporting };
   });
   const stableActions = useMemo(
     () => ({
@@ -806,17 +762,16 @@ function VideoWorkspace({
   );
   const undoable = canUndo(history);
   const redoable = canRedo(history);
-  const setFormat = commands.setFormat;
   const exportFormats = useMemo(
     () => ({
       options: VIDEO_FORMATS.map((format) => ({ id: format, label: FORMAT_LABELS[format] })),
       selected: doc.exportFormat,
       onSelect: (id: string) => {
         const format = VIDEO_FORMATS.find((f) => f === id);
-        if (format !== undefined) setFormat(format);
+        if (format !== undefined) commands.setFormat(format);
       },
     }),
-    [doc.exportFormat, setFormat],
+    [doc.exportFormat, commands],
   );
   useEffect(() => {
     const actions: EditorToolbarActions = {
@@ -840,10 +795,6 @@ function VideoWorkspace({
   ]);
 
   // --- keyboard ---------------------------------------------------------------------------------
-  const keyState = useRef({ commands, exporting });
-  useLayoutEffect(() => {
-    keyState.current = { commands, exporting };
-  });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || isEditableTarget(event.target)) return;
@@ -852,52 +803,34 @@ function VideoWorkspace({
       const action = matchKeybind(event, "video");
       if (action === "global.escape" && docRef.current.tool !== "none") {
         event.preventDefault();
-        keyState.current.commands.closeTool();
+        latest.current.commands.closeTool();
         return;
       }
       if (action === null || !action.startsWith("video.")) return;
-      const { commands: c, exporting: busy } = keyState.current;
+      const { commands: c, exporting: busy } = latest.current;
       event.preventDefault();
       const repeatable = action === "video.stepBack" || action === "video.stepForward";
       if (busy || (event.repeat && !repeatable)) return;
-      switch (action) {
-        case "video.playPause":
-          return c.togglePlay();
-        case "video.split":
-          return c.split();
-        case "video.cutSegment":
-          return c.cut();
-        case "video.trimTool":
-          return c.toggleTool("trim");
-        case "video.inPoint":
-          return c.inPoint();
-        case "video.outPoint":
-          return c.outPoint();
-        case "video.cropToggle":
-          return c.toggleTool("crop");
-        case "video.speedTool":
-          return c.toggleTool("speed");
-        case "video.audioTool":
-          return c.toggleTool("audio");
-        case "video.mute":
-          return c.toggleMute();
-        case "video.rotate":
-          return c.rotate();
-        case "video.flip":
-          return c.flip();
-        case "video.shuttleBack":
-          return c.shuttle("j");
-        case "video.shuttlePause":
-          return c.shuttle("k");
-        case "video.shuttleForward":
-          return c.shuttle("l");
-        case "video.stepBack":
-          return c.step(-1);
-        case "video.stepForward":
-          return c.step(1);
-        default:
-          return;
-      }
+      const run: Partial<Record<KeybindAction, () => void>> = {
+        "video.playPause": c.togglePlay,
+        "video.split": c.split,
+        "video.cutSegment": c.cut,
+        "video.trimTool": () => c.toggleTool("trim"),
+        "video.inPoint": c.inPoint,
+        "video.outPoint": c.outPoint,
+        "video.cropToggle": () => c.toggleTool("crop"),
+        "video.speedTool": () => c.toggleTool("speed"),
+        "video.audioTool": () => c.toggleTool("audio"),
+        "video.mute": c.toggleMute,
+        "video.rotate": c.rotate,
+        "video.flip": c.flip,
+        "video.shuttleBack": () => c.shuttle("j"),
+        "video.shuttlePause": () => c.shuttle("k"),
+        "video.shuttleForward": () => c.shuttle("l"),
+        "video.stepBack": () => c.step(-1),
+        "video.stepForward": () => c.step(1),
+      };
+      run[action]?.();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -926,28 +859,24 @@ function VideoWorkspace({
   const shownVolume =
     draftVolume?.value ??
     (scopedSegment === undefined ? doc.volume : effectiveSegmentVolume(scopedSegment, doc));
-  const clipsDiffer = (key: "speed" | "volume" | "muted") =>
-    scope === "all" && doc.segments.some((s) => s[key] !== undefined);
   const adjustedClips = doc.segments.filter((s) => !s.deleted && hasSegmentOverrides(s)).length;
   const clipLabel = `Clip ${activeIndex + 1}`;
 
   // The dock and transport skip re-rendering on drags (trim, volume) that don't change them.
   const allMuted = allClipsMuted(doc);
-  const segments = doc.segments;
-  const tool = doc.tool;
   const bar = useMemo(() => {
     const toolButton = (args: {
       tool: Exclude<VideoTool, "none">;
       action: KeybindAction;
       label: string;
-      mobileLabel: string;
+      mobileLabel?: string;
       icon: IconSvgElement;
     }) => {
-      const open = tool === args.tool;
+      const open = doc.tool === args.tool;
       return (
         <HintButton
           label={open ? `Close ${args.label.toLowerCase()}` : args.label}
-          mobileLabel={args.mobileLabel}
+          mobileLabel={args.mobileLabel ?? args.label}
           icon={<Icon icon={args.icon} className="size-4" />}
           {...numberedHint(args.action)}
           platform={platform}
@@ -971,7 +900,7 @@ function VideoWorkspace({
         />
         <CutButton
           store={playhead}
-          segments={segments}
+          segments={doc.segments}
           platform={platform}
           disabled={exporting}
           onClick={commands.cut}
@@ -981,7 +910,6 @@ function VideoWorkspace({
           tool: "trim",
           action: "video.trimTool",
           label: "Trim",
-          mobileLabel: "Trim",
           icon: SecondBracketIcon,
         })}
         {toolButton({
@@ -995,7 +923,6 @@ function VideoWorkspace({
           tool: "speed",
           action: "video.speedTool",
           label: "Speed",
-          mobileLabel: "Speed",
           icon: GaugeIcon,
         })}
         {toolButton({
@@ -1007,7 +934,7 @@ function VideoWorkspace({
         })}
       </DockBar>
     );
-  }, [platform, exporting, commands, playhead, segments, tool, allMuted]);
+  }, [platform, exporting, commands, playhead, doc.segments, doc.tool, allMuted]);
 
   const doneButton = (
     <HintButton
@@ -1160,7 +1087,11 @@ function VideoWorkspace({
         <PhoneScroller>
           <Segmented
             label={scope === "clip" ? `${clipLabel} speed` : "Playback speed"}
-            value={clipsDiffer("speed") ? MIXED : String(shownSpeed)}
+            value={
+              scope === "all" && doc.segments.some((s) => s.speed !== undefined)
+                ? MIXED
+                : String(shownSpeed)
+            }
             options={SPEED_OPTIONS}
             isValue={isSpeedOption}
             onChange={(value) => commands.setSpeed(Number(value))}
@@ -1186,11 +1117,10 @@ function VideoWorkspace({
     // clips the label says the fade is on the whole video, not the clip the scope points at.
     <div className="flex shrink-0 items-center gap-2">
       <span className="shrink-0 text-xs text-ink-muted">
-        {multiClip ? "Video " : ""}
-        {edge === "in" ? (multiClip ? "fade in" : "Fade in") : multiClip ? "fade out" : "Fade out"}
+        {multiClip ? `Video fade ${edge}` : `Fade ${edge}`}
       </span>
       <Segmented
-        label={`${edge === "in" ? "Fade in" : "Fade out"}${multiClip ? " for the whole video" : ""}`}
+        label={`Fade ${edge}${multiClip ? " for the whole video" : ""}`}
         value={String(edge === "in" ? doc.fadeIn : doc.fadeOut)}
         options={FADE_OPTIONS}
         isValue={isFadeOption}
@@ -1201,80 +1131,69 @@ function VideoWorkspace({
     </div>
   );
 
-  const mutePressed = shownMuted;
-  const audioTray = hasAudio ? (
-    <TrayRow>
-      {scopeSwitch}
-      <PhoneScroller>
-        <div className="flex items-center gap-3 max-sm:gap-2">
-          <HintButton
-            label={mutePressed ? "Unmute" : "Mute"}
-            showLabel
-            labelClassName="max-sm:hidden"
-            icon={<Icon icon={mutePressed ? VolumeOffIcon : VolumeHighIcon} className="size-4" />}
-            combo={comboFor("video.mute")}
-            platform={platform}
-            pressed={mutePressed}
-            variant={mutePressed ? "secondary" : "ghost"}
-            disabled={exporting}
-            onClick={commands.toggleMute}
-          />
-          <InlineSlider
-            label={scope === "clip" ? `${clipLabel} volume` : "Volume"}
-            value={Math.round(shownVolume * 100)}
-            min={0}
-            max={200}
-            unit="%"
-            className="w-52 shrink-0 max-sm:w-36"
-            labelClassName="min-w-0! text-xs! font-normal! text-ink-muted! max-sm:sr-only"
-            onChange={(percent) =>
-              setDraftVolume((draft) => ({
-                value: percent / 100,
-                // Keep the clip the drag started on even if the playhead moves meanwhile.
-                target: draft?.target ?? adjustTargetRef.current,
-              }))
-            }
-            onCommit={(percent) => {
-              const target = draftVolume?.target ?? adjustTargetRef.current;
-              setDraftVolume(null);
-              commit((s) => setSegmentVolume(s, target, percent / 100));
-            }}
-          />
-          <DockDivider className="max-sm:hidden" />
-          {fadeControl("in")}
-          {fadeControl("out")}
-        </div>
-      </PhoneScroller>
-      {narrow ? doneButton : null}
-    </TrayRow>
-  ) : (
-    <TrayRow>
-      <span className="flex items-center gap-2 px-1 text-xs whitespace-nowrap text-ink-muted max-sm:flex-1">
-        <Icon icon={VolumeOffIcon} className="size-4" />
-        This video has no audio track
-      </span>
-      {narrow ? doneButton : null}
-    </TrayRow>
-  );
+  const audioTray =
+    probe.sourceAudio !== null ? (
+      <TrayRow>
+        {scopeSwitch}
+        <PhoneScroller>
+          <div className="flex items-center gap-3 max-sm:gap-2">
+            <HintButton
+              label={shownMuted ? "Unmute" : "Mute"}
+              showLabel
+              labelClassName="max-sm:hidden"
+              icon={<Icon icon={shownMuted ? VolumeOffIcon : VolumeHighIcon} className="size-4" />}
+              combo={comboFor("video.mute")}
+              platform={platform}
+              pressed={shownMuted}
+              variant={shownMuted ? "secondary" : "ghost"}
+              disabled={exporting}
+              onClick={commands.toggleMute}
+            />
+            <InlineSlider
+              label={scope === "clip" ? `${clipLabel} volume` : "Volume"}
+              value={Math.round(shownVolume * 100)}
+              min={0}
+              max={200}
+              unit="%"
+              className="w-52 shrink-0 max-sm:w-36"
+              labelClassName="min-w-0! text-xs! font-normal! text-ink-muted! max-sm:sr-only"
+              onChange={(percent) =>
+                setDraftVolume((draft) => ({
+                  value: percent / 100,
+                  // Keep the clip the drag started on even if the playhead moves meanwhile.
+                  target: draft?.target ?? adjustTargetRef.current,
+                }))
+              }
+              onCommit={(percent) => {
+                const target = draftVolume?.target ?? adjustTargetRef.current;
+                setDraftVolume(null);
+                commit((s) => setSegmentVolume(s, target, percent / 100));
+              }}
+            />
+            <DockDivider className="max-sm:hidden" />
+            {fadeControl("in")}
+            {fadeControl("out")}
+          </div>
+        </PhoneScroller>
+        {narrow ? doneButton : null}
+      </TrayRow>
+    ) : (
+      <TrayRow>
+        <span className="flex items-center gap-2 px-1 text-xs whitespace-nowrap text-ink-muted max-sm:flex-1">
+          <Icon icon={VolumeOffIcon} className="size-4" />
+          This video has no audio track
+        </span>
+        {narrow ? doneButton : null}
+      </TrayRow>
+    );
 
-  const tray = (() => {
-    switch (doc.tool) {
-      case "none":
-        return null;
-      case "trim":
-        return trimTray;
-      case "crop":
-        return cropTray;
-      case "speed":
-        return speedTray;
-      case "audio":
-        return audioTray;
-      default: {
-        const _exhaustive: never = doc.tool;
-        return _exhaustive;
-      }
-    }
-  })();
+  const tray = {
+    none: null,
+    trim: trimTray,
+    crop: cropTray,
+    speed: speedTray,
+    audio: audioTray,
+  }[doc.tool];
 
   const paused = shuttle.kind === "paused";
   const transport = useMemo(
@@ -1282,13 +1201,7 @@ function VideoWorkspace({
       <div className="flex items-center gap-0.5" role="toolbar" aria-label="Playback">
         <HintButton
           label={paused ? "Play" : "Pause"}
-          icon={
-            paused ? (
-              <Icon icon={PlayIcon} className="size-4" />
-            ) : (
-              <Icon icon={PauseIcon} className="size-4" />
-            )
-          }
+          icon={<Icon icon={paused ? PlayIcon : PauseIcon} className="size-4" />}
           combo={comboFor("video.playPause")}
           platform={platform}
           variant="secondary"
@@ -1395,11 +1308,10 @@ function VideoWorkspace({
 
           {shuttle.kind === "playing" && (shuttle.speed > 1 || shuttle.direction === "backward") ? (
             <div className="timecode absolute top-3 left-4 flex items-center gap-1.5 rounded-sm bg-canvas/80 px-2 py-1 text-xs text-ink shadow-sm backdrop-blur-sm">
-              {shuttle.direction === "forward" ? (
-                <Icon icon={FastForwardIcon} className="size-3.5" />
-              ) : (
-                <Icon icon={Backward01Icon} className="size-3.5" />
-              )}
+              <Icon
+                icon={shuttle.direction === "forward" ? FastForwardIcon : Backward01Icon}
+                className="size-3.5"
+              />
               {shuttle.speed}×
             </div>
           ) : null}
@@ -1489,13 +1401,7 @@ function CutButton(props: {
     <HintButton
       label={deleted ? "Restore segment" : "Cut segment"}
       mobileLabel={deleted ? "Restore" : "Cut"}
-      icon={
-        deleted ? (
-          <Icon icon={RotateLeft01Icon} className="size-4" />
-        ) : (
-          <Icon icon={Delete02Icon} className="size-4" />
-        )
-      }
+      icon={<Icon icon={deleted ? RotateLeft01Icon : Delete02Icon} className="size-4" />}
       {...numberedHint("video.cutSegment")}
       platform={props.platform}
       disabled={props.disabled}

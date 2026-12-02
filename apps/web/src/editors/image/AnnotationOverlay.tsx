@@ -23,6 +23,7 @@ import {
   type ImageDocumentState,
   type ImageSize,
   type NormalizedPoint,
+  type NormalizedRect,
 } from "@edit-here/core";
 import {
   useLayoutEffect,
@@ -46,13 +47,7 @@ type Gesture =
       readonly points: NormalizedPoint[];
     }
   | {
-      readonly kind: "arrow";
-      readonly pointerId: number;
-      readonly id: string;
-      readonly from: NormalizedPoint;
-    }
-  | {
-      readonly kind: "rectangle";
+      readonly kind: "arrow" | "rectangle";
       readonly pointerId: number;
       readonly id: string;
       readonly from: NormalizedPoint;
@@ -114,12 +109,30 @@ const CURSOR: Readonly<Record<AnnotationOverlayProps["tool"], string>> = {
 };
 
 /** An outline width or offset that stays the same on screen at any stage zoom. */
-const unzoomedPx = (px: number): string => `calc(${px}px / var(--stage-zoom, 1))`;
+export const unzoomedPx = (px: number): string => `calc(${px}px / var(--stage-zoom, 1))`;
 
 const noDraft = (): ImageDocumentState | null => null;
 
-function pct(value: number): string {
+export function pct(value: number): string {
   return `${value * 100}%`;
+}
+
+/** `rect` (view space) placed over the overlay in percentages. */
+export function placePct(rect: NormalizedRect) {
+  return { left: pct(rect.x), top: pct(rect.y), width: pct(rect.width), height: pct(rect.height) };
+}
+
+/** Where `event` lands on `el`, in view space (0..1 over it). */
+export function viewPoint(
+  el: Element | null,
+  event: { clientX: number; clientY: number },
+): NormalizedPoint {
+  const rect = el?.getBoundingClientRect();
+  if (rect === undefined || rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
+  return {
+    x: (event.clientX - rect.left) / rect.width,
+    y: (event.clientY - rect.top) / rect.height,
+  };
 }
 
 /**
@@ -198,14 +211,8 @@ export function AnnotationOverlay({
       tolerance: hitTolerance(),
     });
 
-  const toView = (event: { clientX: number; clientY: number }): NormalizedPoint => {
-    const rect = surfaceRef.current?.getBoundingClientRect();
-    if (rect === undefined || rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
-    return {
-      x: (event.clientX - rect.left) / rect.width,
-      y: (event.clientY - rect.top) / rect.height,
-    };
-  };
+  const toView = (event: { clientX: number; clientY: number }) =>
+    viewPoint(surfaceRef.current, event);
 
   const setDraft = (next: ImageDocumentState | null) => {
     draftRef.current = next;
@@ -292,8 +299,8 @@ export function AnnotationOverlay({
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || textEdit !== null) return;
     const point = toView(event);
+    event.preventDefault();
     if (tool === "text") {
-      event.preventDefault();
       const hit = hitAt(base, point);
       if (hit !== null && hit.kind === "text") {
         editExistingText(hit);
@@ -303,7 +310,6 @@ export function AnnotationOverlay({
       openText({ id: randomId(), topLeft: point, value: "", existing: null });
       return;
     }
-    event.preventDefault();
     captureRef.current?.setPointerCapture(event.pointerId);
     draftRef.current = null;
     const id = randomId();
@@ -336,10 +342,8 @@ export function AnnotationOverlay({
         };
         return;
       case "arrow":
-        gestureRef.current = { kind: "arrow", pointerId: event.pointerId, id, from: point };
-        return;
       case "rectangle":
-        gestureRef.current = { kind: "rectangle", pointerId: event.pointerId, id, from: point };
+        gestureRef.current = { kind: tool, pointerId: event.pointerId, id, from: point };
         return;
       default: {
         const _exhaustive: never = tool;
@@ -470,10 +474,7 @@ export function AnnotationOverlay({
         ref={captureRef}
         className="pointer-events-auto absolute touch-none"
         style={{
-          left: pct(bounds.x),
-          top: pct(bounds.y),
-          width: pct(bounds.width),
-          height: pct(bounds.height),
+          ...placePct(bounds),
           cursor: tool === "select" && hovering ? "move" : CURSOR[tool],
         }}
         onPointerDown={onPointerDown}
@@ -495,10 +496,7 @@ export function AnnotationOverlay({
           aria-hidden="true"
           className="absolute outline-solid outline-brand"
           style={{
-            left: pct(box.x),
-            top: pct(box.y),
-            width: pct(box.width),
-            height: pct(box.height),
+            ...placePct(box),
             outlineWidth: unzoomedPx(1.5),
             outlineOffset: unzoomedPx(0),
           }}

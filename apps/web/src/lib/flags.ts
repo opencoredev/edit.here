@@ -11,8 +11,6 @@ export const HOME_HEADLINES = {
   local: "Edit images and videos without uploading them.",
 } as const;
 
-export type HomeHeadlineVariant = keyof typeof HOME_HEADLINES;
-
 export const homeHeadlineFlag = defineFlag<string>("home-headline", { default: "control" });
 
 /** The headline for an assigned variant key; anything unknown, or none, shows the control. */

@@ -3,7 +3,6 @@
  * export rasterizes and encodes. Only the editor (`export-client.ts`) talks to this dedicated
  * worker, so its messages are the protocol's types.
  */
-import type { ImageDocumentState } from "@edit-here/core";
 import { TEXT_FONT_FACES, type ExportRequest, type ExportResponse } from "./export-protocol";
 import { exportImageBlob } from "./render";
 
@@ -27,14 +26,12 @@ function loadTextFont(): Promise<boolean> {
   return textFont;
 }
 
-const hasText = (state: ImageDocumentState): boolean =>
-  state.annotations.some((annotation) => annotation.kind === "text");
-
 async function handle(request: ExportRequest): Promise<ExportResponse> {
   const { id } = request;
   try {
     if (typeof OffscreenCanvas === "undefined") return { id, kind: "unsupported" };
-    if (hasText(request.state) && !(await loadTextFont())) return { id, kind: "unsupported" };
+    const hasText = request.state.annotations.some((annotation) => annotation.kind === "text");
+    if (hasText && !(await loadTextFont())) return { id, kind: "unsupported" };
     const blob = await exportImageBlob({
       source: request.source,
       sourceSize: request.sourceSize,

@@ -105,62 +105,22 @@ type ToolButton = {
   readonly label: string;
   /** One word under the icon on phones. */
   readonly short: string;
-  /** The tool's catalog entry: its first key is the number badge, the second the letter alias. */
-  readonly action: ToolAction;
   readonly glyph: IconSvgElement;
 };
 
-type ToolAction = Extract<KeybindAction, `image.${ImageTool}`>;
-
 const DRAW_TOOLS: readonly ToolButton[] = [
-  {
-    tool: "select",
-    label: "Select and move",
-    short: "Select",
-    action: "image.select",
-    glyph: Cursor01Icon,
-  },
-  { tool: "pen", label: "Pen", short: "Pen", action: "image.pen", glyph: PencilIcon },
-  {
-    tool: "highlighter",
-    label: "Highlighter",
-    short: "Mark",
-    action: "image.highlighter",
-    glyph: HighlighterIcon,
-  },
-  {
-    tool: "arrow",
-    label: "Arrow",
-    short: "Arrow",
-    action: "image.arrow",
-    glyph: ArrowUpRight01Icon,
-  },
-  {
-    tool: "rectangle",
-    label: "Rectangle",
-    short: "Box",
-    action: "image.rectangle",
-    glyph: SquareIcon,
-  },
-  { tool: "text", label: "Text", short: "Text", action: "image.text", glyph: TextIcon },
+  { tool: "select", label: "Select and move", short: "Select", glyph: Cursor01Icon },
+  { tool: "pen", label: "Pen", short: "Pen", glyph: PencilIcon },
+  { tool: "highlighter", label: "Highlighter", short: "Mark", glyph: HighlighterIcon },
+  { tool: "arrow", label: "Arrow", short: "Arrow", glyph: ArrowUpRight01Icon },
+  { tool: "rectangle", label: "Rectangle", short: "Box", glyph: SquareIcon },
+  { tool: "text", label: "Text", short: "Text", glyph: TextIcon },
 ];
 
 const IMAGE_TOOLS: readonly ToolButton[] = [
-  {
-    tool: "redact",
-    label: "Redact",
-    short: "Redact",
-    action: "image.redact",
-    glyph: ViewOffSlashIcon,
-  },
-  { tool: "crop", label: "Crop", short: "Crop", action: "image.crop", glyph: CropIcon },
-  {
-    tool: "frame",
-    label: "Frame and background",
-    short: "Frame",
-    action: "image.frame",
-    glyph: CenterFocusIcon,
-  },
+  { tool: "redact", label: "Redact", short: "Redact", glyph: ViewOffSlashIcon },
+  { tool: "crop", label: "Crop", short: "Crop", glyph: CropIcon },
+  { tool: "frame", label: "Frame and background", short: "Frame", glyph: CenterFocusIcon },
 ];
 
 const TRAY_LABELS: Readonly<Record<ImageTool, string>> = {
@@ -183,10 +143,6 @@ export type ImageDockProps = {
   cropSize: ImageSize;
   aspect: AspectPreset;
   onAspect: (aspect: AspectPreset) => void;
-  onTool: (tool: ImageTool) => void;
-  onRotate: () => void;
-  onFlip: () => void;
-  onReset: () => void;
   onFinishCrop: () => void;
   onRedactionStyle: (style: RedactionStyle) => void;
   onIntensity: (value: number, phase: "live" | "commit") => void;
@@ -195,7 +151,6 @@ export type ImageDockProps = {
   onBringForward: () => void;
   onSendBackward: () => void;
   onLayerRadius: (radius: number, phase: "live" | "commit") => void;
-  onAddImage: () => void;
   onAnnotationStyle: (patch: Partial<AnnotationStyle>, phase: "live" | "commit") => void;
   onFrame: (patch: Partial<FrameConfig>, phase: "live" | "commit") => void;
   onTransparent: (transparent: boolean) => void;
@@ -215,12 +170,14 @@ export type ImageDockProps = {
 
 export type CropTargetOption = { readonly value: string; readonly label: string };
 
-export type ImageToolBarProps = Pick<
-  ImageDockProps,
-  "platform" | "onTool" | "onAddImage" | "onRotate" | "onFlip" | "onReset"
-> & {
+export type ImageToolBarProps = Pick<ImageDockProps, "platform"> & {
   /** The active tool. */
   tool: ImageTool;
+  onTool: (tool: ImageTool) => void;
+  onAddImage: () => void;
+  onRotate: () => void;
+  onFlip: () => void;
+  onReset: () => void;
 };
 
 /**
@@ -236,14 +193,15 @@ export const ImageToolBar = memo(function ImageToolBar({
   onFlip,
   onReset,
 }: ImageToolBarProps) {
-  const toolButton = ({ tool, label, short, action, glyph }: ToolButton) => (
+  const toolButton = ({ tool, label, short, glyph }: ToolButton) => (
     <HintButton
       key={tool}
       label={label}
       mobileLabel={short}
       icon={<Icon icon={glyph} className="size-4" />}
       onClick={() => onTool(tool)}
-      {...numberedHint(action)}
+      // The catalog entry's first key is the number badge, the second the letter alias.
+      {...numberedHint(`image.${tool}`)}
       platform={platform}
       pressed={active === tool}
       variant={active === tool ? "secondary" : "ghost"}
@@ -289,6 +247,11 @@ export const ImageToolBar = memo(function ImageToolBar({
     </DockBar>
   );
 });
+
+/** The tool a keyboard action picks, if it picks one. */
+export function toolForAction(action: KeybindAction): ImageTool | undefined {
+  return [...DRAW_TOOLS, ...IMAGE_TOOLS].find((button) => `image.${button.tool}` === action)?.tool;
+}
 
 /** Label for the options row of the active tool. */
 export function imageOptionsLabel(tool: ImageTool): string {

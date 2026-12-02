@@ -10,33 +10,19 @@ const TEXT_FAMILIES: ReadonlySet<string> = new Set(TEXT_FONT_FACES.map((face) =>
 
 let generation = 0;
 const listeners = new Set<() => void>();
-
-/** `FontFace.family` may come back quoted, as CSS wrote it. */
-function familyName(family: string): string {
-  return family.replace(/^["']|["']$/g, "");
-}
-
-if (typeof document !== "undefined") {
-  document.fonts.addEventListener("loadingdone", (event) => {
-    if (!event.fontfaces.some((face) => TEXT_FAMILIES.has(familyName(face.family)))) return;
-    generation += 1;
-    for (const listener of listeners) listener();
-  });
-}
-
-/** The current count; a `useSyncExternalStore` snapshot. */
-export function textFontGeneration(): number {
-  return generation;
-}
-
-/** A size and weight of the canvas text font, for `document.fonts` checks and loads. */
-const TEXT_FONT_PROBE = `600 16px "${TEXT_FONT_FACES[0].family}"`;
-
 let settled = false;
 let ready: Promise<void> = Promise.resolve();
 
 if (typeof document !== "undefined") {
-  ready = document.fonts.load(TEXT_FONT_PROBE).then(
+  document.fonts.addEventListener("loadingdone", (event) => {
+    // `FontFace.family` may come back quoted, as CSS wrote it.
+    const families = event.fontfaces.map((face) => face.family.replace(/^["']|["']$/g, ""));
+    if (!families.some((family) => TEXT_FAMILIES.has(family))) return;
+    generation += 1;
+    for (const listener of listeners) listener();
+  });
+  // A size and weight of the canvas text font, for `document.fonts` checks and loads.
+  ready = document.fonts.load(`600 16px "${TEXT_FONT_FACES[0].family}"`).then(
     () => undefined,
     () => undefined,
   );
@@ -44,6 +30,11 @@ if (typeof document !== "undefined") {
     settled = true;
     for (const listener of listeners) listener();
   });
+}
+
+/** The current count; a `useSyncExternalStore` snapshot. */
+export function textFontGeneration(): number {
+  return generation;
 }
 
 /** Resolves once the canvas text font has loaded or failed to. */

@@ -80,16 +80,6 @@ function sameGeometry(a: StagePaint, b: StagePaint): boolean {
   );
 }
 
-/**
- * Whether two paints draw their annotations onto the same base, so only annotations differ. The
- * same boxes can be drawn at draft and then exact quality, so their footprints are compared too.
- */
-function sameScene(a: StagePaint, b: StagePaint): boolean {
-  return (
-    sameGeometry(a, b) && a.redactions === b.redactions && a.redactionBoxes === b.redactionBoxes
-  );
-}
-
 function atOrigin(paint: StagePaint): boolean {
   return paint.underAt.x === 0 && paint.underAt.y === 0;
 }
@@ -119,10 +109,7 @@ function redactionChange(previous: StagePaint, next: StagePaint): PixelRepaint {
     case "full":
       return FULL;
     case "partial": {
-      const rect = plan.region.reduce<PixelRect | null>(
-        (union, r) => unionPixelRects(union, r),
-        null,
-      );
+      const rect = plan.region.reduce<PixelRect | null>(unionPixelRects, null);
       return rect === null ? NONE : { kind: "region", rect };
     }
     default: {
@@ -154,12 +141,7 @@ function footprint(annotation: ImageAnnotation, paint: StagePaint): PixelRect | 
   ) {
     return cached.rect;
   }
-  const rect = annotationPaintRect({
-    annotation,
-    geometry: paint.geometry,
-    sourceSize: paint.sourceSize,
-    layout: paint.layout,
-  });
+  const rect = annotationPaintRect({ ...paint, annotation });
   footprints.set(annotation, {
     layout: paint.layout,
     geometry: paint.geometry,
@@ -189,7 +171,15 @@ function contains(outer: PixelRect, inner: PixelRect): boolean {
  * redaction boxes changed instead, the pixels their repaint redoes (see `redactionChange`).
  */
 function changedPixels(previous: StagePaint, next: StagePaint): PixelRepaint {
-  if (!sameScene(previous, next)) return redactionChange(previous, next);
+  // Only the annotations differ when both draw onto the same base. The same boxes can be drawn
+  // at draft and then exact quality, so their footprints are compared too.
+  if (
+    !sameGeometry(previous, next) ||
+    previous.redactions !== next.redactions ||
+    previous.redactionBoxes !== next.redactionBoxes
+  ) {
+    return redactionChange(previous, next);
+  }
   return annotationChangeRegion({
     before: previous.shows,
     after: next.shows,
@@ -261,8 +251,7 @@ export function createStagePainter(): StagePainter {
       const toDisplay = shown === null ? FULL : changedPixels(shown, next);
       shown = next;
       if (toDisplay.kind === "none") return;
-      const placed = next.underAt.x === 0 && next.underAt.y === 0;
-      if (next.extras.length === 0 && placed) {
+      if (next.extras.length === 0 && atOrigin(next)) {
         copyPixels(display, next.under, toDisplay);
         // Nothing is drawn over the cache at rest. Keep the work canvas a little in case another
         // gesture follows, then let it go rather than hold a composition-sized buffer.
@@ -297,18 +286,12 @@ export function createStagePainter(): StagePainter {
       const onWork = changed.kind === "region" ? closeOver(changed.rect, next) : changed;
       if (onWork.kind !== "none") {
         paintComposition({
+          ...next,
           ctx: context2d(work),
           canvas: work,
           size,
-          under: next.under,
-          underAt: next.underAt,
           region: onWork.kind === "region" ? onWork.rect : null,
           annotations: next.extras,
-          geometry: next.geometry,
-          sourceSize: next.sourceSize,
-          layout: next.layout,
-          layers: next.layers,
-          redactions: next.redactions,
         });
       }
       workPaint = next;

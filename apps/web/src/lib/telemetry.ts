@@ -59,11 +59,6 @@ export class PendingOpens {
 /** An editor's actions as far as "has it opened" goes. */
 export type ReadinessActions = Pick<EditorToolbarActions, "exportFile" | "busy">;
 
-/** Whether an editor has finished loading its file: both editors register `exportFile` only then. */
-export function editorReady(actions: ReadinessActions): boolean {
-  return actions.exportFile !== undefined;
-}
-
 /**
  * The `editor_opened` properties once the open session's editor has loaded its file, the first
  * time only; `null` before that, for a file that failed to decode, or once it was counted.
@@ -75,7 +70,8 @@ export function readyOpen(args: {
 }): { readonly kind: MediaKind; readonly source: OpenSource } | null {
   const { session, registered, pending } = args;
   if (session === null || registered === null || registered.sessionId !== session.id) return null;
-  if (!editorReady(registered.actions)) return null;
+  // Both editors register `exportFile` only once they have loaded their file.
+  if (registered.actions.exportFile === undefined) return null;
   const source = pending.ready(session.id);
   return source === undefined ? null : { kind: session.kind, source };
 }

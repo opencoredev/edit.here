@@ -1,12 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useIsNarrow } from "../lib/use-is-narrow";
 
 /*
@@ -31,8 +24,7 @@ function useHeight(): [number, (element: HTMLElement | null) => void] {
     observer.observe(element);
     return () => observer.disconnect();
   }, [element]);
-  const ref = useCallback((next: HTMLElement | null) => setElement(next), []);
-  return [element === null ? 0 : height, ref];
+  return [element === null ? 0 : height, setElement];
 }
 
 type EditorFrameProps = {
@@ -211,24 +203,17 @@ export function PhoneScroller({ children }: { children: ReactNode }) {
  */
 export function DockBar({ label, children }: { label: string; children: ReactNode }) {
   const narrow = useIsNarrow();
-  if (narrow) {
-    return (
-      <div
-        role="toolbar"
-        aria-label={label}
-        className="dock-surface pointer-events-auto w-full rounded-lg p-1"
-      >
-        <FadeScroller innerClassName="gap-0.5">{children}</FadeScroller>
-      </div>
-    );
-  }
   return (
     <div
       role="toolbar"
       aria-label={label}
-      className="dock-surface pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md p-1 [scrollbar-width:none]"
+      className={
+        narrow
+          ? "dock-surface pointer-events-auto w-full rounded-lg p-1"
+          : "dock-surface pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md p-1 [scrollbar-width:none]"
+      }
     >
-      {children}
+      {narrow ? <FadeScroller innerClassName="gap-0.5">{children}</FadeScroller> : children}
     </div>
   );
 }

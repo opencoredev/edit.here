@@ -10,7 +10,7 @@ import type { Cropper as CropperApi, CropValue } from "@zriz/react";
 import * as Cropper from "@zriz/react/cropper";
 import "@zriz/react/styles.css";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { aspectRatioOf, type AspectPreset } from "./aspect";
+import { ASPECT_RATIOS, type AspectPreset } from "./aspect";
 
 type CropStageProps = {
   file: File;
@@ -86,7 +86,7 @@ export function CropStage({ file, geometry, aspect, onCommit, onLive, onError }:
       src={file}
       actionsRef={cropperRef}
       defaultValue={initialValue}
-      aspect={aspectRatioOf(aspect)}
+      aspect={ASPECT_RATIOS[aspect]}
       onLoad={() => setReady(true)}
       onError={(error) => onError(`Could not load the image for cropping (${error.code}).`)}
       onValueChange={(value) => onLive(geometryFromValue(value))}
