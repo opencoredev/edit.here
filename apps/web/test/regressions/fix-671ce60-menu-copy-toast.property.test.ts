@@ -1,7 +1,7 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import * as fc from "fast-check";
 import { createElement, useEffect } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot } from "react-dom/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { EditorCommonProps } from "../../src/editors/types";
 
@@ -17,7 +17,7 @@ const stage = await vi.hoisted(async () => {
     console: globalThis.console,
     settings: { disableErrorCapturing: true },
   });
-  populateGlobal(globalThis, window, {
+  const populated = populateGlobal(globalThis, window, {
     bindFunctions: true,
     additionalKeys: [
       "Request",
@@ -45,16 +45,17 @@ const stage = await vi.hoisted(async () => {
   // Without WAAPI, Motion animates on its own frame loop; happy-dom's cancelled animations reject.
   Reflect.deleteProperty(Element.prototype, "animate");
   return {
-    copy: { lands: true, delayMs: 0 },
-    /** The latest copy the stand-in editor started, so a run can wait for it to settle. */
-    lastCopy: null as Promise<void> | null,
+    window,
+    populated,
     mounted: false,
+    /** Copies the editor started, each settled by the run through its resolve and reject. */
+    copies: [] as { readonly resolve: () => void; readonly reject: (cause: Error) => void }[],
   };
 });
 
 /**
  * The image editor draws with canvas and writes to the clipboard, which happy-dom lacks. This
- * stand-in makes Copy the header's main action, and its copy lands or fails as the run says.
+ * stand-in makes Copy the header's main action, and hands each copy's outcome to the run.
  */
 vi.mock("../../src/editors/image/ImageEditor", () => ({
   ImageEditor: ({ onRegisterActions }: EditorCommonProps) => {
@@ -63,17 +64,10 @@ vi.mock("../../src/editors/image/ImageEditor", () => ({
       onRegisterActions({
         primaryAction: "copy",
         copyLabel: COPY_LABEL,
-        copy: () => {
-          const { lands, delayMs } = stage.copy;
-          const copy = new Promise<void>((resolve, reject) =>
-            setTimeout(
-              () => (lands ? resolve() : reject(new Error("The clipboard refused the image."))),
-              delayMs,
-            ),
-          );
-          stage.lastCopy = copy;
-          return copy;
-        },
+        copy: () =>
+          new Promise<void>((resolve, reject) => {
+            stage.copies.push({ resolve, reject });
+          }),
         exportLabel: "Export PNG",
         exportFile: async () => ({ fileName: "photo-edited.png", format: "image/png", note: null }),
       });
@@ -83,117 +77,161 @@ vi.mock("../../src/editors/image/ImageEditor", () => ({
 }));
 
 const COPY_LABEL = "Copy picture";
+const COPIED_TOAST = { role: "status", text: "Copied to the clipboard." };
 const PNG_HEADER = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1,
   0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89,
 ]);
 
-let root: Root;
+/** Every property this file replaces, with what it held, so afterAll can put it back. */
+const replaced: {
+  readonly target: object;
+  readonly key: PropertyKey;
+  readonly was: PropertyDescriptor | undefined;
+}[] = [];
+function replace(target: object, key: PropertyKey, value: unknown): void {
+  replaced.push({ target, key, was: Object.getOwnPropertyDescriptor(target, key) });
+  Object.defineProperty(target, key, { configurable: true, writable: true, value });
+}
 
-beforeAll(async () => {
-  vi.stubGlobal("indexedDB", new IDBFactory());
-  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
-  const { App } = await import("../../src/App");
-  const container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  root.render(createElement(App));
-  await vi.waitFor(
-    () => {
-      if (document.querySelector('input[type="file"]') === null) throw new Error("still booting");
+beforeAll(() => {
+  // happy-dom copies a style's every property on each set, so the theme provider's hundreds of
+  // CSS variables take seconds per mount. Nothing here reads them; skip them.
+  const setProperty = CSSStyleDeclaration.prototype.setProperty;
+  replace(
+    CSSStyleDeclaration.prototype,
+    "setProperty",
+    function (this: CSSStyleDeclaration, name: string, value: string | null, priority?: string) {
+      if (!name.startsWith("--")) setProperty.call(this, name, value, priority);
     },
-    { timeout: 20_000, interval: 5 },
   );
-  const input = document.querySelector('input[type="file"]');
-  if (!(input instanceof HTMLInputElement)) throw new Error("the shell has no file input");
-  // Opened the way the file picker opens one.
-  const file = new File([PNG_HEADER], "photo.png", { type: "image/png" });
-  Object.defineProperty(input, "files", { configurable: true, value: [file] });
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-  await vi.waitFor(
-    () => {
-      if (!stage.mounted) throw new Error("the image editor has not opened");
-    },
-    { timeout: 20_000, interval: 5 },
-  );
-}, 30_000);
-
-afterAll(() => {
-  root.unmount();
-  vi.unstubAllGlobals();
 });
 
-/** Toasts on screen: the shell's single live region holds one status or alert at a time. */
-const toasts = (): Element[] => [...document.querySelectorAll("[aria-live] [role]")];
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  for (const { target, key, was } of replaced.toReversed()) {
+    if (was === undefined) Reflect.deleteProperty(target, key);
+    else Object.defineProperty(target, key, was);
+  }
+  await stage.window.happyDOM.abort();
+  stage.window.close();
+  for (const key of stage.populated.keys) Reflect.deleteProperty(globalThis, key);
+  for (const [key, descriptor] of stage.populated.originals) {
+    Object.defineProperty(globalThis, key, descriptor);
+  }
+});
 
-/** Opens the header's More menu and returns its item for the editor's Copy action. */
-async function moreMenuCopyItem(label: string): Promise<HTMLElement> {
-  const more = document.querySelector('button[aria-label="More"]');
-  if (!(more instanceof HTMLElement)) throw new Error("the header has no More menu");
-  const item = (): HTMLElement | undefined =>
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (el) => el.textContent?.includes(label) === true,
-    );
-  await vi.waitFor(
-    () => {
-      if (item() === undefined) {
-        more.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
-        more.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-        more.click();
-      }
-      expect(item()).toBeDefined();
-    },
-    { timeout: 5_000, interval: 20 },
-  );
-  const found = item();
-  if (found === undefined) throw new Error("the More menu has no Copy item");
+/** Lets React render and commit what a click or a settled promise scheduled. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function button(label: string): HTMLElement {
+  const found = document.querySelector('button[aria-label="' + label + '"]');
+  if (!(found instanceof HTMLElement)) throw new Error("the header has no " + label + " button");
   return found;
 }
 
-/** The copy the menu item started, if it started one. */
-const startedCopy = (): Promise<void> | null => stage.lastCopy;
-
-/** Lets React render what a settled promise scheduled. */
-async function settle(): Promise<void> {
-  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
-}
+type Toast = { readonly role: string | null; readonly text: string };
 
 /**
- * One copy from the More menu: whether it lands, and how long the clipboard takes to say so.
- * Each run opens the themed menu, which is slow to render in happy-dom, so runs are few and lean
- * toward copies that land.
+ * A fresh page (new modules and database) with photo.png open in the stand-in editor. Runs `use` and
+ * returns every toast the page showed meanwhile, in order.
  */
-const menuCopies = fc.record({
-  lands: fc.oneof(
-    { weight: 3, arbitrary: fc.constant(true) },
-    { weight: 1, arbitrary: fc.constant(false) },
-  ),
-  delayMs: fc.integer({ min: 0, max: 30 }),
-});
+async function withOpenImage(use: () => Promise<void>): Promise<readonly Toast[]> {
+  vi.resetModules();
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  localStorage.clear();
+  sessionStorage.clear();
+  stage.mounted = false;
+  stage.copies = [];
+  const shown: Toast[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node instanceof Element && node.matches("[aria-live] [role]")) {
+          shown.push({ role: node.getAttribute("role"), text: node.textContent ?? "" });
+        }
+      }
+    }
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    const { App } = await import("../../src/App");
+    root.render(createElement(App));
+    await vi.waitFor(
+      () => {
+        if (document.querySelector('input[type="file"]') === null) throw new Error("still booting");
+      },
+      { timeout: 20_000, interval: 5 },
+    );
+    const input = document.querySelector('input[type="file"]');
+    if (!(input instanceof HTMLInputElement)) throw new Error("the shell has no file input");
+    // Opened the way the file picker opens one.
+    const file = new File([PNG_HEADER], "photo.png", { type: "image/png" });
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(
+      () => {
+        if (!stage.mounted) throw new Error("the image editor has not opened");
+      },
+      { timeout: 20_000, interval: 5 },
+    );
+    await settle();
+    observer.observe(document.body, { childList: true, subtree: true });
+    await use();
+    return shown;
+  } finally {
+    observer.disconnect();
+    root.unmount();
+    document.body.replaceChildren();
+    // The page's IndexedDB stays until the next visit stubs its own: work the page started (a
+    // storage probe) may still be finishing on it.
+  }
+}
+
+/** Opens the header's More menu with one click and returns its item for the editor's Copy. */
+async function moreMenuCopyItem(): Promise<HTMLElement> {
+  button("More").click();
+  await settle();
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (el) => el.textContent?.includes(COPY_LABEL) === true,
+  );
+  if (item === undefined) throw new Error("the More menu has no Copy item");
+  return item;
+}
 
 describe("fix 671ce60: Copy from the More menu says whether it copied", () => {
-  it("shows a status toast once a menu copy lands, and none for one that fails", async () => {
+  it('toasts "Copied to the clipboard." once a menu copy lands, and nothing when it fails or the header button copied', async () => {
     await fc.assert(
-      fc.asyncProperty(menuCopies, async (copy) => {
-        stage.copy = copy;
-        stage.lastCopy = null;
-        const item = await moreMenuCopyItem(COPY_LABEL);
-        const before = new Set(toasts());
-        item.click();
-        const started = startedCopy();
-        expect(started).not.toBeNull();
-        const landed = await started?.then(
-          () => true,
-          () => false,
-        );
-        expect(landed).toBe(copy.lands);
-        await settle();
-        const shown = toasts().filter((toast) => !before.has(toast));
-        expect(shown.map((toast) => toast.getAttribute("role"))).toEqual(
-          copy.lands ? ["status"] : [],
-        );
-      }),
-      { numRuns: 4 },
+      fc.asyncProperty(
+        fc.constantFrom("menu", "header button"),
+        fc.boolean(),
+        async (from, lands) => {
+          let label: string | null = null;
+          const shown = await withOpenImage(async () => {
+            const header = button(COPY_LABEL);
+            const copy = from === "menu" ? await moreMenuCopyItem() : header;
+            copy.click();
+            await settle();
+            expect(stage.copies).toHaveLength(1);
+            const [started] = stage.copies;
+            if (lands) started?.resolve();
+            else started?.reject(new Error("The clipboard refused the image."));
+            await settle();
+            label = header.getAttribute("aria-label");
+          });
+          // The header button says so itself; a menu item closes, so the shell toasts. A failed
+          // copy is the editor's to report, so the shell adds nothing.
+          expect(shown).toEqual(from === "menu" && lands ? [COPIED_TOAST] : []);
+          // The header button reads "Copied" for a copy that landed, wherever it started.
+          expect(label).toBe(lands ? "Copied" : COPY_LABEL);
+        },
+      ),
+      { numRuns: 12 },
     );
-  }, 60_000);
+  }, 120_000);
 });
