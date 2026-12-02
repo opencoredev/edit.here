@@ -9,12 +9,6 @@ export const THUMBNAIL_EDGE = 320;
 
 const QUALITY = 0.8;
 
-/** The scale that brings `size` down to `THUMBNAIL_EDGE` on its longest side (never up). */
-export function thumbnailScale(size: { readonly width: number; readonly height: number }): number {
-  const longest = Math.max(size.width, size.height);
-  return longest <= THUMBNAIL_EDGE || longest <= 0 ? 1 : THUMBNAIL_EDGE / longest;
-}
-
 type ThumbnailCanvas = HTMLCanvasElement | OffscreenCanvas;
 
 /** True for an OffscreenCanvas; `typeof` first, since some browsers have no such global. */
@@ -87,7 +81,9 @@ export function encodeThumbnail(
   height: number,
 ): Promise<string | null> {
   if (width <= 0 || height <= 0) return Promise.resolve(null);
-  const scale = thumbnailScale({ width, height });
+  // Brings the longest side down to `THUMBNAIL_EDGE` (never up).
+  const longest = Math.max(width, height);
+  const scale = longest <= THUMBNAIL_EDGE || longest <= 0 ? 1 : THUMBNAIL_EDGE / longest;
   const canvas = createThumbnailCanvas(
     Math.max(1, Math.round(width * scale)),
     Math.max(1, Math.round(height * scale)),
