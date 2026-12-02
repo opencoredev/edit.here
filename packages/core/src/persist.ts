@@ -311,6 +311,7 @@ function optionalField<T>(
   return check(value) ? value : INVALID;
 }
 
+/** A stored clip with its volume and speed overrides clamped to their ranges. */
 function decodeSegment(input: unknown): VideoSegment | Invalid {
   if (!isFields(input)) return INVALID;
   const { id, start, end, deleted } = input;
@@ -320,15 +321,16 @@ function decodeSegment(input: unknown): VideoSegment | Invalid {
   const muted = optionalField(input, "muted", isBoolean);
   const speed = optionalField(input, "speed", isFinite);
   if (volume === INVALID || muted === INVALID || speed === INVALID) return INVALID;
-  return {
+  const segment: { -readonly [K in keyof VideoSegment]: VideoSegment[K] } = {
     id,
     start,
     end,
     deleted,
-    ...(volume === undefined ? {} : { volume }),
-    ...(muted === undefined ? {} : { muted }),
-    ...(speed === undefined ? {} : { speed }),
   };
+  if (volume !== undefined) segment.volume = clampVideoVolume(volume);
+  if (muted !== undefined) segment.muted = muted;
+  if (speed !== undefined) segment.speed = clampVideoSpeed(speed);
+  return segment;
 }
 
 type StoredVideoState = Omit<
@@ -400,15 +402,7 @@ export function parseVideoDocumentState(
   const state: VideoDocumentState = {
     tool: stored.tool,
     duration: stored.duration,
-    segments: stored.segments.map((s): VideoSegment => ({
-      id: s.id,
-      start: s.start,
-      end: s.end,
-      deleted: s.deleted,
-      ...(s.volume === undefined ? {} : { volume: clampVideoVolume(s.volume) }),
-      ...(s.muted === undefined ? {} : { muted: s.muted }),
-      ...(s.speed === undefined ? {} : { speed: clampVideoSpeed(s.speed) }),
-    })),
+    segments: stored.segments,
     crop: stored.crop,
     cropEnabled: stored.cropEnabled,
     cropAspect: stored.cropAspect,
