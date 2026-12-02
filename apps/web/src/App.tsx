@@ -2,7 +2,6 @@ import {
   FILE_INPUT_ACCEPT,
   matchKeybind,
   type ColorMode,
-  type LoadedMediaMeta,
   type MediaKind,
   type ToastTone,
 } from "@edit-here/core";
@@ -643,9 +642,8 @@ export function App() {
     return () => listeners.abort();
   }, [openFiles, send]);
 
-  const meta: LoadedMediaMeta | null = session;
-  const restoring = meta !== null && restore !== null && restore.sessionId === meta.id;
-  const showHome = boot === "ready" && (meta === null || sessionFile === undefined);
+  const restoring = session !== null && restore !== null && restore.sessionId === session.id;
+  const showHome = boot === "ready" && (session === null || sessionFile === undefined);
 
   // Home lists what is saved each time it shows, after any save the closed editor queued.
   useEffect(() => {
@@ -669,7 +667,7 @@ export function App() {
         <Tooltip.Provider delay={350}>
           <div className="app-root" data-state={String(snapshot.value)}>
             <ShellHeader
-              meta={meta}
+              meta={session}
               actions={actions}
               exporting={exporting}
               copied={copied}
@@ -688,7 +686,7 @@ export function App() {
             {starMounted ? (
               <StarPromptHost
                 active={starEligible && boot === "ready"}
-                kind={meta?.kind ?? null}
+                kind={session?.kind ?? null}
                 onShown={(placement) => trackEvent("star_prompt_shown", { placement })}
                 onStar={(placement) => answerStar("star_prompt_clicked", placement)}
                 onDismiss={(placement) => answerStar("star_prompt_dismissed", placement)}
@@ -696,13 +694,13 @@ export function App() {
             ) : null}
 
             <main className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
-              {meta !== null && sessionFile !== undefined ? (
+              {session !== null && sessionFile !== undefined ? (
                 <div className="flex min-h-0 flex-1 flex-col">
-                  <EditorErrorBoundary key={meta.id} onClose={closeFile}>
+                  <EditorErrorBoundary key={session.id} onClose={closeFile}>
                     <Suspense fallback={<EditorLoading />}>
                       <EditorSlot
                         file={sessionFile}
-                        meta={meta}
+                        meta={session}
                         onStatus={onStatus}
                         onRegisterActions={onRegisterActions}
                         onReplaceFile={openFile}
@@ -739,14 +737,14 @@ export function App() {
 
             <KeybindsDialog
               open={keybindsOpen}
-              activeKind={meta?.kind ?? null}
+              activeKind={session?.kind ?? null}
               platform={platform}
               onOpenChange={(open) => send({ type: open ? "keybinds.open" : "keybinds.close" })}
             />
             <ToastBar toast={toast} onDismiss={(id) => send({ type: "toast.dismiss", id })} />
             <DropOverlay
               visible={dragDepth > 0}
-              hasSession={meta !== null}
+              hasSession={session !== null}
               canAppend={actions.appendFiles !== undefined}
               appendLabel={actions.appendLabel ?? "Add to file"}
               appendDetail={actions.appendDetail ?? "Keep editing this file"}
