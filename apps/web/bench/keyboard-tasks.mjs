@@ -267,8 +267,9 @@ function keyEvent(combo) {
   }
   if (last.length !== 1) throw new Error("unknown key " + last);
   const upper = last.toUpperCase();
-  const shifted = (modifiers & MODIFIERS.Shift) !== 0;
   const letter = /[A-Z]/.test(upper);
+  if (letter && last === upper && parts.length === 0) modifiers |= MODIFIERS.Shift;
+  const shifted = (modifiers & MODIFIERS.Shift) !== 0;
   const key = letter ? (shifted ? upper : last.toLowerCase()) : last;
   const code = letter ? "Key" + upper : /[0-9]/.test(last) ? "Digit" + last : undefined;
   const plain = (modifiers & (MODIFIERS.Ctrl | MODIFIERS.Meta | MODIFIERS.Alt)) === 0;
@@ -649,13 +650,6 @@ async function openSession(env, task) {
         type: event.text === undefined ? "rawKeyDown" : "keyDown",
         ...event,
       });
-      if (
-        event.text !== undefined &&
-        event.text !== "\r" &&
-        event.text.length === 1 &&
-        event.key === event.text
-      )
-        await send("Input.dispatchKeyEvent", { type: "char", ...event });
       await send("Input.dispatchKeyEvent", { type: "keyUp", ...event, text: undefined });
     },
     /** Press a key; when focus lands on a new element, measure its focus indicator. */
