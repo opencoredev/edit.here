@@ -43,8 +43,9 @@ const page = await vi.hoisted(async () => {
     }),
   });
   // Without WAAPI, Motion animates on its own frame loop; happy-dom's cancelled animations reject.
+  const animate = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
   Reflect.deleteProperty(Element.prototype, "animate");
-  return { window, populated };
+  return { animate, window, populated };
 });
 
 type Format = "image/png" | "image/jpeg" | "image/webp";
@@ -192,6 +193,7 @@ afterAll(async () => {
     if (was === undefined) Reflect.deleteProperty(target, key);
     else Object.defineProperty(target, key, was);
   }
+  if (page.animate !== undefined) Object.defineProperty(Element.prototype, "animate", page.animate);
   await page.window.happyDOM.abort();
   await page.window.happyDOM.close();
   for (const key of page.populated.keys) Reflect.deleteProperty(globalThis, key);

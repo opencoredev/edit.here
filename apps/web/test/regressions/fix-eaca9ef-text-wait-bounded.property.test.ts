@@ -347,6 +347,7 @@ describe("fix eaca9ef: the image editor waits at most 3s for Inter, and text ope
         endOnFailure: true,
         examples: [
           [{ kind: "settle", atMs: 1000, outcome: "loaded" }, [{ kind: "press", atMs: 500 }]],
+          [null, [{ kind: "press", atMs: 3500 }]],
         ],
       },
     );

@@ -43,11 +43,18 @@ const stage = await vi.hoisted(async () => {
     }),
   });
   // Without WAAPI, Motion animates on its own frame loop; happy-dom's cancelled animations reject.
+  const animate = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
   Reflect.deleteProperty(Element.prototype, "animate");
-  return { window, populated, mounted: 0 };
+  return { animate, window, populated, mounted: 0 };
 });
 
 type Analytics = typeof import("../../src/lib/analytics");
+
+/** Storage support is not what this file checks, so the probe answers at once instead of outliving a page's IndexedDB. */
+vi.mock("../../src/lib/blob-storage-probe", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/lib/blob-storage-probe")>()),
+  canStoreBlobs: async () => true,
+}));
 
 vi.mock("../../src/lib/analytics", async (importOriginal) => ({
   ...(await importOriginal<Analytics>()),
@@ -205,6 +212,8 @@ afterAll(async () => {
     if (was === undefined) Reflect.deleteProperty(target, key);
     else Object.defineProperty(target, key, was);
   }
+  if (stage.animate !== undefined)
+    Object.defineProperty(Element.prototype, "animate", stage.animate);
   await stage.window.happyDOM.abort();
   await stage.window.happyDOM.close();
   for (const key of stage.populated.keys) Reflect.deleteProperty(globalThis, key);
@@ -359,7 +368,25 @@ describe("fix 54f4194: the shell reports what an export wrote", () => {
           ]);
         });
       }),
-      { numRuns: 16 },
+      // A JPEG the canvas writes as PNG is the case the old shell counted wrong; every run checks it.
+      {
+        numRuns: 16,
+        examples: [
+          [
+            {
+              canvas: {
+                probe: { "image/png": true, "image/jpeg": true, "image/webp": false },
+                writes: {
+                  "image/png": "image/png",
+                  "image/jpeg": "image/png",
+                  "image/webp": "image/png",
+                },
+              },
+              requested: "image/jpeg",
+            },
+          ],
+        ],
+      },
     );
   }, 120_000);
 

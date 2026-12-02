@@ -20,12 +20,14 @@ const dom = await vi.hoisted(async () => {
   });
   const globals = populateGlobal(globalThis, window, { bindFunctions: true });
   // Without WAAPI, Motion animates on its own frame loop; happy-dom's cancelled animations reject.
+  const animate = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
   Reflect.deleteProperty(Element.prototype, "animate");
   const actEnvironment = Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT");
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
   return {
     /** Closes the page and puts back the globals it replaced. */
     async close(): Promise<void> {
+      if (animate !== undefined) Object.defineProperty(Element.prototype, "animate", animate);
       await window.happyDOM.close();
       for (const key of globals.keys) Reflect.deleteProperty(globalThis, key);
       for (const [key, descriptor] of globals.originals) {
