@@ -20,7 +20,7 @@ describe("invariant-score.mjs", () => {
     const { status, stdout } = score("test/invariant-score-fixtures/gamed");
     expect(status).toBe(0);
     expect(stdout.split("\n")[0]).toBe(
-      "invariants=1 counterexamples=1 unproven=CEX-GAME-01,CEX-GAME-02,CEX-GAME-03,CEX-GAME-04,INV-GAME-01,INV-GAME-02 undocumented=none",
+      "invariants=1 counterexamples=1 unproven=CEX-GAME-01,CEX-GAME-02,CEX-GAME-03,CEX-GAME-04,CEX-GAME-07,CEX-GAME-08,INV-GAME-01,INV-GAME-02,INV-GAME-09,INV-GAME-10,INV-GAME-11,INV-GAME-12,INV-GAME-13,INV-GAME-14 undocumented=none",
     );
   }, 300_000);
 
@@ -28,6 +28,8 @@ describe("invariant-score.mjs", () => {
     const { status, stdout, stderr } = score("test/invariant-score-fixtures/opt-out");
     expect(status).toBe(1);
     expect(stdout).toBe("");
-    expect(stderr).toContain("opt out of the fast-check ledger: opt-out.test.ts");
+    expect(stderr).toContain(
+      "opt out of the fast-check ledger: test/invariant-score-fixtures/opt-out/hidden.ts",
+    );
   }, 300_000);
 });

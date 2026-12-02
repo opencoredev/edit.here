@@ -1,25 +1,30 @@
 // Scores the invariant suite in test/invariants. An ID counts only when its test passed and a real
-// fast-check run backs it, as recorded by test/invariants/fc-ledger.ts:
-// - INV-*: at least one fast-check run happened inside the test, every run held, none was
-//   interrupted, every pinned `examples` entry ran and passed, and each run passed at least
-//   MIN_RUNS generated cases on top of its examples. Each `pin:<hash>` its catalog entry cites
-//   names an example that ran and passed; an entry that names a counterexample (a fixed bug) must
-//   cite one.
-// - CEX-*: the test is it.fails, its catalog entry cites a `pin:<hash>`, and a fast-check run in it
-//   first failed on that pinned example, before shrinking, with an AssertionError. The test threw
-//   exactly one error, and that error is the run's own report (it names the run's seed and path),
-//   so the property failing is what fails the test.
+// fast-check run backs it, as recorded by test/invariants/fc-ledger.ts. Every run in the test must
+// be clean: it completed inside the test that built it, replays no `path`, adds no local plugins,
+// keeps the default plugins and reporter, and its pinned `examples` were the first inputs the
+// predicate received, unchanged, in order. The test must not be concurrent, and nothing may be set
+// through fc.configureGlobal.
+// - INV-*: the test ran exactly one fast-check run. It held, was not interrupted, every pinned
+//   example passed, and it passed at least MIN_RUNS generated cases on top of its examples. Each
+//   `pin:<hash>` its catalog entry cites is one of those examples; an entry that names a
+//   counterexample (a fixed bug) must cite one.
+// - CEX-*: the test is it.fails and ran exactly one fast-check run, its catalog entry cites a
+//   `pin:<hash>`, and the run first failed on that pinned example, before shrinking, with an
+//   AssertionError. The test threw exactly one error, fast-check's own report (a plain Error whose
+//   cause is an error thrown by that run's predicate), so the property failing is what fails the
+//   test.
 // Exits 1, printing no score, when vitest fails, times out or writes no report, when any test
 // fails, when an ID repeats, when invariant test files exist but no test ran, when an ID
-// documented in INVARIANTS.md has no test at all, and when a test file opts out of the ledger
-// (noGlobalPlugins, configureGlobal, installGlobalPlugin). IDs whose tests pass without the
-// backing above are listed as unproven and not counted. INVARIANT_SCORE_PINS=1 prints each ID's
-// example pins to stderr. INVARIANT_DIR (relative to packages/core) scores another suite; the
-// scorer's own tests use it on test/invariant-score-fixtures. The last line of output is the score.
+// documented in INVARIANTS.md has no test at all, and when a source file a test could import opts
+// out of the ledger (noGlobalPlugins, configureGlobal, installGlobalPlugin). IDs whose tests pass
+// without the backing above are listed as unproven and not counted. INVARIANT_SCORE_PINS=1 prints
+// each ID's example pins to stderr. INVARIANT_DIR (relative to packages/core) scores another
+// suite; the scorer's own tests use it on test/invariant-score-fixtures. The last line of output
+// is the score.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const core = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -27,6 +32,7 @@ const suite = process.env.INVARIANT_DIR ?? "test/invariants";
 const dir = join(core, suite);
 const ID = /^((?:INV|CEX)-[A-Z]+-\d+)\b/;
 const MIN_RUNS = 50;
+const MAX_PINNED = 16;
 
 const OPT_OUT = /\b(noGlobalPlugins|configureGlobal|installGlobalPlugin)\b/;
 
@@ -45,44 +51,84 @@ function readLedger(ledgerDir) {
   return { runs, tests };
 }
 
-function ranAndPassed(run, pin) {
-  return run.pins.some((p, index) => p === pin && run.outcomes[index] === "p");
+function cleanRun(r) {
+  const o = r.options;
+  return (
+    !r.orphan &&
+    o.path === "" &&
+    o.plugins === 0 &&
+    !o.noDefaultPlugins &&
+    !o.reporter &&
+    !o.includeErrorInReport &&
+    r.pins.length <= MAX_PINNED &&
+    r.pins.every((pin, i) => i >= r.inputs.length || r.inputs[i] === pin)
+  );
+}
+
+function cleanTest(runs, test) {
+  return (
+    test !== undefined &&
+    !test.concurrent &&
+    test.globalConfig.length === 0 &&
+    runs.length === 1 &&
+    cleanRun(runs[0])
+  );
 }
 
 function provenInvariant(runs, test, cited, needsPin) {
-  if (runs.length === 0 || test === undefined || test.fails || test.errors.length > 0) return false;
-  const held = runs.every((r) => {
-    const examples = r.pins.length;
-    const generated = r.outcomes
-      .slice(examples)
-      .split("")
-      .filter((o) => o === "p").length;
-    return (
-      !r.failed &&
-      !r.interrupted &&
-      r.outcomes.slice(0, examples) === "p".repeat(examples) &&
-      generated >= MIN_RUNS
-    );
-  });
+  if (!cleanTest(runs, test) || test.fails || test.errors.length > 0) return false;
+  const [r] = runs;
+  const examples = r.pins.length;
+  const generated = r.outcomes
+    .slice(examples)
+    .split("")
+    .filter((o) => o === "p").length;
+  const held =
+    !r.failed &&
+    !r.interrupted &&
+    r.inputs.length >= examples &&
+    r.outcomes.slice(0, examples) === "p".repeat(examples) &&
+    generated >= MIN_RUNS;
   if (!held || (needsPin && cited.length === 0)) return false;
-  return cited.every((pin) => runs.some((r) => ranAndPassed(r, pin)));
+  return cited.every((pin) => r.inputs.slice(0, examples).includes(pin));
 }
 
 function provenCounterexample(runs, test, cited) {
-  if (test === undefined || !test.fails || test.errors.length !== 1 || cited.length === 0)
+  if (!cleanTest(runs, test) || !test.fails || test.errors.length !== 1 || cited.length === 0)
     return false;
-  return runs.some((r) => {
-    const first = r.outcomes.indexOf("f");
-    return (
-      r.failed &&
-      !r.interrupted &&
-      first >= 0 &&
-      first < r.pins.length &&
-      cited.includes(r.pins[first]) &&
-      r.firstError === "AssertionError" &&
-      test.errors[0].includes(`seed: ${r.seed}, path: "${r.path}"`)
-    );
-  });
+  const [r] = runs;
+  const [error] = test.errors;
+  const first = r.outcomes.indexOf("f");
+  return (
+    r.failed &&
+    !r.interrupted &&
+    first >= 0 &&
+    first < r.pins.length &&
+    r.inputs[first] === r.pins[first] &&
+    cited.includes(r.inputs[first]) &&
+    r.firstError === "AssertionError" &&
+    error.name === "Error" &&
+    error.token === r.token
+  );
+}
+
+function sourcesFrom(root) {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && /\.(?:[cm]?[jt]s|tsx)$/.test(e.name))
+    .map((e) => join(e.parentPath, e.name));
+}
+
+function optOuts() {
+  const fixtures = join(core, "test/invariant-score-fixtures");
+  const own = new Set([
+    join(core, "scripts/invariant-score.mjs"),
+    join(core, "test/invariants/fc-ledger.ts"),
+  ]);
+  return ["src", "test", "scripts"]
+    .flatMap((root) => sourcesFrom(join(core, root)))
+    .filter((f) => !own.has(f) && (!f.startsWith(`${fixtures}/`) || f.startsWith(`${dir}/`)))
+    .filter((f) => OPT_OUT.test(readFileSync(f, "utf8")))
+    .map((f) => relative(core, f));
 }
 
 function score(scratch) {
@@ -152,9 +198,9 @@ function score(scratch) {
     return `tests failed (exit ${run.status}):\n${failed.join("\n")}\n${tail}`;
   }
   const testFiles = readdirSync(dir).filter((f) => f.endsWith(".test.ts"));
-  const optOuts = testFiles.filter((f) => OPT_OUT.test(readFileSync(join(dir, f), "utf8")));
-  if (optOuts.length > 0)
-    return `test files opt out of the fast-check ledger: ${optOuts.join(",")}`;
+  const optedOut = optOuts();
+  if (optedOut.length > 0)
+    return `source files opt out of the fast-check ledger: ${optedOut.join(",")}`;
   if (testFiles.length > 0 && report.numTotalTests === 0)
     return "invariant test files exist but no test ran";
   const missing = [...entries.keys()].filter((id) => !seen.has(id));

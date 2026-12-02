@@ -256,6 +256,7 @@ const replayMismatches: string[] = [];
 async function explore(): Promise<void> {
   const start = new Harness();
   states.set(key(start), { path: [], snap: start.snap() });
+  start.actor.stop();
   let frontier: (readonly Step[])[] = [[]];
   for (let depth = 0; depth < MAX_DEPTH; depth++) {
     const next: (readonly Step[])[] = [];
@@ -320,8 +321,11 @@ async function walk(
   const h = new Harness();
   const start = h.snap();
   const taken: Transition[] = [];
-  for (const step of steps) taken.push(await take(h, taken.at(-1)?.path ?? [], step));
-  h.actor.stop();
+  try {
+    for (const step of steps) taken.push(await take(h, taken.at(-1)?.path ?? [], step));
+  } finally {
+    h.actor.stop();
+  }
   return { start, transitions: taken };
 }
 
@@ -690,10 +694,16 @@ describe("editorMachine model check", () => {
     async () => {
       expect(transitions.some(clearsToastOnTick)).toBe(true);
       expect(transitions.filter(breaksToastTimerLaw).map(where)).toEqual([]);
-      expect(await assertWalkTransitions(breaksToastTimerLaw, clearsToastOnTick)).toBeGreaterThan(
-        0,
+      let cleared = 0;
+      await fc.assert(
+        fc.asyncProperty(stepsArb, async (steps) => {
+          const { transitions: taken } = await walk(steps);
+          cleared += taken.filter(clearsToastOnTick).length;
+          expect(taken.filter(breaksToastTimerLaw).map(where)).toEqual([]);
+        }),
+        WALKS,
       );
-      await assertWalkTransitions(breaksToastTimerLaw);
+      expect(cleared).toBeGreaterThan(0);
     },
     WALK_TIMEOUT,
   );

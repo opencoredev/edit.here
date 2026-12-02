@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   installGlobalPlugin,
+  readConfigureGlobal,
   stringify,
   type IRawProperty,
   type PluginInstance,
@@ -15,22 +16,30 @@ import { afterEach, beforeEach, type RunnerTestCase } from "vitest";
  * file under FC_LEDGER_DIR. Without that variable nothing is installed, so plain test runs are
  * unchanged.
  *
- * A "run" line holds the test, the run's details, the outcome of every case fast-check tried before
- * its first failure ("p" passed, "s" skipped by a precondition, "f" failed), the name of the first
- * failure's own error (before shrinking), and a pin for each `examples` entry: the first 12 hex
- * digits of the sha256 of `fc.stringify(example)`, which INVARIANTS.md cites as `pin:<hash>`.
+ * A "run" line names the test that was running when fast-check built the run, and says whether a
+ * different test (or none) was running when it completed. It holds the run's options that change
+ * what runs or what is reported, the outcome of every case fast-check tried before its first
+ * failure ("p" passed, "s" skipped by a precondition, "f" failed), the name of that failure's error
+ * (before shrinking), a pin for each of the first MAX_PINNED inputs the predicate received (the
+ * first 12 hex digits of the sha256 of `fc.stringify(input)`, taken before the predicate runs) and
+ * for each configured example, which INVARIANTS.md cites as `pin:<hash>`. Every error a failing
+ * case throws is tagged with the run's token, so a test error can be traced to the run whose
+ * predicate failed: fast-check's report carries the shrunk case's error as its `cause`.
  * A "test" line, written after the test body and before vitest flips an it.fails result, holds
- * whether the test is it.fails and the messages of the errors it threw.
+ * whether the test is it.fails or concurrent, the options set through fc.configureGlobal, and the
+ * name, message and cause token of each error the test threw.
  */
 const dir = process.env.FC_LEDGER_DIR;
+const TOKEN = "fcLedgerToken";
+const MAX_PINNED = 16;
 
 type Outcome = "p" | "s" | "f";
 
-function pinOf(example: unknown): string {
-  return createHash("sha256").update(stringify(example)).digest("hex").slice(0, 12);
+function pinOf(value: unknown): string {
+  return createHash("sha256").update(stringify(value)).digest("hex").slice(0, 12);
 }
 
-function outcomeOf(result: unknown): { outcome: Outcome; error: unknown } {
+function failureOf(result: unknown): { outcome: Outcome; error: unknown } {
   if (result === null || result === undefined) return { outcome: "p", error: null };
   if (typeof result === "object" && "error" in result) return { outcome: "f", error: result.error };
   return { outcome: "s", error: null };
@@ -47,9 +56,16 @@ function nameOf(task: RunnerTestCase): string {
   return [...titles, task.name].join(" ");
 }
 
+function tokenOf(error: { cause?: unknown } | undefined): string | null {
+  const cause = error?.cause;
+  if (typeof cause !== "object" || cause === null || !(TOKEN in cause)) return null;
+  const token = (cause as Record<string, unknown>)[TOKEN];
+  return typeof token === "string" ? token : null;
+}
+
 if (dir !== undefined) {
   let current: RunnerTestCase | undefined;
-  const file = join(dir, `${process.pid}-${Math.random().toString(36).slice(2)}.jsonl`);
+  const file = join(dir, `${process.pid}-${randomUUID()}.jsonl`);
   const write = (line: object): void => {
     appendFileSync(file, `${JSON.stringify(line)}\n`);
   };
@@ -63,16 +79,32 @@ if (dir !== undefined) {
       file: task.file.filepath,
       name: nameOf(task),
       fails: task.fails === true,
-      errors: (task.result?.errors ?? []).map((error) => String(error.message ?? "")),
+      concurrent: task.concurrent === true,
+      globalConfig: Object.keys(readConfigureGlobal() ?? {}),
+      errors: (task.result?.errors ?? []).map((error) => ({
+        name: String(error.name ?? ""),
+        message: String(error.message ?? ""),
+        token: tokenOf(error),
+      })),
     });
     current = undefined;
   });
   installGlobalPlugin(<Ts>(): PluginInstance<Ts> => {
+    const owner = current;
+    const token = randomUUID();
     const outcomes: Outcome[] = [];
+    const inputs: string[] = [];
     let firstError: string | null = null;
     const note = (result: unknown): void => {
+      const { outcome, error } = failureOf(result);
+      if (
+        outcome === "f" &&
+        typeof error === "object" &&
+        error !== null &&
+        Object.isExtensible(error)
+      )
+        (error as Record<string, unknown>)[TOKEN] = token;
       if (outcomes.includes("f")) return;
-      const { outcome, error } = outcomeOf(result);
       outcomes.push(outcome);
       if (outcome === "f") firstError = errorName(error);
     };
@@ -80,6 +112,7 @@ if (dir !== undefined) {
       decorateRun:
         (run: IRawProperty<Ts>["run"]): IRawProperty<Ts>["run"] =>
         (value) => {
+          if (!outcomes.includes("f") && inputs.length < MAX_PINNED) inputs.push(pinOf(value));
           const result = run(value);
           if (result instanceof Promise) {
             return result.then((settled) => {
@@ -91,19 +124,29 @@ if (dir !== undefined) {
           return result;
         },
       onAllRunsComplete: (details: RunDetails<Ts>) => {
-        if (current === undefined) return;
+        const task = owner ?? current;
+        if (task === undefined) return;
+        const config = details.runConfiguration;
+        const examples = config.examples ?? [];
         write({
           kind: "run",
-          file: current.file.filepath,
-          name: nameOf(current),
+          file: task.file.filepath,
+          name: nameOf(task),
+          orphan: owner !== current,
           failed: details.failed,
           interrupted: details.interrupted,
           seed: details.seed,
-          path: details.counterexamplePath,
-          pins: (details.runConfiguration.examples ?? []).map(pinOf),
-          shown: (details.runConfiguration.examples ?? []).map((example) =>
-            stringify(example).slice(0, 160),
-          ),
+          token,
+          options: {
+            path: config.path,
+            plugins: config.plugins?.length ?? 0,
+            noDefaultPlugins: config.noDefaultPlugins,
+            reporter: config.reporter !== undefined || config.asyncReporter !== undefined,
+            includeErrorInReport: config.includeErrorInReport,
+          },
+          pins: examples.map(pinOf),
+          inputs,
+          shown: examples.map((example) => stringify(example).slice(0, 160)),
           outcomes: outcomes.join(""),
           firstError,
         });
