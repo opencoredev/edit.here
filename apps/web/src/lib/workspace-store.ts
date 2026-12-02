@@ -138,7 +138,14 @@ function stringRecord(input: unknown): Readonly<Record<string, string>> | undefi
   for (const key of Object.keys(input)) {
     const value = input[key];
     if (!isString(value)) return undefined;
-    out[key] = value;
+    if (key === "__proto__")
+      Object.defineProperty(out, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    else out[key] = value;
   }
   return out;
 }

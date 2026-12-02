@@ -56,7 +56,7 @@ export function getKeptRanges(segments: readonly VideoSegment[]): readonly KeptR
 export function getExportRanges(
   state: Pick<VideoDocumentState, "segments" | "speed" | "volume" | "muted">,
 ): readonly ExportRange[] {
-  // Built here and handed out only at the end, so extending the last range in place is safe.
+  // Built here and handed out frozen at the end, so extending the last range in place is safe.
   const ranges: { -readonly [K in keyof ExportRange]: ExportRange[K] }[] = [];
   for (const segment of state.segments) {
     if (segment.deleted || segment.end - segment.start <= EPSILON) continue;
@@ -76,7 +76,8 @@ export function getExportRanges(
       ranges.push({ start: segment.start, end: segment.end, speed, volume, muted });
     }
   }
-  return ranges;
+  for (const range of ranges) Object.freeze(range);
+  return Object.freeze(ranges);
 }
 
 /** Playback speed of a range: its own for an `ExportRange`, 1 for a plain `KeptRange`. */
@@ -98,15 +99,17 @@ export function getRangesOutputDuration(ranges: readonly (KeptRange | ExportRang
  * For a long range list: `limits[i]` is the source time range `i` ends the scan at (its start or
  * end, less EPSILON, whichever is later) and `offsets[i]` the output seconds before it, summed in
  * the same order as the scan so every value is bit-identical. Null when the limits ever decrease,
- * because then the first range that stops the scan cannot be found by bisection.
+ * because then the first range that stops the scan cannot be found by bisection, and for a list
+ * that could still change: only a frozen list of frozen ranges (as getExportRanges returns) is
+ * indexed, so a cached index can never go stale.
  */
 type RangeIndex = { readonly limits: Float64Array; readonly offsets: Float64Array } | null;
 
 const INDEX_MIN_RANGES = 16;
-// Range lists are read-only once built (getExportRanges hands out a fresh list), so identity keys it.
 const rangeIndexes = new WeakMap<readonly (KeptRange | ExportRange)[], RangeIndex>();
 
 function rangeIndex(ranges: readonly (KeptRange | ExportRange)[]): RangeIndex {
+  if (!Object.isFrozen(ranges)) return null;
   const cached = rangeIndexes.get(ranges);
   if (cached !== undefined) return cached;
   const limits = new Float64Array(ranges.length);
@@ -117,7 +120,7 @@ function rangeIndex(ranges: readonly (KeptRange | ExportRange)[]): RangeIndex {
   for (let i = 0; i < ranges.length; i += 1) {
     const range = ranges[i]!;
     const limit = Math.max(range.start, range.end) - EPSILON;
-    if (!(limit >= previous)) {
+    if (!(limit >= previous) || !Object.isFrozen(range)) {
       index = null;
       break;
     }

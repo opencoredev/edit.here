@@ -66,11 +66,13 @@ function requiredUiClasses(selector: string): string[] {
  * `:has()` don't count, so those selectors stay.
  */
 function dropUnmatchableGraphicalRules(): Plugin {
+  const renamed: string[] = [];
   return {
     name: "edit-here-unmatchable-graphical-css",
     apply: "build",
     enforce: "post",
     generateBundle(_options, bundle) {
+      renamed.length = 0;
       const outputs = Object.values(bundle);
       const markup = outputs
         .map((output) =>
@@ -113,8 +115,22 @@ function dropUnmatchableGraphicalRules(): Plugin {
           if (other.type === "asset" && typeof other.source === "string")
             other.source = other.source.replaceAll(output.fileName, fileName);
         }
+        for (const other of outputs) {
+          const importedCss = other.type === "chunk" ? other.viteMetadata?.importedCss : undefined;
+          if (importedCss?.delete(output.fileName) === true) importedCss.add(fileName);
+        }
+        renamed.push(output.fileName);
         delete bundle[output.fileName];
         this.emitFile({ type: "asset", fileName, source });
+      }
+    },
+    // Vite writes each lazy chunk's CSS preload list after this plugin's generateBundle, from
+    // viteMetadata.importedCss, so check the written chunks name only the renamed stylesheets.
+    writeBundle(_options, bundle) {
+      for (const output of Object.values(bundle)) {
+        if (output.type !== "chunk") continue;
+        const stale = renamed.find((name) => output.code.includes(name));
+        if (stale !== undefined) this.error(`${output.fileName} still names ${stale}`);
       }
     },
   };

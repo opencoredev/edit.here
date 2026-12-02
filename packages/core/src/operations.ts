@@ -37,7 +37,7 @@ export function pushHistory<T>(
   if (!(length > limit))
     return { past: [...history.past, history.present], present: next, future: [] };
   // Over the limit: copy only the entries that stay instead of the whole stack twice.
-  const drop = length - limit;
+  const drop = Math.trunc(length - limit);
   const past = history.past.slice(drop);
   if (drop <= history.past.length) past.push(history.present);
   return { past, present: next, future: [] };
