@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { parse } from "postcss";
 import { defineConfig, type Plugin } from "vite";
 
 const require = createRequire(import.meta.url);
@@ -117,6 +119,76 @@ self.addEventListener("fetch", (event) => {
   };
 }
 
+/** The `ui-*` classes an element needs to match: those outside attribute selectors and `:not()`-style arguments. */
+function requiredUiClasses(selector: string): string[] {
+  let rest = selector.replace(/\[[^\]]*\]/g, "");
+  for (let previous = ""; previous !== rest; ) {
+    previous = rest;
+    rest = rest.replace(/:[\w-]+\([^()]*\)/g, "");
+  }
+  return [...rest.matchAll(/\.(ui-[\w-]+)/g)].map((match) => match[1] ?? "");
+}
+
+/**
+ * Graphical's styles.css styles every component in its catalog. After bundling, this drops each
+ * selector that needs a `ui-*` class no emitted chunk or page contains, so it could never match,
+ * and renames the stylesheet by its new content. Classes inside `:not()`, `:is()`, `:where()` or
+ * `:has()` don't count, so those selectors stay.
+ */
+function dropUnmatchableGraphicalRules(): Plugin {
+  return {
+    name: "edit-here-unmatchable-graphical-css",
+    apply: "build",
+    enforce: "post",
+    generateBundle(_options, bundle) {
+      const outputs = Object.values(bundle);
+      const markup = outputs
+        .map((output) =>
+          output.type === "chunk"
+            ? output.code
+            : output.fileName.endsWith(".html") && typeof output.source === "string"
+              ? output.source
+              : "",
+        )
+        .join("\n");
+      const used = new Set(markup.match(/ui-[\w-]+/g));
+      for (const output of outputs) {
+        if (output.type !== "asset" || !output.fileName.endsWith(".css")) continue;
+        if (typeof output.source !== "string") continue;
+        const root = parse(output.source);
+        root.walkRules((rule) => {
+          const kept = rule.selectors.filter((selector) =>
+            requiredUiClasses(selector).every((name) => used.has(name)),
+          );
+          if (kept.length === 0) rule.remove();
+          else if (kept.length < rule.selectors.length) rule.selectors = kept;
+        });
+        for (let emptied = true; emptied; ) {
+          emptied = false;
+          root.walkAtRules((atRule) => {
+            if (atRule.nodes?.length !== 0) return;
+            atRule.remove();
+            emptied = true;
+          });
+        }
+        const source = root.toString();
+        if (source === output.source) continue;
+        const hash = createHash("sha256").update(source).digest("base64url").slice(0, 8);
+        const fileName = output.fileName.replace(/-[\w-]{8}\.css$/, `-${hash}.css`);
+        if (fileName === output.fileName) this.error(`Unexpected stylesheet name ${output.fileName}`);
+        for (const other of outputs) {
+          if (other.type === "chunk" && other.code.includes(output.fileName))
+            this.error(`${other.fileName} names ${output.fileName}, so its hash would go stale`);
+          if (other.type === "asset" && typeof other.source === "string")
+            other.source = other.source.replaceAll(output.fileName, fileName);
+        }
+        delete bundle[output.fileName];
+        this.emitFile({ type: "asset", fileName, source });
+      }
+    },
+  };
+}
+
 /**
  * `motion/react` is a re-export of framer-motion, except that it binds `motion` and `m` to local
  * constants (`const motion = fm.motion`). Editors import `motion`, so that wrapper keeps the full
@@ -133,7 +205,7 @@ const framerMotionEntry = path.join(
 );
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), offlineServiceWorker()],
+  plugins: [react(), tailwindcss(), offlineServiceWorker(), dropUnmatchableGraphicalRules()],
   resolve: {
     alias: [{ find: /^motion\/react$/, replacement: framerMotionEntry }],
   },
