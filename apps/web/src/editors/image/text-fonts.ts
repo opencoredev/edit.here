@@ -52,5 +52,7 @@ export function textFontSettled(): boolean {
 
 export function subscribeTextFonts(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
