@@ -63,10 +63,9 @@ function blobToDataUrl(blob: Blob): Promise<string | null> {
  * browser can't encode WebP. The canvas is read right away, so its sources may close after.
  */
 export async function encodeThumbnailCanvas(canvas: ThumbnailCanvas): Promise<string | null> {
-  const webp = encodeCanvas(canvas, "image/webp");
   // Browsers that can't encode WebP hand back a PNG instead; the matte goes on only then, and
   // only after the pixels for the WebP attempt were read.
-  const blob = await webp;
+  const blob = await encodeCanvas(canvas, "image/webp");
   if (blob !== null && blob.type === "image/webp") return blobToDataUrl(blob);
   const ctx = context2d(canvas);
   if (ctx === null) return null;
