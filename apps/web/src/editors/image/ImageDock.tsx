@@ -183,10 +183,6 @@ export type ImageDockProps = {
   cropSize: ImageSize;
   aspect: AspectPreset;
   onAspect: (aspect: AspectPreset) => void;
-  onTool: (tool: ImageTool) => void;
-  onRotate: () => void;
-  onFlip: () => void;
-  onReset: () => void;
   onFinishCrop: () => void;
   onRedactionStyle: (style: RedactionStyle) => void;
   onIntensity: (value: number, phase: "live" | "commit") => void;
@@ -195,7 +191,6 @@ export type ImageDockProps = {
   onBringForward: () => void;
   onSendBackward: () => void;
   onLayerRadius: (radius: number, phase: "live" | "commit") => void;
-  onAddImage: () => void;
   onAnnotationStyle: (patch: Partial<AnnotationStyle>, phase: "live" | "commit") => void;
   onFrame: (patch: Partial<FrameConfig>, phase: "live" | "commit") => void;
   onTransparent: (transparent: boolean) => void;
@@ -215,12 +210,14 @@ export type ImageDockProps = {
 
 export type CropTargetOption = { readonly value: string; readonly label: string };
 
-export type ImageToolBarProps = Pick<
-  ImageDockProps,
-  "platform" | "onTool" | "onAddImage" | "onRotate" | "onFlip" | "onReset"
-> & {
+export type ImageToolBarProps = Pick<ImageDockProps, "platform"> & {
   /** The active tool. */
   tool: ImageTool;
+  onTool: (tool: ImageTool) => void;
+  onAddImage: () => void;
+  onRotate: () => void;
+  onFlip: () => void;
+  onReset: () => void;
 };
 
 /**
