@@ -583,26 +583,22 @@ async function readProjectInTx(
 async function readProject(db: IDBDatabase, id: string): Promise<RestoredWorkspace | null> {
   // Use one atomic readwrite transaction so pre-writeId stamping (or cleanup of a header missing
   // its blob) never opens a gap between reading and writing. Already-stamped records do no writes.
+  let result: ReadProjectResult | null;
   try {
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
     const done = transactionDone(tx);
-    const result = await readProjectInTx(tx, id, true);
+    result = await readProjectInTx(tx, id, true);
     await done;
-    if (result === null) return null;
-    seen.set(id, result.epoch);
-    if (result.writeId !== undefined) revisions.set(id, result.writeId);
-    else revisions.delete(id);
-    return result.restored;
   } catch {
     // Full disk or read-only storage: fall back to a readonly read without claiming ownership.
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readonly");
-    const result = await readProjectInTx(tx, id, false);
-    if (result === null) return null;
-    seen.set(id, result.epoch);
-    if (result.writeId !== undefined) revisions.set(id, result.writeId);
-    else revisions.delete(id);
-    return result.restored;
+    result = await readProjectInTx(tx, id, false);
   }
+  if (result === null) return null;
+  seen.set(id, result.epoch);
+  if (result.writeId !== undefined) revisions.set(id, result.writeId);
+  else revisions.delete(id);
+  return result.restored;
 }
 
 /** Saved projects, newest first. */
