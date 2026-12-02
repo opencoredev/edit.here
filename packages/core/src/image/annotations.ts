@@ -640,6 +640,66 @@ export function isUsableAnnotation(annotation: ImageAnnotation, view: ImageSize)
 }
 
 // ---------------------------------------------------------------------------
+// Keyboard drawing
+
+/**
+ * Where Enter puts a new drawing or redaction box when there is no pointer: the middle 30% of
+ * the base image, in view space. Text starts at its top-left corner.
+ */
+export const KEYBOARD_DRAW_RECT: NormalizedRect = { x: 0.35, y: 0.35, width: 0.3, height: 0.3 };
+
+/**
+ * The drawing Enter adds with a drawing tool, in view space, inside `KEYBOARD_DRAW_RECT`: a box,
+ * an arrow rising left to right, or one wave of a stroke. Text is typed in place instead.
+ */
+export function keyboardAnnotation(args: {
+  readonly tool: Exclude<DrawingTool, "text">;
+  readonly id: string;
+  readonly style: AnnotationStyle;
+}): StrokeAnnotation {
+  const { tool, id, style } = args;
+  const { x, y, width, height } = KEYBOARD_DRAW_RECT;
+  const stamp = { id, color: style.color, size: style.size };
+  switch (tool) {
+    case "rectangle":
+      return { kind: "rectangle", ...stamp, rect: KEYBOARD_DRAW_RECT };
+    case "arrow":
+      return {
+        kind: "arrow",
+        ...stamp,
+        from: { x, y: y + height * 0.75 },
+        to: { x: x + width, y: y + height * 0.25 },
+      };
+    case "pen":
+    case "highlighter":
+      return {
+        kind: tool,
+        ...stamp,
+        points: Array.from({ length: 17 }, (_, i) => ({
+          x: x + (width * i) / 16,
+          y: y + height / 2 - (Math.sin((i / 16) * 2 * Math.PI) * height) / 4,
+        })),
+      };
+    default: {
+      const _exhaustive: never = tool;
+      return _exhaustive;
+    }
+  }
+}
+
+/**
+ * Adds a drawing made from the keyboard and selects it in select mode, where the arrows move it
+ * and Escape lets it go. A pointer draws the next one with the tool still on; a keyboard user
+ * would otherwise have no way to reach what they just added.
+ */
+export function addKeyboardAnnotation(
+  state: ImageDocumentState,
+  annotation: ImageAnnotation,
+): ImageDocumentState {
+  return { ...addImageAnnotation(state, annotation), tool: "select" };
+}
+
+// ---------------------------------------------------------------------------
 // Document edits
 
 export function addImageAnnotation(

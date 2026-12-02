@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addImageAnnotation,
+  addKeyboardAnnotation,
   annotationAt,
   annotationBounds,
   annotationLineWidth,
@@ -13,6 +14,8 @@ import {
   HIGHLIGHTER_WIDTH_FACTOR,
   isDrawingTool,
   isUsableAnnotation,
+  KEYBOARD_DRAW_RECT,
+  keyboardAnnotation,
   matchKeybind,
   moveAnnotation,
   orientPoint,
@@ -301,6 +304,52 @@ describe("annotation documents", () => {
   it("knows which tools draw", () => {
     expect(isDrawingTool("highlighter")).toBe(true);
     expect(isDrawingTool("crop")).toBe(false);
+  });
+});
+
+const insideKeyboardRect = (p: NormalizedPoint) =>
+  p.x >= KEYBOARD_DRAW_RECT.x &&
+  p.x <= KEYBOARD_DRAW_RECT.x + KEYBOARD_DRAW_RECT.width &&
+  p.y >= KEYBOARD_DRAW_RECT.y &&
+  p.y <= KEYBOARD_DRAW_RECT.y + KEYBOARD_DRAW_RECT.height;
+
+describe("keyboard drawing", () => {
+  const style = { color: "#0a84ff", size: 0.01 };
+  const view = { width: 400, height: 200 };
+
+  it("makes a usable drawing for every stroke tool, inside the middle of the image", () => {
+    for (const tool of ["pen", "highlighter", "arrow", "rectangle"] as const) {
+      const drawn = keyboardAnnotation({ tool, id: tool, style });
+      expect(drawn.kind).toBe(tool);
+      expect(drawn.id).toBe(tool);
+      expect(drawn.color).toBe("#0a84ff");
+      expect(drawn.size).toBe(0.01);
+      expect(isUsableAnnotation(drawn, view)).toBe(true);
+      const points =
+        drawn.kind === "rectangle"
+          ? [
+              { x: drawn.rect.x, y: drawn.rect.y },
+              { x: drawn.rect.x + drawn.rect.width, y: drawn.rect.y + drawn.rect.height },
+            ]
+          : drawn.kind === "arrow"
+            ? [drawn.from, drawn.to]
+            : drawn.kind === "text"
+              ? [drawn.at]
+              : drawn.points;
+      expect(points.every(insideKeyboardRect)).toBe(true);
+    }
+  });
+
+  it("selects the new drawing in select mode so the arrows move it", () => {
+    let h = createImageHistory(SOURCE);
+    h = commitImageState(h, { ...h.present, tool: "rectangle" });
+    const drawn = keyboardAnnotation({ tool: "rectangle", id: "box", style });
+    h = commitImageState(h, addKeyboardAnnotation(h.present, annotationToSource(drawn, h.present)));
+    expect(h.present.tool).toBe("select");
+    expect(h.present.annotations).toHaveLength(1);
+    expect(h.present.selectedAnnotationId).toBe("box");
+    h = undoImageState(h);
+    expect(h.present.annotations).toHaveLength(0);
   });
 });
 

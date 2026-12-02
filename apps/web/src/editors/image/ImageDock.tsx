@@ -890,7 +890,7 @@ const FrameBackgrounds = memo(function FrameBackgrounds({
 });
 
 const SWATCH_CLASS =
-  "size-[22px] shrink-0 rounded-sm shadow-[var(--border-shadow-s)] outline-offset-2 transition-transform duration-150 hover:scale-110 focus-visible:outline-2 focus-visible:outline-brand aria-checked:outline-2 aria-checked:outline-brand aria-expanded:outline-2 aria-expanded:outline-brand motion-reduce:transition-none max-sm:size-7";
+  "size-[22px] shrink-0 rounded-sm shadow-[var(--border-shadow-s)] outline-offset-2 transition-transform duration-150 hover:scale-110 focus-visible:shadow-[inset_0_0_0_2px_var(--cte-text),inset_0_0_0_4px_var(--neutral-1)] focus-visible:outline-2 focus-visible:outline-brand aria-checked:outline-2 aria-checked:outline-brand aria-expanded:outline-2 aria-expanded:outline-brand motion-reduce:transition-none max-sm:size-7";
 
 type FramePatch = (patch: Partial<FrameConfig>) => void;
 

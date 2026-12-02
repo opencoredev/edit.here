@@ -1,5 +1,6 @@
 import {
   addImageAnnotation,
+  addKeyboardAnnotation,
   annotationAt,
   annotationBounds,
   annotationFontSize,
@@ -7,6 +8,8 @@ import {
   annotationToSource,
   imageCompositionBounds,
   isUsableAnnotation,
+  KEYBOARD_DRAW_RECT,
+  keyboardAnnotation,
   moveAnnotation,
   rectFromPoints,
   removeImageAnnotation,
@@ -30,6 +33,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { randomId } from "../../lib/new-id";
@@ -72,13 +76,15 @@ type TextAnnotation = Extract<ImageAnnotation, { kind: "text" }>;
 
 /**
  * The text box being typed: a new one at a point, or an existing one being edited. `topLeft` is
- * the upright box's top-left corner in view space, where the textarea sits.
+ * the upright box's top-left corner in view space, where the textarea sits. `keyboard` is true
+ * when Enter on the surface opened it, so finishing hands focus back to the surface.
  */
 type TextEdit = {
   readonly id: string;
   readonly topLeft: NormalizedPoint;
   readonly value: string;
   readonly existing: TextAnnotation | null;
+  readonly keyboard: boolean;
 };
 
 type AnnotationOverlayProps = {
@@ -260,6 +266,13 @@ export function AnnotationOverlay({
     if (edit === null) return;
     setTextEdit(null);
     setDraft(null);
+    if (edit.keyboard) {
+      // After the textarea is gone, unless Tab already moved focus somewhere else.
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active === null || active === document.body) captureRef.current?.focus();
+      });
+    }
     if (!commit) return;
     const text = edit.value.replace(/\s+$/, "");
     const existing = edit.existing;
@@ -284,7 +297,13 @@ export function AnnotationOverlay({
     const at = viewPointToSource(anchor, base);
     onCommit(
       existing === null
-        ? addImageAnnotation(base, { kind: "text", id: edit.id, ...stamp, at, text })
+        ? (edit.keyboard ? addKeyboardAnnotation : addImageAnnotation)(base, {
+            kind: "text",
+            id: edit.id,
+            ...stamp,
+            at,
+            text,
+          })
         : replaceImageAnnotation(base, { ...existing, at, text }),
     );
   };
@@ -292,7 +311,13 @@ export function AnnotationOverlay({
   const editExistingText = (hit: TextAnnotation) => {
     if (!textFontReady) return;
     const box = annotationBounds(hit, context(base));
-    openText({ id: hit.id, topLeft: { x: box.x, y: box.y }, value: hit.text, existing: hit });
+    openText({
+      id: hit.id,
+      topLeft: { x: box.x, y: box.y },
+      value: hit.text,
+      existing: hit,
+      keyboard: false,
+    });
   };
 
   // --- pointer --------------------------------------------------------------------------------
@@ -307,7 +332,7 @@ export function AnnotationOverlay({
         return;
       }
       if (!textFontReady) return;
-      openText({ id: randomId(), topLeft: point, value: "", existing: null });
+      openText({ id: randomId(), topLeft: point, value: "", existing: null, keyboard: false });
       return;
     }
     captureRef.current?.setPointerCapture(event.pointerId);
@@ -350,6 +375,27 @@ export function AnnotationOverlay({
         return _exhaustive;
       }
     }
+  };
+
+  // --- keyboard -------------------------------------------------------------------------------
+  /** Enter adds the active tool's drawing in the middle of the image, or opens a text box there. */
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (tool === "select" || textEdit !== null || gestureRef.current !== null) return;
+    event.preventDefault();
+    if (tool === "text") {
+      if (!textFontReady) return;
+      openText({
+        id: randomId(),
+        topLeft: { x: KEYBOARD_DRAW_RECT.x, y: KEYBOARD_DRAW_RECT.y },
+        value: "",
+        existing: null,
+        keyboard: true,
+      });
+      return;
+    }
+    const drawn = keyboardAnnotation({ tool, id: randomId(), style });
+    onCommit(addKeyboardAnnotation(base, annotationToSource(drawn, base)));
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -472,7 +518,8 @@ export function AnnotationOverlay({
     <div ref={surfaceRef} className="pointer-events-none absolute inset-0 select-none">
       <div
         ref={captureRef}
-        className="pointer-events-auto absolute touch-none"
+        tabIndex={0}
+        className="pointer-events-auto absolute touch-none focus-visible:outline-solid focus-visible:outline-[length:calc(2px/var(--stage-zoom,1))] focus-visible:outline-offset-[calc(2px/var(--stage-zoom,1))] focus-visible:outline-brand"
         style={{
           ...placePct(bounds),
           cursor: tool === "select" && hovering ? "move" : CURSOR[tool],
@@ -484,12 +531,14 @@ export function AnnotationOverlay({
         onLostPointerCapture={onPointerCancel}
         onDoubleClick={onDoubleClick}
         onPointerLeave={() => setHovering(false)}
+        onKeyDown={onKeyDown}
         role="application"
         aria-label={
           tool === "select"
             ? `Image. ${isTouchPrimary() ? "Tap" : "Click"} a drawing or picture to select it.`
             : `Draw: ${tool}`
         }
+        aria-description={KEYBOARD_HINT[tool]}
       />
       {box === null ? null : (
         <div
@@ -548,6 +597,16 @@ export function AnnotationOverlay({
     </div>
   );
 }
+
+/** What the keyboard does on the drawing surface, for screen readers. */
+const KEYBOARD_HINT: Readonly<Record<AnnotationOverlayProps["tool"], string>> = {
+  select: "Arrow keys move the selected drawing.",
+  pen: "Press Enter to add a stroke, then move it with the arrow keys.",
+  highlighter: "Press Enter to add a highlight, then move it with the arrow keys.",
+  arrow: "Press Enter to add an arrow, then move it with the arrow keys.",
+  rectangle: "Press Enter to add a box, then move it with the arrow keys.",
+  text: "Press Enter to type text in the middle of the image.",
+};
 
 /** Smallest font size iOS Safari focuses a field at without zooming the page. */
 const MIN_FIELD_FONT_PX = 16;
@@ -632,8 +691,8 @@ function TextEditor({
         height: `${height}px`,
         transform: upscale === 1 ? undefined : `scale(${1 / upscale})`,
         transformOrigin: "0 0",
-        // The scale shrinks the outline too; widen it by as much so it keeps its screen size.
-        outlineWidth: unzoomedPx(upscale),
+        // The scale shrinks the outline too; widen it by as much so it keeps its 2px on screen.
+        outlineWidth: unzoomedPx(2 * upscale),
         outlineOffset: unzoomedPx(2 * upscale),
       }}
     />
