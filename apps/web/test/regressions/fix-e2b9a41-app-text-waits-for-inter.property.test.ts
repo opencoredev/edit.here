@@ -2,18 +2,19 @@ import { createImageDocument } from "@edit-here/core";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import * as fc from "fast-check";
 import { createElement } from "react";
-import type { Root } from "react-dom/client";
-import { describe, expect, it, vi } from "vitest";
+import { createRoot } from "react-dom/client";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createCanvasDraftStore } from "../../src/editors/image/canvas-draft";
 import type { EditorCommonProps } from "../../src/editors/types";
 
 /**
+ * Regression for e2b9a41: the image editor measures and draws text in Inter, so once a visitor
+ * opens an image, no press anywhere on it puts text there until Inter has loaded (or failed to,
+ * when the fallback face is all there is). Text placed earlier would be measured in a fallback
+ * face. Once Inter has settled, the text tool places a box where it presses.
+ *
  * Each run boots the shell afresh, since its editor chunk and the font state load once per page,
  * so runs are few.
- *
- * Regression for e2b9a41: the image editor measures and draws text in Inter, so once a visitor
- * opens an image, no text can be put on it until Inter has loaded. Text placed earlier would be
- * measured in a fallback face. After Inter loads, the text tool places a box where it presses.
  */
 
 const stage = await vi.hoisted(async () => {
@@ -23,12 +24,16 @@ const stage = await vi.hoisted(async () => {
     import("happy-dom"),
     import("vitest/runtime"),
   ]);
+  const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+  const selfDescriptors = (["window", "self", "top", "parent"] as const).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
   const window = new GlobalWindow({
     url: "http://localhost:3000",
     console: globalThis.console,
     settings: { disableErrorCapturing: true },
   });
-  populateGlobal(globalThis, window, {
+  const { keys, originals } = populateGlobal(globalThis, window, {
     bindFunctions: true,
     additionalKeys: [
       "Request",
@@ -44,19 +49,32 @@ const stage = await vi.hoisted(async () => {
     ],
   });
   // Without WAAPI, Motion animates on its own frame loop; happy-dom's cancelled animations reject.
+  const animate = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
   Reflect.deleteProperty(Element.prototype, "animate");
+  const teardown = async (): Promise<void> => {
+    if (animate !== undefined) Object.defineProperty(Element.prototype, "animate", animate);
+    await window.happyDOM.close();
+    for (const key of keys) Reflect.deleteProperty(globalThis, key);
+    for (const [key, descriptor] of originals) Object.defineProperty(globalThis, key, descriptor);
+    for (const [key, descriptor] of selfDescriptors) {
+      if (descriptor === undefined) Reflect.deleteProperty(globalThis, key);
+      else Object.defineProperty(globalThis, key, descriptor);
+    }
+  };
   const overlay: {
     current: typeof import("../../src/editors/image/AnnotationOverlay").AnnotationOverlay | null;
   } = { current: null };
-  return { overlay };
+  return { overlay, renders: { count: 0 }, realSetTimeout, teardown };
 });
 
 /**
  * The image editor decodes and draws with canvas, which happy-dom lacks. This stand-in hosts
- * the real annotation overlay with the text tool picked, as the editor's stage does.
+ * the real annotation overlay with the text tool picked, as the editor's stage does, and counts
+ * its renders: once React has rendered it, the editor chunk has resolved.
  */
 vi.mock("../../src/editors/image/ImageEditor", () => ({
   ImageEditor: (_props: EditorCommonProps) => {
+    stage.renders.count += 1;
     const Overlay = stage.overlay.current;
     if (Overlay === null) return null;
     const source = { width: 1200, height: 800 };
@@ -79,31 +97,49 @@ vi.mock("../../src/editors/image/render", async (importOriginal) => ({
   measureAnnotationText: (text: string, fontSize: number) => text.length * fontSize * 0.6,
 }));
 
-/** A `document.fonts` with Inter still loading until the test says it has loaded. */
-function installFonts(): { readonly finishLoading: () => void } {
+type Outcome = "loaded" | "failed";
+
+/** A document.fonts with Inter loading until the test settles it, and its restore. */
+function installFonts(): {
+  readonly settle: (outcome: Outcome) => void;
+  readonly restore: () => void;
+} {
+  const previous = Object.getOwnPropertyDescriptor(document, "fonts");
   const fonts = new EventTarget();
-  let loaded = false;
-  let finish: ((faces: readonly unknown[]) => void) | null = null;
-  const load = new Promise<readonly unknown[]>((resolve) => {
-    finish = resolve;
+  let status: "loading" | Outcome = "loading";
+  let finish: {
+    readonly resolve: (faces: readonly unknown[]) => void;
+    readonly reject: (error: Error) => void;
+  } | null = null;
+  const load = new Promise<readonly unknown[]>((resolve, reject) => {
+    finish = { resolve, reject };
   });
+  load.catch(() => {});
   Object.defineProperty(document, "fonts", {
     configurable: true,
     value: Object.assign(fonts, {
-      ready: load,
-      check: () => loaded,
+      ready: load.catch(() => []),
+      check: () => status !== "loading",
       load: () => load,
       forEach: () => {},
     }),
   });
   return {
-    finishLoading() {
-      if (loaded) return;
-      loaded = true;
-      finish?.([{ family: "Sidebar Inter" }]);
-      fonts.dispatchEvent(
-        Object.assign(new Event("loadingdone"), { fontfaces: [{ family: '"Sidebar Inter"' }] }),
-      );
+    settle(outcome) {
+      if (status !== "loading") return;
+      status = outcome;
+      if (outcome === "loaded") {
+        finish?.resolve([{ family: "Sidebar Inter" }]);
+        fonts.dispatchEvent(
+          Object.assign(new Event("loadingdone"), { fontfaces: [{ family: '"Sidebar Inter"' }] }),
+        );
+      } else {
+        finish?.reject(new Error("NetworkError: Inter failed to load"));
+      }
+    },
+    restore() {
+      if (previous === undefined) Reflect.deleteProperty(document, "fonts");
+      else Object.defineProperty(document, "fonts", previous);
     },
   };
 }
@@ -113,87 +149,133 @@ const PNG_HEADER = new Uint8Array([
   0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89,
 ]);
 
-/** Lets the shell, the lazy editor chunk and React run what is queued, `ticks` timer turns. */
-async function settle(ticks: number): Promise<void> {
-  for (let i = 0; i < ticks; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+/**
+ * Runs what the page has queued without moving the fake clock: due fake timers, promise
+ * reactions, and React's scheduler, which runs on the real setImmediate.
+ */
+async function turn(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(0);
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-const overlaySurface = (): Element | null => document.querySelector('[role="application"]');
+/** Takes up to turns page turns until done holds; no time passes on the fake clock. */
+async function turnsUntil(done: () => boolean, turns: number): Promise<boolean> {
+  for (let i = 0; i < turns && !done(); i += 1) await turn();
+  return done();
+}
 
 /**
- * A press with the primary button on the open image: on the editor's surface when it is up,
- * else on the shell's main area, where a visitor would be pressing while the editor opens.
+ * Waits up to ms of real time, with the fake clock still, until done holds. React reveals
+ * content that replaced a Suspense fallback on a real timer of up to 300ms.
  */
-function press(): void {
-  const target = overlaySurface() ?? document.querySelector("main");
+async function realUntil(done: () => boolean, ms: number): Promise<boolean> {
+  const deadline = performance.now() + ms;
+  while (!done() && performance.now() < deadline) {
+    await turn();
+    await new Promise<void>((resolve) => stage.realSetTimeout(resolve, 5));
+  }
+  return done();
+}
+
+const editing = (): boolean => document.querySelector('[data-state="editing"]') !== null;
+const overlaySurface = (): Element | null => document.querySelector('[role="application"]');
+const textBoxes = (): number => document.querySelectorAll("main textarea").length;
+
+/** Where a press landed: the editor's surface, or the shell's main area while it opens. */
+type PressTarget = "surface" | "main";
+
+/** A primary-button press on the open image: its surface when the editor is up, else main. */
+function press(): PressTarget {
+  const surface = overlaySurface();
+  const target = surface ?? document.querySelector("main");
   if (target === null) throw new Error("the shell has no main area");
   target.dispatchEvent(
     new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerId: 1 }),
   );
+  return surface === null ? "main" : "surface";
 }
 
-const textBoxOpen = (): boolean => document.querySelector("main textarea") !== null;
+describe("fix e2b9a41: an opened image takes text only once Inter has settled", () => {
+  afterAll(async () => {
+    // Let React finish what the last unmount queued before the window goes away.
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    await stage.teardown();
+  });
 
-describe("fix e2b9a41: an opened image takes text only once Inter has loaded", () => {
-  it("places no text before Inter loads, and places it on a press after", async () => {
+  it("places no text while Inter loads, and places it on a press after", async () => {
     await fc.assert(
       fc.asyncProperty(
-        fc.array(fc.integer({ min: 0, max: 6 }), { minLength: 1, maxLength: 3 }),
-        fc.integer({ min: 0, max: 6 }),
-        async (pressGaps, loadGap) => {
+        fc.array(fc.integer({ min: 0, max: 5000 }), { minLength: 1, maxLength: 3 }),
+        fc.integer({ min: 0, max: 5000 }),
+        fc.constantFrom<Outcome>("loaded", "failed"),
+        async (pressGapsMs, settleGapMs, outcome) => {
           vi.resetModules();
           vi.stubGlobal("indexedDB", new IDBFactory());
           vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+          stage.renders.count = 0;
           const fonts = installFonts();
-          const [{ App }, { AnnotationOverlay }, { createRoot }] = await Promise.all([
-            import("../../src/App"),
-            import("../../src/editors/image/AnnotationOverlay"),
-            import("react-dom/client"),
-          ]);
-          stage.overlay.current = AnnotationOverlay;
           const container = document.createElement("div");
           document.body.append(container);
-          const root: Root = createRoot(container);
+          const root = createRoot(container);
           try {
+            // The editor chunk is warm, so opening it waits on nothing but what App adds.
+            const [{ App }, { AnnotationOverlay }] = await Promise.all([
+              import("../../src/App"),
+              import("../../src/editors/image/AnnotationOverlay"),
+              import("../../src/editors/image/ImageEditor"),
+            ]);
+            stage.overlay.current = AnnotationOverlay;
+            vi.useFakeTimers({
+              toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+            });
             root.render(createElement(App));
-            await vi.waitFor(
-              () => expect(document.querySelector('input[type="file"]')).not.toBeNull(),
-              { timeout: 20_000, interval: 5 },
-            );
+            await realUntil(() => document.querySelector('input[type="file"]') !== null, 10_000);
             const input = document.querySelector('input[type="file"]');
             if (!(input instanceof HTMLInputElement))
               throw new Error("the shell has no file input");
             const file = new File([PNG_HEADER], "photo.png", { type: "image/png" });
             Object.defineProperty(input, "files", { configurable: true, value: [file] });
             input.dispatchEvent(new Event("change", { bubbles: true }));
-            await vi.waitFor(
-              () => expect(document.querySelector('[data-state="editing"]')).not.toBeNull(),
-              { timeout: 10_000, interval: 5 },
-            );
-            for (const gap of pressGaps) {
-              await settle(gap);
-              press();
-              await settle(2);
-              expect(textBoxOpen()).toBe(false);
+            if (!(await realUntil(editing, 10_000)))
+              throw new Error("the shell never opened the image");
+            // Where the shell opens the editor at once, it renders within a few page turns, and
+            // React then shows it in place of the fallback within 300ms of real time.
+            if (await turnsUntil(() => stage.renders.count > 0, 400)) {
+              if (!(await realUntil(() => overlaySurface() !== null, 5_000)))
+                throw new Error("the editor rendered but its surface never mounted");
             }
-            await settle(loadGap);
-            fonts.finishLoading();
-            await settle(2);
-            await vi.waitFor(() => expect(overlaySurface()).not.toBeNull(), {
-              timeout: 5_000,
-              interval: 5,
-            });
-            press();
-            await settle(2);
-            expect(textBoxOpen()).toBe(true);
+            for (const gapMs of pressGapsMs) {
+              await vi.advanceTimersByTimeAsync(gapMs);
+              await turnsUntil(() => false, 20);
+              const pressedOn = press();
+              await turnsUntil(() => false, 20);
+              expect(`${pressedOn} press, loading: ${textBoxes()} boxes`).toBe(
+                `${pressedOn} press, loading: 0 boxes`,
+              );
+            }
+            await vi.advanceTimersByTimeAsync(settleGapMs);
+            fonts.settle(outcome);
+            if (!(await realUntil(() => overlaySurface() !== null, 5_000)))
+              throw new Error("the editor never opened after Inter settled");
+            await turnsUntil(() => false, 20);
+            const pressedOn = press();
+            await turnsUntil(() => textBoxes() > 0, 40);
+            expect(`${pressedOn} press, ${outcome}: ${textBoxes()} boxes`).toBe(
+              `surface press, ${outcome}: 1 boxes`,
+            );
           } finally {
             root.unmount();
+            await turnsUntil(() => false, 10);
             container.remove();
+            vi.useRealTimers();
             vi.unstubAllGlobals();
+            fonts.restore();
+            stage.overlay.current = null;
           }
         },
       ),
-      { numRuns: 3 },
+      // A run boots the whole shell, so a counterexample is reported as found, unshrunk.
+      { numRuns: 3, endOnFailure: true },
     );
-  }, 60_000);
+  }, 90_000);
 });
