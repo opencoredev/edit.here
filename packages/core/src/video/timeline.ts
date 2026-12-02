@@ -568,17 +568,7 @@ export function nudgeTrimEdge(args: {
     simulateTrim({ segments, edge, time, current, direction, gap });
   const landed = landAt(snapped);
   if (landed !== null) return landed;
-  const candidates = nudgeCandidates({
-    segments,
-    edge,
-    trim,
-    current,
-    snapped,
-    direction,
-    gap,
-    seconds: args.seconds,
-  });
-  for (const candidate of candidates) {
+  for (const candidate of nudgeCandidates({ ...args, current, snapped, gap })) {
     const edgeAt = landAt(candidate);
     if (edgeAt !== null) return edgeAt;
   }
