@@ -341,9 +341,6 @@ function VideoWorkspace({
   const hasAudio = probe.sourceAudio !== null;
 
   const docRef = useRef(doc);
-  useLayoutEffect(() => {
-    docRef.current = doc;
-  });
 
   // --- per-clip scope: the clip under the playhead ------------------------------------------
   const activeId = usePlayheadSelector(
@@ -359,9 +356,6 @@ function VideoWorkspace({
     [scope, activeId],
   );
   const adjustTargetRef = useRef(adjustTarget);
-  useLayoutEffect(() => {
-    adjustTargetRef.current = adjustTarget;
-  });
 
   // Every write to the element's time goes through the seeker, which holds the latest time the
   // user wants until it lands, whether playback runs or not (see `seeker.ts`).
@@ -694,7 +688,7 @@ function VideoWorkspace({
 
   // --- copy and export --------------------------------------------------------------------------
   /** Resolves once the frame is on the clipboard; rejects (after its toast) when it isn't. */
-  const copyFrame = useCallback((): Promise<void> | undefined => {
+  const copyFrame = (): Promise<void> | undefined => {
     const video = videoRef.current;
     if (video === null || video.videoWidth === 0) {
       onStatus("The video isn't ready to copy yet.", "error");
@@ -716,9 +710,9 @@ function VideoWorkspace({
       toItem: (data) => new ClipboardItem({ "image/png": data }),
       onStatus,
     });
-  }, [onStatus]);
+  };
 
-  const exportFile = useCallback(async (): Promise<ExportedFile> => {
+  const exportFile = async (): Promise<ExportedFile> => {
     const plan = planVideoExport({ state: docRef.current, frame });
     if (plan.kind === "empty") throw new Error("Every segment is cut. Restore one to export.");
     setShuttle(SHUTTLE_PAUSED);
@@ -747,12 +741,15 @@ function VideoWorkspace({
     } finally {
       setExportProgress(null);
     }
-  }, [file, frame, meta.name, narrow, onStatus, probe]);
+  };
 
-  // Header actions: stable wrappers so registering doesn't loop through the shell.
-  const latest = useRef({ copyFrame, exportFile });
+  // Header actions and keys read this render through refs, so registering doesn't loop through
+  // the shell.
+  const latest = useRef({ copyFrame, exportFile, commands, exporting });
   useLayoutEffect(() => {
-    latest.current = { copyFrame, exportFile };
+    docRef.current = doc;
+    adjustTargetRef.current = adjustTarget;
+    latest.current = { copyFrame, exportFile, commands, exporting };
   });
   const stableActions = useMemo(
     () => ({
@@ -798,10 +795,6 @@ function VideoWorkspace({
   ]);
 
   // --- keyboard ---------------------------------------------------------------------------------
-  const keyState = useRef({ commands, exporting });
-  useLayoutEffect(() => {
-    keyState.current = { commands, exporting };
-  });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || isEditableTarget(event.target)) return;
@@ -810,11 +803,11 @@ function VideoWorkspace({
       const action = matchKeybind(event, "video");
       if (action === "global.escape" && docRef.current.tool !== "none") {
         event.preventDefault();
-        keyState.current.commands.closeTool();
+        latest.current.commands.closeTool();
         return;
       }
       if (action === null || !action.startsWith("video.")) return;
-      const { commands: c, exporting: busy } = keyState.current;
+      const { commands: c, exporting: busy } = latest.current;
       event.preventDefault();
       const repeatable = action === "video.stepBack" || action === "video.stepForward";
       if (busy || (event.repeat && !repeatable)) return;
