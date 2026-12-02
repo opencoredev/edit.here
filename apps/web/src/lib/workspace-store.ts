@@ -418,6 +418,14 @@ function enqueue<T>(work: () => Promise<T>, fallback: T): Promise<T> {
   return run;
 }
 
+/** `enqueue` for work on the open database; `fallback` when it can't be opened. */
+function enqueueOnDb<T>(work: (db: IDBDatabase) => Promise<T>, fallback: T): Promise<T> {
+  return enqueue(async () => {
+    const db = await openDatabase();
+    return db === null ? fallback : work(db);
+  }, fallback);
+}
+
 /**
  * A random token per Blob object this tab saved or loaded. Tokens are never shared between tabs,
  * so a header listing this blob's token proves the bytes under that key are this blob's.
@@ -599,9 +607,7 @@ async function readProject(db: IDBDatabase, id: string): Promise<RestoredWorkspa
 
 /** Saved projects, newest first. */
 export function listRecentWorkspaces(): Promise<readonly RecentWorkspace[]> {
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return [];
+  return enqueueOnDb(async (db) => {
     return sortRecent(await readHeaders(db))
       .slice(0, MAX_RECENT_PROJECTS)
       .map(({ id, meta, fileName, thumbnail, updatedAt }) => ({
@@ -616,10 +622,7 @@ export function listRecentWorkspaces(): Promise<readonly RecentWorkspace[]> {
 
 /** Saved project `id`, or null when it is gone or can't be read. */
 export function loadWorkspaceById(id: string): Promise<RestoredWorkspace | null> {
-  return enqueue(async () => {
-    const db = await openDatabase();
-    return db === null ? null : readProject(db, id);
-  }, null);
+  return enqueueOnDb((db) => readProject(db, id), null);
 }
 
 /**
@@ -627,9 +630,7 @@ export function loadWorkspaceById(id: string): Promise<RestoredWorkspace | null>
  * Home or the project can't be read.
  */
 export function loadActiveWorkspace(): Promise<RestoredWorkspace | null> {
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return null;
+  return enqueueOnDb(async (db) => {
     let id = readTabPointer();
     if (id === undefined) {
       const tx = db.transaction(POINTERS, "readonly");
@@ -1005,9 +1006,7 @@ export function saveWorkspaceThumbnail(id: string, thumbnail: Promise<string | n
 /** Points this tab and the shared pointer at project `id`, or at Home for null. */
 function writeActivePointer(id: string | null): Promise<void> {
   writeTabPointer(id);
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return;
+  return enqueueOnDb(async (db) => {
     const tx = db.transaction(POINTERS, "readwrite");
     const done = transactionDone(tx);
     if (id === null) tx.objectStore(POINTERS).delete(ACTIVE_POINTER);
@@ -1025,9 +1024,7 @@ export const clearActivePointer = (): Promise<void> => writeActivePointer(null);
 /** Forgets project `id`: its header, its bytes, and the pointer if it names it. */
 export function deleteWorkspaceById(id: string): Promise<void> {
   deleteGeneration += 1;
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return;
+  return enqueueOnDb(async (db) => {
     try {
       const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
       const done = transactionDone(tx);
@@ -1048,9 +1045,7 @@ export function deleteWorkspaceById(id: string): Promise<void> {
 export function clearAllWorkspaces(): Promise<void> {
   writeTabPointer(null);
   deleteGeneration += 1;
-  return enqueue(async () => {
-    const db = await openDatabase();
-    if (db === null) return;
+  return enqueueOnDb(async (db) => {
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
     const done = transactionDone(tx);
     const pointers = tx.objectStore(POINTERS);
