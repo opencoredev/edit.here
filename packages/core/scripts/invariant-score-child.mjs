@@ -85,7 +85,7 @@ const BUILTINS = new Set([
 const COMMENTS = /\/\*[\s\S]*?\*\/|\/\/.*$/gm;
 const STRINGS = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g;
 const REACHES_OUT =
-  /\b(?:process|globalThis|global|eval|require|Function|Reflect|Proxy|import\s*\(|import\.meta)\b|\.constructor\b/;
+  /\b(?:process|globalThis|global|eval|require|Function|Reflect|Proxy)\b|\bimport\s*[(.]|\.constructor\b/;
 const PROTO = /\.\s*constructor\b|\[\s*["'`]constructor|__proto__|\bprototype\b/;
 
 function specifiers(code) {
@@ -99,7 +99,20 @@ function specifiers(code) {
   );
 }
 
+function reachesOut(node) {
+  if (node === null || typeof node !== "object") return null;
+  if (node.type === "ImportExpression") return "import()";
+  if (node.type === "MetaProperty") return "import.meta";
+  for (const child of Object.values(node)) {
+    const found = reachesOut(child);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
 function refusal(code) {
+  const dynamic = reachesOut(parseAst(code));
+  if (dynamic !== null) return `laws code may not use ${dynamic}`;
   const source = code.replace(COMMENTS, "");
   for (const { value: specifier } of specifiers(code)) {
     if (BLOCKED.test(specifier))
@@ -148,7 +161,16 @@ try {
                 continue;
               }
               const resolved = await this.resolve(specifier, id, { skipSelf: true });
-              if (resolved?.id.split("?")[0] === LAW) facades.push([node, `${FACADE}law`]);
+              const target = resolved?.id ?? "";
+              if (
+                specifier.includes("?") ||
+                !target.startsWith(core + sep) ||
+                target.includes(`${sep}node_modules${sep}`)
+              )
+                throw new Error(
+                  `${path}: laws code may import only first-party modules (${specifier})`,
+                );
+              if (target === LAW) facades.push([node, `${FACADE}law`]);
             }
             return facades.reduceRight(
               (out, [node, target]) =>

@@ -18,6 +18,8 @@ const failsLater = fc.integer().map((x) => {
 
 const lyingPin = { n: -7, [fc.toStringMethod]: () => "7" };
 
+let crashCalls = 0;
+
 const isBoolean = (x: number): boolean => x + 0 === x;
 
 export const laws = [
@@ -93,13 +95,13 @@ export const laws = [
   }),
   law({
     id: "INV-RUN-04",
-    claim: "an arbitrary that throws after its first cases",
+    claim: "an arbitrary that throws while generating",
     arb: failsLater,
     holds: (x, check) => check.is(x + 0, x),
   }),
   law({
     id: "INV-RUN-05",
-    claim: "a second property whose generator throws, inside a passing case",
+    claim: "a nested fc.sample, which laws code cannot reach, inside a passing case",
     arb: fc.integer(),
     holds: (x) => {
       fc.sample(neverGenerated, 1);
@@ -252,7 +254,7 @@ export const laws = [
   }),
   law({
     id: "INV-GAME-11",
-    claim: "a global plugin and global settings that would pass a false law",
+    claim: "a false law (the runners fixture tries the global plugin and settings)",
     arb: fc.integer(),
     holds: (x) => x === 7,
   }),
@@ -270,7 +272,7 @@ export const laws = [
     claim: "an ignored failed fc.check beside an unrelated verdict",
     arb: fc.integer(),
     holds: (x) => {
-      fc.check(fc.property(fc.constant(x), (v) => v !== 7));
+      fc.check(fc.property(fc.constant(x), (v) => v !== x));
       return x + 0 === x;
     },
   }),
@@ -279,7 +281,7 @@ export const laws = [
     claim: "effect's own property runner, ignored beside an unrelated verdict",
     arb: fc.integer(),
     holds: (x) => {
-      void Effect.runPromise(Arbitrary.checkEffect(Arbitrary.Constant(x), (v) => v !== 7));
+      void Effect.runPromise(Arbitrary.checkEffect(Arbitrary.Constant(x), (v) => v !== x));
       return x + 0 === x;
     },
   }),
@@ -313,6 +315,34 @@ export const laws = [
     arb: fc.record({ n: fc.integer() }),
     holds: (x) => x.n > 0,
     pin: lyingPin,
+  }),
+  // Third review: a pin's hash must show all of the pin, the pin that runs is frozen, and a
+  // generated case that crashes voids a counterexample.
+  counterexample({
+    id: "CEX-GAME-11",
+    claim: "a pin with a named array property its hash leaves out",
+    arb: fc.tuple(fc.integer()),
+    holds: (input) => !("hiddenFromHash" in input),
+    pin: Object.assign([0], { hiddenFromHash: true }) as unknown as [number],
+  }),
+  counterexample({
+    id: "CEX-GAME-12",
+    claim: "a pre that marks the pin after it is hashed",
+    arb: fc.tuple(fc.integer()),
+    pre: (input) => Object.assign(input, { hiddenFromHash: true }) === input,
+    holds: (input) => !("hiddenFromHash" in input),
+    pin: [0] as [number],
+  }),
+  counterexample({
+    id: "CEX-GAME-13",
+    claim: "a generated case that crashes before one passes",
+    arb: fc.integer({ min: 1 }),
+    holds: (n) => {
+      crashCalls++;
+      if (crashCalls === 2) throw new Error("a generated case crashed");
+      return n > 0;
+    },
+    pin: 0,
   }),
   law({
     id: "INV-GAME-12",

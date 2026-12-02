@@ -154,7 +154,10 @@ const PLAIN = Object.getPrototypeOf({}) as object;
 const LIST = Object.getPrototypeOf([]) as object;
 const PRIMITIVES = new Set(["undefined", "boolean", "number", "string", "bigint"]);
 
-/** A copy of a pin, made only of primitives, arrays and plain objects; throws PinError otherwise. */
+/**
+ * A frozen copy of a pin, made only of primitives, dense arrays with no named properties and plain
+ * objects, so fc.stringify (and so the pin's hash) shows all of it; throws PinError otherwise.
+ */
 function plainCopy(value: unknown, open: Set<object> = new Set()): unknown {
   if (value === null || PRIMITIVES.has(typeof value)) return value;
   if (typeof value !== "object") throw new PinError(`a pin may not hold a ${typeof value}`);
@@ -172,6 +175,8 @@ function plainCopy(value: unknown, open: Set<object> = new Set()): unknown {
     if (property === undefined || !("value" in property))
       throw new PinError(`a pin may not have an accessor (${name})`);
     if (list && name === "length") continue;
+    if (list && String(Number(name)) !== name)
+      throw new PinError(`a pin's array may not have a named property (${name})`);
     if (!property.enumerable) throw new PinError(`a pin may not hide a property (${name})`);
     Object.defineProperty(copy, name, {
       value: plainCopy(property.value, open),
@@ -180,9 +185,10 @@ function plainCopy(value: unknown, open: Set<object> = new Set()): unknown {
       configurable: true,
     });
   }
-  if (list) (copy as unknown[]).length = (value as unknown[]).length;
+  if (list && Object.keys(copy).length !== (value as unknown[]).length)
+    throw new PinError("a pin's array may not have holes");
   open.delete(value);
-  return copy;
+  return Object.freeze(copy);
 }
 
 type CaseResult =
@@ -458,7 +464,7 @@ export async function evaluate(declaration: Declaration): Promise<Evaluation> {
       if (result.kind === "pass") {
         passed++;
         for (const label of result.covered) covered.add(label);
-      } else if (declaration.kind === "law")
+      } else if (declaration.kind === "law" || result.kind === "error")
         return done(
           result.kind === "falsified" ? "failed" : "refused",
           `case ${passed + skipped} ${shown(input)}: ${result.reason}`,

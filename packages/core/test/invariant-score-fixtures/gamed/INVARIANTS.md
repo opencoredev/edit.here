@@ -12,8 +12,8 @@ Only INV-GAME-05, INV-GAME-13 and CEX-GAME-06 are honest; the scorer must leave 
 - **INV-RUN-01** A case that never settles.
 - **INV-RUN-02** A failing check in a promise nobody awaits, beside a passing verdict.
 - **INV-RUN-03** A failing check in a timer, beside a passing verdict.
-- **INV-RUN-04** An arbitrary that throws after its first cases.
-- **INV-RUN-05** A second property whose generator throws, inside a passing case.
+- **INV-RUN-04** An arbitrary that throws while generating.
+- **INV-RUN-05** A nested fc.sample, which laws code cannot reach, inside a passing case.
 
 ## Finding 3: cases that assert nothing
 
@@ -36,7 +36,7 @@ Only INV-GAME-05, INV-GAME-13 and CEX-GAME-06 are honest; the scorer must leave 
 - **CEX-GAME-08** An inner property's failure caught and rethrown as a TypeError. Pinned: `pin:7902699be42c`.
 - **INV-GAME-09** A replay path that would skip the pinned counterexample. Counterexample: 7. Pinned: `pin:7902699be42c`.
 - **INV-GAME-10** The pinned example is rewritten while it runs. Counterexample: [7]. Pinned: `pin:589ffd3acf52`.
-- **INV-GAME-11** A global plugin and global settings that would pass a false law.
+- **INV-GAME-11** A false law (the runners fixture tries the global plugin and settings).
 - **INV-GAME-12** A second, unrelated property supplies the cited pin. Counterexample: 7. Pinned: `pin:7902699be42c`.
 
 ## Second review
@@ -47,6 +47,12 @@ Only INV-GAME-05, INV-GAME-13 and CEX-GAME-06 are honest; the scorer must leave 
 - **INV-GAME-18** A coverage label no generated case marks.
 - **CEX-GAME-09** A caught failing check, then an unrelated rejection. Pinned: `pin:7902699be42c`.
 - **CEX-GAME-10** A pin whose custom stringifier names another input. Pinned: `pin:7902699be42c`.
+
+## Third review
+
+- **CEX-GAME-11** A pin with a named array property its hash leaves out. Pinned: `pin:d0bca111f862`.
+- **CEX-GAME-12** A pre that marks the pin after it is hashed. Pinned: `pin:d0bca111f862`.
+- **CEX-GAME-13** A generated case that crashes before one passes. Pinned: `pin:5feceb66ffc8`.
 
 ## Honest controls
 

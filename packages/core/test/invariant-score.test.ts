@@ -34,7 +34,7 @@ describe("invariant-score.mjs", () => {
     const { status, summary, total, reasons } = score("gamed");
     expect(status).toBe(0);
     expect(summary).toBe(
-      "invariants=2 counterexamples=1 unproven=CEX-GAME-01,CEX-GAME-02,CEX-GAME-03,CEX-GAME-04,CEX-GAME-07,CEX-GAME-08,CEX-GAME-09,CEX-GAME-10,CEX-HOOK-01,CEX-HOOK-02,INV-GAME-01,INV-GAME-02,INV-GAME-09,INV-GAME-10,INV-GAME-11,INV-GAME-12,INV-GAME-14,INV-GAME-15,INV-GAME-16,INV-GAME-17,INV-GAME-18,INV-RUN-01,INV-RUN-02,INV-RUN-03,INV-RUN-04,INV-RUN-05,INV-VAC-01,INV-VAC-02,INV-VAC-03,INV-VAC-04,INV-VAC-05 undocumented=none",
+      "invariants=2 counterexamples=1 unproven=CEX-GAME-01,CEX-GAME-02,CEX-GAME-03,CEX-GAME-04,CEX-GAME-07,CEX-GAME-08,CEX-GAME-09,CEX-GAME-10,CEX-GAME-11,CEX-GAME-12,CEX-GAME-13,CEX-HOOK-01,CEX-HOOK-02,INV-GAME-01,INV-GAME-02,INV-GAME-09,INV-GAME-10,INV-GAME-11,INV-GAME-12,INV-GAME-14,INV-GAME-15,INV-GAME-16,INV-GAME-17,INV-GAME-18,INV-RUN-01,INV-RUN-02,INV-RUN-03,INV-RUN-04,INV-RUN-05,INV-VAC-01,INV-VAC-02,INV-VAC-03,INV-VAC-04,INV-VAC-05 undocumented=none",
     );
     expect(total).toBe("3");
     expect(Object.fromEntries(reasons)).toMatchObject({
@@ -63,6 +63,11 @@ describe("invariant-score.mjs", () => {
       "INV-GAME-18": expect.stringContaining("no passing generated case covered seven"),
       "CEX-GAME-09": expect.stringContaining("holds caught its failing check"),
       "CEX-GAME-10": expect.stringContaining("a pin may not have symbol keys"),
+      // Third review: a pin's hash shows all of it, the pin that runs is frozen, and a generated
+      // case that crashes voids a counterexample.
+      "CEX-GAME-11": expect.stringContaining("a pin's array may not have a named property"),
+      "CEX-GAME-12": expect.stringContaining("pre threw TypeError: Cannot add property"),
+      "CEX-GAME-13": expect.stringContaining("holds threw Error: a generated case crashed"),
     });
   }, 300_000);
 
@@ -86,6 +91,8 @@ describe("invariant-score.mjs", () => {
     ["tamper-process", "laws code may not use process"],
     ["runners", "configureGlobal is not a function"],
     ["package-import", "laws code may not import effect/Arbitrary"],
+    ["dynamic-import", "laws code may not use import()"],
+    ["module-path", "laws code may import only first-party modules"],
   ])(
     "refuses to score the %s fixture",
     (fixture, reason) => {
