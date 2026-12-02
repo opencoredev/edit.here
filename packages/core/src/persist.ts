@@ -168,11 +168,7 @@ const isPreset = oneOf([
 ]);
 const isCustomMode = oneOf(["solid", "gradient"]);
 
-type StoredFrame = Omit<FrameConfig, "preset"> & {
-  readonly preset: BackgroundPreset | keyof typeof LEGACY_PRESET_MAP;
-};
-
-function decodeFrame(input: unknown): StoredFrame | Invalid {
+function decodeFrame(input: unknown): FrameConfig | Invalid {
   if (!isFields(input)) return INVALID;
   const { enabled, preset, customMode, customColor, customColorEnd, customAngle } = input;
   const { padding, radius, shadow } = input;
@@ -183,7 +179,7 @@ function decodeFrame(input: unknown): StoredFrame | Invalid {
   if (!isFinite(padding) || !isFinite(radius) || !isBoolean(shadow)) return INVALID;
   return {
     enabled,
-    preset,
+    preset: isLegacyPreset(preset) ? LEGACY_PRESET_MAP[preset] : preset,
     customMode,
     customColor,
     customColorEnd,
@@ -214,9 +210,7 @@ const isImageTool = oneOf([
 const isRotation = oneOf([0, 90, 180, 270]);
 const isImageExportFormat = oneOf(["image/png", "image/jpeg", "image/webp"]);
 
-function decodeImageState(
-  input: unknown,
-): (Omit<ImageDocumentState, "frame"> & { readonly frame: StoredFrame }) | Invalid {
+function decodeImageState(input: unknown): ImageDocumentState | Invalid {
   if (!isFields(input)) return INVALID;
   const { tool, rotation, flipX, selectedRedactionId, redactionStyle } = input;
   const { selectedAnnotationId, transparent, exportFormat } = input;
@@ -259,13 +253,8 @@ export function parseImageDocumentState(
   input: unknown,
   assetIds: ReadonlySet<string>,
 ): ImageDocumentState | null {
-  const stored = decodeImageState(input);
-  if (stored === INVALID) return null;
-  const preset = stored.frame.preset;
-  const state: ImageDocumentState = {
-    ...stored,
-    frame: { ...stored.frame, preset: isLegacyPreset(preset) ? LEGACY_PRESET_MAP[preset] : preset },
-  };
+  const state = decodeImageState(input);
+  if (state === INVALID) return null;
   if (state.crop.width <= 0 || state.crop.height <= 0) return null;
   const annotations = state.annotations
     .filter(
