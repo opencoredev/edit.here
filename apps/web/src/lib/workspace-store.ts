@@ -823,8 +823,21 @@ async function writeProject(
     revisions.set(id, writeId);
     return "saved";
   } catch (cause) {
-    // A request on a transaction that already aborted throws; the abort says why (quota).
+    // A request that throws (a state that can't be cloned, a closing connection) leaves the
+    // transaction running, so roll back the deletes and puts already queued. A request on a
+    // transaction that already aborted throws too; the abort says why (quota).
+    rollBack(tx);
+    await done.catch(() => undefined);
     throw tx.error ?? cause;
+  }
+}
+
+/** Aborts `tx` if it is still running; one that already ended needs nothing. */
+function rollBack(tx: IDBTransaction): void {
+  try {
+    tx.abort();
+  } catch {
+    return;
   }
 }
 

@@ -247,15 +247,22 @@ export function App() {
 
   // --- files --------------------------------------------------------------------------------
   const sessionIdRef = useRef<string | undefined>(undefined);
+  // Each open makes a new session object, so it tells two opens of one saved project apart.
+  const sessionRef = useRef<typeof session>(null);
   useLayoutEffect(() => {
     sessionIdRef.current = session?.id;
+    sessionRef.current = session;
   });
+  /** Bumped by every open, so a sample still loading knows it was overtaken. */
+  const sampleTicket = useRef(0);
 
   /** How each pending open started, by session id; read once its editor has loaded the file. */
   const pendingOpens = useRef(new PendingOpens());
 
   const openFile = useCallback(
     (file: File, id: string = randomId(), source: OpenSource = "file"): string => {
+      sampleTicket.current += 1;
+      setLoadingSample(null);
       pendingOpens.current.begin({ id, source, openId: sessionIdRef.current });
       // Keep the open file (it stays mounted while the new one is detected) and the new one.
       setFiles((previous) => {
@@ -287,33 +294,44 @@ export function App() {
 
   const openSample = useCallback(
     async function open(kind: MediaKind, retried = false) {
+      const ticket = ++sampleTicket.current;
+      const overtaken = () => sampleTicket.current !== ticket;
       setLoadingSample(kind);
       try {
         const generators = await loadSampleGenerators().catch(() => null);
+        if (overtaken()) return;
         if (generators === null) {
-          // Online and still failing: this tab's chunk is gone after a deploy, so fetch the
-          // page afresh.
-          if (retried && navigator.onLine) {
-            window.location.reload();
-            return;
-          }
-          send({
-            type: "toast.show",
-            message: "The sample couldn't load. Check your connection and try again.",
-            tone: "error",
-            action: { label: "Try again", run: () => void open(kind, true) },
-          });
+          // Online and still failing: this tab's chunk is likely gone after a deploy, and only a
+          // fresh page has the new one.
+          send(
+            retried && navigator.onLine
+              ? {
+                  type: "toast.show",
+                  message: "The sample still couldn't load. Reload edit.here to get the latest version.",
+                  tone: "error",
+                  action: { label: "Reload", run: () => window.location.reload() },
+                }
+              : {
+                  type: "toast.show",
+                  message: "The sample couldn't load. Check your connection and try again.",
+                  tone: "error",
+                  action: { label: "Try again", run: () => void open(kind, true) },
+                },
+          );
           return;
         }
-        openFile(await SAMPLE_FACTORIES[kind](generators), randomId(), "sample");
+        const file = await SAMPLE_FACTORIES[kind](generators);
+        if (overtaken()) return;
+        openFile(file, randomId(), "sample");
       } catch (cause) {
+        if (overtaken()) return;
         send({
           type: "toast.show",
           message: errorMessage(cause, "Could not create the sample."),
           tone: "error",
         });
       } finally {
-        setLoadingSample(null);
+        if (!overtaken()) setLoadingSample(null);
       }
     },
     [openFile, send],
@@ -421,7 +439,7 @@ export function App() {
   // action runs only while that file is still open.
   const onStatus = useCallback(
     (message: string, tone: ToastTone = "info", action?: ToastAction) => {
-      if (sessionId === undefined || sessionIdRef.current !== sessionId) return;
+      if (session === null || sessionRef.current !== session) return;
       send({
         type: "toast.show",
         message,
@@ -432,13 +450,13 @@ export function App() {
               action: {
                 label: action.label,
                 run: () => {
-                  if (sessionIdRef.current === sessionId) action.run();
+                  if (sessionRef.current === session) action.run();
                 },
               },
             }),
       });
     },
-    [send, sessionId],
+    [send, session],
   );
 
   // A file that fails to decode is not an open; Home says why.
@@ -601,7 +619,7 @@ export function App() {
                 action: {
                   label: `Export ${other.label}`,
                   run: () => {
-                    if (sessionIdRef.current === session.id) void runExportRef.current?.(other.id);
+                    if (sessionRef.current === session) void runExportRef.current?.(other.id);
                   },
                 },
               },

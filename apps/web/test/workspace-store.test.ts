@@ -331,6 +331,41 @@ describe("a database that stops taking writes", () => {
   });
 });
 
+describe("a write that throws partway", () => {
+  it("rolls back the whole save, so the last revision keeps its files", async () => {
+    const tab = await openTab();
+    const layer = { id: "l1", name: "layer.png", type: "image/png", blob: new Blob(["layer"]) };
+    await inTab(tab, (s) =>
+      s.saveWorkspace(
+        { ...record({ id: "p", bytes: 50_000, state: "a" }), extraFiles: [layer] },
+        { activate: true },
+      ),
+    );
+    const realPut = IDBObjectStore.prototype.put;
+    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args
+    ) {
+      if (this.name === "projects") {
+        throw new DOMException("The state can't be cloned.", "DataCloneError");
+      }
+      return realPut.apply(this, args);
+    });
+    try {
+      expect(
+        await inTab(tab, (s) =>
+          s.saveWorkspace(record({ id: "p", bytes: 50_000, state: "b" }), { activate: true }),
+        ),
+      ).toBe(false);
+    } finally {
+      put.mockRestore();
+    }
+    const p = await inTab(await openTab(), (s) => s.loadWorkspaceById("p"));
+    expect(p?.state).toBe("a");
+    expect(p?.extraFiles.map((extra) => extra.id)).toEqual(["l1"]);
+  });
+});
+
 describe("running out of quota", () => {
   let quota: ReturnType<typeof limitBlobQuota> | null = null;
   afterEach(() => {
