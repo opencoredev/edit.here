@@ -200,18 +200,6 @@ export function App() {
     },
     [dismissStar],
   );
-  const onStarShown = useCallback(
-    (placement: StarPromptPlacement) => trackEvent("star_prompt_shown", { placement }),
-    [],
-  );
-  const onStarClicked = useCallback(
-    (placement: StarPromptPlacement) => answerStar("star_prompt_clicked", placement),
-    [answerStar],
-  );
-  const onStarDismissed = useCallback(
-    (placement: StarPromptPlacement) => answerStar("star_prompt_dismissed", placement),
-    [answerStar],
-  );
 
   // Starred, dismissed, or cleared in another tab: hide it here too.
   useEffect(() => {
@@ -713,9 +701,9 @@ export function App() {
               <StarPromptHost
                 active={starEligible && boot === "ready"}
                 kind={meta?.kind ?? null}
-                onShown={onStarShown}
-                onStar={onStarClicked}
-                onDismiss={onStarDismissed}
+                onShown={(placement) => trackEvent("star_prompt_shown", { placement })}
+                onStar={(placement) => answerStar("star_prompt_clicked", placement)}
+                onDismiss={(placement) => answerStar("star_prompt_dismissed", placement)}
               />
             ) : null}
 
