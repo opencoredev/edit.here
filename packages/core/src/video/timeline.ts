@@ -229,11 +229,7 @@ export function mapIntervalToOutput(args: {
   readonly start: number;
   readonly duration: number;
 }): readonly OutputPiece[] {
-  return mapIntervalToRanges(args).map(({ sourceStart, sourceEnd, outputStart }) => ({
-    sourceStart,
-    sourceEnd,
-    outputStart,
-  }));
+  return mapIntervalToRanges(args).map(({ range: _range, ...piece }) => piece);
 }
 
 /** The kept time at or before `time`, for reverse playback; null when nothing is kept before it. */
