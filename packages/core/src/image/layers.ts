@@ -464,15 +464,7 @@ export function resizeAnnotation(args: {
   // fixed number of pixels, so scaling it with the box would drift the opposite corner.
   const before = annotationShapeBounds(annotation, context);
   const keepAspect = annotation.kind === "text" ? true : args.keepAspect;
-  const after = resizeBox({
-    box: before,
-    corner: handle,
-    dx,
-    dy,
-    view: context.view,
-    keepAspect,
-    ...(args.minPixels === undefined ? {} : { minPixels: args.minPixels }),
-  });
+  const after = resizeBox({ ...args, box: before, corner: handle, view: context.view, keepAspect });
   switch (annotation.kind) {
     case "rectangle": {
       const view = annotationToView(annotation, geometry);
