@@ -1,12 +1,16 @@
 # Core invariants
 
 Each entry names a property of `packages/core` that the code relies on without stating it. An
-`INV` entry is checked by a passing property test (fast-check) or an exhaustive model check. A
-`CEX` entry is a property the code is expected to keep but does not: its test reproduces the
-smallest counterexample found and is marked `it.fails`, so it passes while the bug stands and
-turns red once the behavior is fixed (then flip it to an `INV`).
+`INV` entry is checked by a fast-check property that holds (exhaustive checks may sit beside it). A
+`CEX` entry is a property the code is expected to keep but does not: its test is a fast-check
+property with the smallest counterexample found pinned in `examples`, marked `it.fails`, so it
+passes while the bug stands and turns red once the behavior is fixed. Then flip it to an `INV`
+that keeps the pinned example and says "Counterexample (fixed in …)".
 
-Score: `node packages/core/scripts/invariant-score.mjs` counts the documented IDs whose tests pass.
+Score: `node packages/core/scripts/invariant-score.mjs` counts the documented IDs whose tests pass
+with that fast-check backing, as `test/invariants/fc-ledger.ts` records it: an `INV` needs every
+run to hold with at least 50 cases (and its pinned example when the entry names a counterexample);
+a `CEX` needs a run that fails with an assertion on a pinned example.
 
 ## Undo history (`operations.ts`: createHistory, pushHistory, undoHistory, redoHistory, canUndo, canRedo)
 
@@ -35,7 +39,7 @@ Score: `node packages/core/scripts/invariant-score.mjs` counts the documented ID
 - **INV-FD-07** The Effect program agrees with the sync check and fails with an `UnsupportedFileError` carrying the file's name and MIME type.
 - **INV-FD-08** `runDetectFileEffect` never rejects; its unsupported message names the file and its type (or "unknown type").
 - **INV-FD-09** `FILE_INPUT_ACCEPT` admits every file that opens by extension alone.
-- **CEX-FD-01** A file whose MIME type is `image/svg+xml` never opens. Counterexample: `{ name: "logo.png", type: "image/svg+xml" }` gives `"image"`, because a null MIME result falls through to the extension. Impact: an SVG the code comment calls unsafe for the raster editor opens when its name ends in a raster extension.
+- **INV-FD-10** A file whose MIME type is `image/svg+xml` never opens. Counterexample (fixed in #19): `{ name: "logo.png", type: "image/svg+xml" }` gave `"image"`, because a null MIME result falls through to the extension.
 - **CEX-FD-02** Every file the picker's accept list admits is one detection opens. Counterexample: `{ name: "logo.svg", type: "image/svg+xml" }` matches `image/*` but detection rejects it. Impact: the file picker offers SVGs and then shows an error.
 
 ## Keybinds (`keybinds.ts`: KEYBIND_CATALOG, KEYBIND_ENTRIES, keybindsForScope, parseKeyCombo, comboMatches, matchKeybind, formatKeyCombo)
@@ -93,7 +97,7 @@ Score: `node packages/core/scripts/invariant-score.mjs` counts the documented ID
 - **INV-PERSIST-12** A video whose real length differs from the saved one by more than 1 ms starts fresh, while a drift of at most 0.5 ms still loads. (parseVideoDocumentState)
 - **INV-PERSIST-13** A parsed video has speed in 0.25..4, volume in 0..2, fades in 0..5 and a crop inside the unit square, at both document and clip level, and keeps exactly the per-clip override keys it was saved with. (parseVideoDocumentState, clampVideoSpeed, clampVideoVolume, clampVideoFade)
 - **INV-PERSIST-14** Parsing a video state is idempotent: a parsed state passes through the parser again unchanged. (parseVideoDocumentState)
-- **CEX-PERSIST-01** Parsed video segments are in timeline order. Counterexample: segments a [0, 0.0005] then b [-0.0004, 10] for a 10 s video gives a state where b starts before a and before 0. Impact: the 1 ms tolerance is checked per boundary only, so a corrupt save loads with overlapping, out-of-order clips instead of starting fresh.
+- **INV-PERSIST-15** Parsed video segments are in timeline order. Counterexample (fixed in #19): segments a [0, 0.0005] then b [-0.0004, 10] for a 10 s video gave a state where b starts before a and before 0.
 - **INV-RECENT-01** sortRecent returns a permutation of its input ordered newest first, with ties ordered by id. (sortRecent)
 - **INV-RECENT-02** sortRecent ignores input order for distinct UUID ids and is idempotent. (sortRecent)
 - **INV-RECENT-03** The recents helpers accept deep-frozen entries and never mutate them. (sortRecent, recentToPrune, oldestRecent)
@@ -138,7 +142,7 @@ Score: `node packages/core/scripts/invariant-score.mjs` counts the documented ID
 - **INV-TL-11** trimPreviewTime lies inside the first (in) or last (out) kept segment, and is 0 when nothing is kept. (trimPreviewTime)
 - **INV-TL-12** minTrimSpan is the fewest whole frames that reach MIN_SEGMENT_DURATION, for any frame rate in [1, 240]. (minTrimSpan)
 - **INV-TL-13** videoSegmentsEqual holds on deep copies, is symmetric, and detects a change in any one compared field or in the length. (videoSegmentsEqual)
-- **CEX-TL-01** setVideoInPoint and setVideoOutPoint keep no media more than MIN_SEGMENT_DURATION on the cut side of the point. Counterexample: segments [0,5] + [5,10] with the in point at 149/30 s (one frame before the split at 30 fps) gives no change, first kept time 0; the out point at 151/30 s keeps media up to 10 s. Impact: dragging a trim handle or pressing I/O one frame from a split does nothing, and the editor reports "The in point is already here".
+- **INV-TL-14** setVideoInPoint and setVideoOutPoint keep no media more than MIN_SEGMENT_DURATION on the cut side of the point. Counterexample (fixed in #19): segments [0,5] + [5,10] with the in point at 149/30 s (one frame before the split at 30 fps) gave no change, first kept time 0; the out point at 151/30 s keeps media up to 10 s.
 - **INV-ADJ-01** clampVideoSpeed, clampVideoVolume and clampVideoFade are total on any number (NaN and infinities included), land in their range, are idempotent, and leave in-range values alone. (clampVideoSpeed, clampVideoVolume, clampVideoFade)
 - **INV-ADJ-02** setVideoSpeed, setVideoVolume and setVideoFade store the clamped value and return the same state object exactly when it would not change. (setVideoSpeed, setVideoVolume, setVideoFade)
 - **INV-ADJ-03** Four clockwise turns restore rotation, flip and crop, every turn keeps the crop in the unit square, and the aspect comes back except 4:5, which becomes free. (rotateVideoCw)
@@ -168,7 +172,7 @@ Score: `node packages/core/scripts/invariant-score.mjs` counts the documented ID
 - **INV-EXP-02** A trim plan is one 1x export range with no turn, flip, or audible volume or fade change, and every such document without an active crop gets one. (planVideoExport, getExportRanges, getActiveCrop)
 - **INV-EXP-03** A re-encode plan's crop is even and inside the turned frame, and its output size is that crop, or the turned frame when there is none. (planVideoExport, orientedFrameSize, cropToPixels)
 - **INV-EXP-04** A trim plan never needs its audio rewritten: for an AAC source in MP4, chooseAudioExport copies it (or exports none when muted) even with no encoder. (planVideoExport, chooseAudioExport)
-- **INV-EXP-05** chooseVideoEncoder picks the first encodable candidate in preference order, whose packets the container also takes, and refuses only when none is encodable (all 32 capability sets). (chooseVideoEncoder, videoEncodeCandidates, canCopyVideoCodec)
+- **INV-EXP-05** chooseVideoEncoder picks the first encodable candidate in preference order (encoding needs no copy path: #16 made AV1 re-encode only), and refuses only when none is encodable (all 32 capability sets). (chooseVideoEncoder, videoEncodeCandidates)
 - **INV-EXP-06** chooseAudioExport exports no audio exactly when nothing is heard, copies only unprocessed audio of a codec the container takes, encodes only the container's codec, drops only undecodable audio, and refuses only when adding the target encoder would make it encode. (chooseAudioExport, audioNeedsProcessing)
 - **INV-EXP-07** resolveVideoExportFormat falls back to WebM only from MP4 whose audio can't be encoded while WebM's can and WebM video can be written, and asks the slow WebM check exactly in that case, at most once. (resolveVideoExportFormat, chooseAudioExport)
 - **INV-EXP-08** findCopyStart returns the nearest given keyframe within half a frame of the start, and null only when none is that close. (findCopyStart)
@@ -190,7 +194,7 @@ Score: `node packages/core/scripts/invariant-score.mjs` counts the documented ID
 - **INV-GEO-10** dragRect keeps a valid rect inside the unit square at minimum size, a move keeps its size, and an edge drag moves only the edges its handle names. (dragRect)
 - **INV-GEO-11** nudgeCrop on a pixel-aligned crop moves imageCropPixels by exactly the nudge, keeps the crop size and is undone by the opposite nudge. (nudgeCrop, imageCropPixels)
 - **INV-GEO-12** cropFromCenter always returns a crop inside the unit square at minimum size, and cropFromCenter(cropToCenter(c)) equals c within 2e-6. (cropFromCenter, cropToCenter)
-- **CEX-GEO-01** A purely vertical drag of a redaction never shifts it horizontally in source space. Counterexample: crop { x: 0.3, y: 0, width: 0.4, height: 1 } with redaction { x: 0.1, y: 0.4, width: 0.8, height: 0.1 }, moved by dx 0, dy 0.1 through sourceRectToView, dragRect and viewRectToSource, gives source x 0 instead of 0.1. Impact: a redaction wider than the crop slides sideways on every vertical move, and the shift shows once the crop is reset.
+- **INV-GEO-13** A purely vertical drag of a redaction never shifts it horizontally in source space. Counterexample (fixed in #19): crop { x: 0.3, y: 0, width: 0.4, height: 1 } with redaction { x: 0.1, y: 0.4, width: 0.8, height: 0.1 }, moved by dx 0, dy 0.1 through sourceRectToView, dragRect and viewRectToSource, gave source x 0 instead of 0.1.
 - **CEX-GEO-02** Dragging a redaction's west handle never moves its east edge. Counterexample: crop { x: 0.45, y: 0.45, width: 0.1, height: 0.1 } with redaction { x: 0.46, width: 0.05 }, west handle dragged by dx 0.45, gives an east edge of 0.515 instead of 0.51. Impact: on a tight crop, shrinking a box pushes its opposite edge outward, because dragRect's view-space minimum is ten times smaller than createRedaction's source-space minimum.
 - **CEX-GEO-03** A 1 px nudgeCrop moves the crop's pixel rect by exactly 1 px. Counterexample: 7 px wide image, crop x = 1.5 / 7, dxPixels 1, gives pixel x 2 before and after (1 / 7 added rounds 2.4999999999999996 down). Impact: when the crop edge sits on a half pixel, an arrow press does nothing and the next one jumps 2 px. This one is rare and minor.
 - **INV-LAYOUT-01** imageCropPixels returns whole pixels, at least 1x1, inside the oriented image, for every valid crop. (imageCropPixels)
