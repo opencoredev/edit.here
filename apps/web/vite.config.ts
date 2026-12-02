@@ -122,7 +122,7 @@ self.addEventListener("fetch", (event) => {
 /** The `ui-*` classes an element needs to match: those outside attribute selectors and `:not()`-style arguments. */
 function requiredUiClasses(selector: string): string[] {
   let rest = selector.replace(/\[[^\]]*\]/g, "");
-  for (let previous = ""; previous !== rest; ) {
+  for (let previous = ""; previous !== rest;) {
     previous = rest;
     rest = rest.replace(/:[\w-]+\([^()]*\)/g, "");
   }
@@ -163,7 +163,7 @@ function dropUnmatchableGraphicalRules(): Plugin {
           if (kept.length === 0) rule.remove();
           else if (kept.length < rule.selectors.length) rule.selectors = kept;
         });
-        for (let emptied = true; emptied; ) {
+        for (let emptied = true; emptied;) {
           emptied = false;
           root.walkAtRules((atRule) => {
             if (atRule.nodes?.length !== 0) return;
@@ -175,7 +175,8 @@ function dropUnmatchableGraphicalRules(): Plugin {
         if (source === output.source) continue;
         const hash = createHash("sha256").update(source).digest("base64url").slice(0, 8);
         const fileName = output.fileName.replace(/-[\w-]{8}\.css$/, `-${hash}.css`);
-        if (fileName === output.fileName) this.error(`Unexpected stylesheet name ${output.fileName}`);
+        if (fileName === output.fileName)
+          this.error(`Unexpected stylesheet name ${output.fileName}`);
         for (const other of outputs) {
           if (other.type === "chunk" && other.code.includes(output.fileName))
             this.error(`${other.fileName} names ${output.fileName}, so its hash would go stale`);
