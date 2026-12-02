@@ -1186,24 +1186,13 @@ function VideoWorkspace({
       </TrayRow>
     );
 
-  const tray = (() => {
-    switch (doc.tool) {
-      case "none":
-        return null;
-      case "trim":
-        return trimTray;
-      case "crop":
-        return cropTray;
-      case "speed":
-        return speedTray;
-      case "audio":
-        return audioTray;
-      default: {
-        const _exhaustive: never = doc.tool;
-        return _exhaustive;
-      }
-    }
-  })();
+  const tray = {
+    none: null,
+    trim: trimTray,
+    crop: cropTray,
+    speed: speedTray,
+    audio: audioTray,
+  }[doc.tool];
 
   const paused = shuttle.kind === "paused";
   const transport = useMemo(
