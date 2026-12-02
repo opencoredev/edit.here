@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "bench:frames": "node bench/frame-accuracy.mjs",
     "bench:keyboard": "node bench/keyboard-tasks.mjs",
     "bench:metadata": "node bench/metadata-leak.mjs"
   },
