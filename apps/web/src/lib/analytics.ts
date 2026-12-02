@@ -78,15 +78,20 @@ const TOOLS = [
 const DISPLAY_MODES = ["browser", "standalone"] as const;
 const NETWORK_STATES = ["online", "offline"] as const;
 
-/** Error names that are sent as is. Any other name (a custom class, a library's) becomes "Error". */
-export const SAFE_ERROR_NAMES = [
-  "Error",
+/** Standard JavaScript errors with nothing more specific to say. */
+const RUNTIME_ERROR_NAMES = [
   "TypeError",
   "RangeError",
   "SyntaxError",
   "ReferenceError",
   "URIError",
   "EvalError",
+] as const;
+
+/** Error names that are sent as is. Any other name (a custom class, a library's) becomes "Error". */
+export const SAFE_ERROR_NAMES = [
+  "Error",
+  ...RUNTIME_ERROR_NAMES,
   "DOMException",
   "AbortError",
   "QuotaExceededError",
@@ -285,16 +290,6 @@ const ERROR_RULES: readonly {
   },
 ];
 
-/** Standard JavaScript errors with nothing more specific to say. */
-const RUNTIME_ERROR_NAMES: ReadonlySet<string> = new Set([
-  "TypeError",
-  "RangeError",
-  "ReferenceError",
-  "SyntaxError",
-  "URIError",
-  "EvalError",
-]);
-
 /**
  * The code for anything thrown. Reads the error's name and message to choose, and returns only
  * one of ERROR_CODES; an export failure nothing else explains counts as encode_failed.
@@ -306,7 +301,7 @@ export function classifyError(error: unknown, source: ErrorSource = "app"): Erro
   // A recognized name is more certain than a phrase in the message, so names go first.
   for (const rule of ERROR_RULES) if (rule.names?.includes(name) === true) return rule.code;
   for (const rule of ERROR_RULES) if (rule.message?.test(message) === true) return rule.code;
-  if (RUNTIME_ERROR_NAMES.has(name)) return "runtime_error";
+  if (RUNTIME_ERROR_NAMES.some((runtime) => runtime === name)) return "runtime_error";
   return source === "export" ? "encode_failed" : "unknown";
 }
 
