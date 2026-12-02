@@ -530,6 +530,13 @@ function VideoWorkspace({
     const cropFrame = (s: VideoDocumentState) => orientedFrameSize(frame, s.rotation);
     const setSegments = (next: readonly VideoSegment[]) =>
       commit((s) => (videoSegmentsEqual(s.segments, next) ? s : { ...s, segments: next }));
+    /** Applies an edit at `time`, or says why it changed nothing. */
+    const editAt = (edit: typeof splitVideoAtTime, time: number, unchanged: string) => {
+      const { segments } = docRef.current;
+      const next = edit({ segments, time, newId: randomId() });
+      if (videoSegmentsEqual(next, segments)) onStatus(unchanged, "info");
+      else setSegments(next);
+    };
     return {
       togglePlay: () => {
         wakeAudio();
@@ -547,16 +554,12 @@ function VideoWorkspace({
         setShuttle(SHUTTLE_PAUSED);
         seek(stepFrame({ time: playhead.get(), fps, direction, duration }));
       },
-      split: () => {
-        const time = snapToFrame(playhead.get(), fps);
-        const { segments } = docRef.current;
-        const next = splitVideoAtTime({ segments, time, newId: randomId() });
-        if (next === segments) {
-          onStatus("Move playhead inside a clip to split", "info");
-          return;
-        }
-        setSegments(next);
-      },
+      split: () =>
+        editAt(
+          splitVideoAtTime,
+          snapToFrame(playhead.get(), fps),
+          "Move playhead inside a clip to split",
+        ),
       cut: () => {
         const target = findSegmentAt(docRef.current.segments, playhead.get());
         if (target === undefined) return;
@@ -566,34 +569,24 @@ function VideoWorkspace({
         setSegments(toggleDeleteVideoSegment(docRef.current.segments, id)),
       inPoint: () => {
         const time = snapToFrame(playhead.get(), fps);
-        const { segments } = docRef.current;
-        const next = setVideoInPoint({ segments, time, newId: randomId() });
-        if (videoSegmentsEqual(next, segments)) {
-          onStatus(
-            duration - time < 0.1
-              ? "Move the playhead earlier to set an in point"
-              : "The in point is already here",
-            "info",
-          );
-          return;
-        }
-        setSegments(next);
+        editAt(
+          setVideoInPoint,
+          time,
+          duration - time < 0.1
+            ? "Move the playhead earlier to set an in point"
+            : "The in point is already here",
+        );
       },
       outPoint: () => {
         // The out point keeps the frame under the playhead.
         const time = Math.min(duration, snapToFrame(playhead.get(), fps) + 1 / fps);
-        const { segments } = docRef.current;
-        const next = setVideoOutPoint({ segments, time, newId: randomId() });
-        if (videoSegmentsEqual(next, segments)) {
-          onStatus(
-            time < 0.1
-              ? "Move the playhead later to set an out point"
-              : "The out point is already here",
-            "info",
-          );
-          return;
-        }
-        setSegments(next);
+        editAt(
+          setVideoOutPoint,
+          time,
+          time < 0.1
+            ? "Move the playhead later to set an out point"
+            : "The out point is already here",
+        );
       },
       resetTrim: () => setSegments(restoreAllVideoSegments(docRef.current.segments)),
       toggleTool: (tool: Exclude<VideoTool, "none">) => {
