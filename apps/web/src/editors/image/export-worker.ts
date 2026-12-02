@@ -32,7 +32,13 @@ async function handle(request: ExportRequest): Promise<ExportResponse> {
     if (typeof OffscreenCanvas === "undefined") return { id, kind: "unsupported" };
     const hasText = request.state.annotations.some((annotation) => annotation.kind === "text");
     if (hasText && !(await loadTextFont())) return { id, kind: "unsupported" };
-    const blob = await exportImageBlob({ ...request, layers: new Map(request.layers) });
+    const blob = await exportImageBlob({
+      source: request.source,
+      sourceSize: request.sourceSize,
+      state: request.state,
+      layers: new Map(request.layers),
+      format: request.format,
+    });
     return { id, kind: "done", blob };
   } catch (cause) {
     return {

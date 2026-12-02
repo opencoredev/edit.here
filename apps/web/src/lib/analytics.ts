@@ -649,11 +649,18 @@ export function trackEvent<N extends AnalyticsEventName>(
   name: N,
   properties: AnalyticsEvents[N],
 ): void {
-  // Never throws: every Analytics instance catches inside its own helpers.
-  instance.trackEvent(name, properties);
+  try {
+    instance.trackEvent(name, properties);
+  } catch {
+    // Analytics never changes the page.
+  }
 }
 
 /** Reports a caught error without file names, paths or contents. Never throws. */
 export function reportError(error: unknown, context?: ErrorContext): void {
-  instance.reportError(error, context);
+  try {
+    instance.reportError(error, context);
+  } catch {
+    // Analytics never changes the page.
+  }
 }

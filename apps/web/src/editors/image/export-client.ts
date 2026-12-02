@@ -21,7 +21,18 @@ let nextId = 1;
 const pending = new Map<number, (response: ExportResponse) => void>();
 
 function startWorker(): Worker | null {
-  if (state.kind !== "idle") return state.kind === "running" ? state.worker : null;
+  switch (state.kind) {
+    case "running":
+      return state.worker;
+    case "broken":
+      return null;
+    case "idle":
+      break;
+    default: {
+      const _exhaustive: never = state;
+      return _exhaustive;
+    }
+  }
   if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") {
     state = { kind: "broken" };
     return null;
@@ -78,7 +89,14 @@ async function exportInWorker(worker: Worker, args: ExportArgs): Promise<ExportR
     for (const [, bitmap] of layers) bitmap.close();
     return { id, kind: "unsupported" };
   }
-  const request: ExportRequest = { ...args, id, source, layers };
+  const request: ExportRequest = {
+    id,
+    source,
+    sourceSize: args.sourceSize,
+    state: args.state,
+    layers,
+    format: args.format,
+  };
   const response = new Promise<ExportResponse>((resolve) => pending.set(id, resolve));
   worker.postMessage(request, [source, ...layers.map(([, bitmap]) => bitmap)]);
   return response;
