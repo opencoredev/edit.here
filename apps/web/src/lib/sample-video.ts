@@ -479,8 +479,8 @@ function drawTrimChapter(ctx: CanvasRenderingContext2D, score: Score, u: number)
     ctx.fillRect(playX - 1, ty - 6, 2, th + 12);
 
     // Handles with grip lines and timecode badges.
-    const handle = (x: number, side: -1 | 1, seconds: number): void => {
-      const hx = side === -1 ? x - 7 : x - 7;
+    const handle = (x: number, seconds: number): void => {
+      const hx = x - 7;
       ctx.fillStyle = theme.accent;
       ctx.beginPath();
       ctx.roundRect(hx, ty - 8, 14, th + 16, 6);
@@ -502,8 +502,8 @@ function drawTrimChapter(ctx: CanvasRenderingContext2D, score: Score, u: number)
     };
     const inSeconds = lerp(0, 0.2, glide) * SECONDS;
     const outSeconds = lerp(1, 0.72, glide) * SECONDS;
-    handle(inX, -1, inSeconds);
-    handle(outX, 1, outSeconds);
+    handle(inX, inSeconds);
+    handle(outX, outSeconds);
 
     // Waveform strip from the real score.
     const wy = ty + th + 22;
@@ -664,26 +664,17 @@ function drawSpeedChapter(ctx: CanvasRenderingContext2D, u: number): void {
       ctx.stroke();
     }
     const tip = startAngle + sweep * fraction;
-    ctx.fillStyle = "#7d43bd";
-    ctx.beginPath();
-    ctx.arc(
-      gx + Math.cos(tip) * (radius - 40),
-      gy + Math.sin(tip) * (radius - 40),
-      13,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(
-      gx + Math.cos(tip) * (radius - 40),
-      gy + Math.sin(tip) * (radius - 40),
-      5,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
+    const tipX = gx + Math.cos(tip) * (radius - 40);
+    const tipY = gy + Math.sin(tip) * (radius - 40);
+    for (const [size, color] of [
+      [13, "#7d43bd"],
+      [5, "#ffffff"],
+    ] as const) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, size, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     setFont(ctx, 44, 600, false, -1.5);
     ctx.fillStyle = theme.ink;
