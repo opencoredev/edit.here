@@ -1755,11 +1755,10 @@ export function previewCssVariables(
     for (const weight of WEIGHT_KEYS)
       vars[`--weight-${key}-${weight}`] = theme.fonts[key].weights[weight];
   }
-  for (const group of colorOptions(theme, mode)) {
-    for (const option of group.options)
-      vars[`--${option.value === 'none' ? 'color-none' : option.value}`] =
-        option.color;
-  }
+  vars['--color-none'] = 'transparent';
+  for (const base of [...paletteKeys(theme, mode), ...NEUTRAL_KEYS, ...SEMANTIC_KEYS])
+    for (const value of [base, translucentColorKey(base), transparentColorKey(base)])
+      vars[`--${value}`] = resolveColor(theme, mode, value);
   // Readable text on each color, which `on:<color>` app tokens alias.
   const inks = (['neutral-1', 'neutral-10'] as const).map((key) =>
     resolveColor(theme, mode, key),
