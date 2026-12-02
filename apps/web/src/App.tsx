@@ -377,10 +377,17 @@ export function App() {
   );
 
   const sessionId = session?.id;
-  // A file that fails to decode is not an open, even though its editor stays mounted.
-  const onMediaError = useCallback(() => {
-    if (sessionId !== undefined) pendingOpens.current.fail(sessionId);
-  }, [sessionId]);
+  // A file that fails to decode is not an open; Home says why.
+  const onMediaError = useCallback(
+    (message: string) => {
+      if (sessionId === undefined || sessionIdRef.current !== sessionId) return;
+      pendingOpens.current.fail(sessionId);
+      send({ type: "session.fail", message });
+      // A reload shouldn't reopen a file that can't be opened.
+      void clearActivePointer();
+    },
+    [send, sessionId],
+  );
 
   const onRegisterActions = useCallback(
     (next: EditorToolbarActions) => {

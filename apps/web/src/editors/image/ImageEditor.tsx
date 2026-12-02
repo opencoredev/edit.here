@@ -52,8 +52,6 @@ import {
   type KeybindAction,
   type RedactionStyle,
 } from "@edit-here/core";
-import { AlertCircleIcon } from "@hugeicons/core-free-icons";
-import { Icon } from "../../components/Icon";
 import {
   useCallback,
   useEffect,
@@ -102,14 +100,18 @@ import {
 export function ImageEditor(props: EditorCommonProps) {
   const source = useImageSource(props.file);
   const { onRegisterActions, onMediaError } = props;
+  const fileName = props.file.name;
 
   useEffect(() => {
     if (source.kind !== "ready") onRegisterActions({ busy: source.kind === "loading" });
   }, [source.kind, onRegisterActions]);
 
   useEffect(() => {
-    if (source.kind === "error") onMediaError?.();
-  }, [source.kind, onMediaError]);
+    if (source.kind !== "error") return;
+    onMediaError?.(
+      `${fileName} couldn't be opened. It may be damaged, or not an image this browser can read.`,
+    );
+  }, [source.kind, onMediaError, fileName]);
 
   switch (source.kind) {
     case "loading":
@@ -122,14 +124,8 @@ export function ImageEditor(props: EditorCommonProps) {
         </div>
       );
     case "error":
-      return (
-        <div className="flex flex-1 items-center justify-center p-6">
-          <p role="alert" className="flex items-center gap-2 text-sm text-ink">
-            <Icon icon={AlertCircleIcon} className="size-4 shrink-0 text-danger" />
-            {source.message}
-          </p>
-        </div>
-      );
+      // The shell closes the editor and shows why on Home.
+      return null;
     case "ready":
       return <ImageWorkspace {...props} image={source.image} />;
     default: {

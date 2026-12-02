@@ -159,6 +159,21 @@ describe("editorMachine", () => {
     actor.stop();
   });
 
+  it("fails a session back to Home with the editor's message", async () => {
+    const { actor } = start();
+    actor.send({ type: "file.open", id: "a", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    actor.send({ type: "session.fail", message: "shot.png couldn't be opened." });
+    const snap = actor.getSnapshot();
+    expect(snap.value).toBe("error");
+    expect(snap.context.session).toBeNull();
+    expect(snap.context.error).toBe("shot.png couldn't be opened.");
+    actor.send({ type: "file.open", id: "b", file: mp4 });
+    await waitFor(actor, (s) => s.matches("editing"));
+    expect(actor.getSnapshot().context.error).toBeNull();
+    actor.stop();
+  });
+
   it("opens, toggles and closes the keybinds sheet in any state", () => {
     const { actor } = start();
     actor.send({ type: "keybinds.toggle" });

@@ -89,8 +89,11 @@ export type EditorCommonProps = {
    * change, and once more when they close with a change still pending.
    */
   onPersistState?: (snapshot: PersistSnapshot) => void;
-  /** The file could not be loaded or decoded; the editor shows its own message. */
-  onMediaError?: () => void;
+  /**
+   * The file could not be loaded or decoded. The shell closes the editor and shows `message`
+   * on Home, next to Choose file.
+   */
+  onMediaError?: (message: string) => void;
 };
 
 export type PersistSnapshot = {

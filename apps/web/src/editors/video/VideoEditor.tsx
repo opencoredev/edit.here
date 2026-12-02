@@ -94,7 +94,6 @@ import {
   ScissorIcon,
   SecondBracketIcon,
   Tick02Icon,
-  Video01Icon,
   VolumeHighIcon,
   VolumeOffIcon,
 } from "@hugeicons/core-free-icons";
@@ -151,7 +150,7 @@ type ProbeState = { readonly kind: "loading" } | ProbeResult;
 
 /** Loads the file with mediabunny, then mounts the workspace or explains why it can't. */
 export function VideoEditor(props: EditorCommonProps) {
-  const { file, onStatus, onRegisterActions, onMediaError } = props;
+  const { file, onRegisterActions, onMediaError } = props;
   const [probe, setProbe] = useState<ProbeState>({ kind: "loading" });
 
   useEffect(() => {
@@ -163,23 +162,23 @@ export function VideoEditor(props: EditorCommonProps) {
         return;
       }
       if (result.kind === "ready") ready = result.probe;
-      else onStatus(result.message, "error");
       setProbe(result);
     });
     return () => {
       cancelled = true;
       ready?.input.dispose();
     };
-  }, [file, onStatus]);
+  }, [file]);
 
   useEffect(() => {
     if (probe.kind === "loading") onRegisterActions({ busy: true });
     else if (probe.kind === "unsupported") onRegisterActions({});
   }, [probe.kind, onRegisterActions]);
 
+  const failure = probe.kind === "unsupported" ? probe.message : null;
   useEffect(() => {
-    if (probe.kind === "unsupported") onMediaError?.();
-  }, [probe.kind, onMediaError]);
+    if (failure !== null) onMediaError?.(failure);
+  }, [failure, onMediaError]);
 
   switch (probe.kind) {
     case "loading":
@@ -193,18 +192,8 @@ export function VideoEditor(props: EditorCommonProps) {
         </div>
       );
     case "unsupported":
-      return (
-        <div
-          role="alert"
-          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
-        >
-          <Icon icon={Video01Icon} className="size-8 text-ink-muted" />
-          <p className="max-w-sm text-sm text-ink">{probe.message}</p>
-          <p className="max-w-sm text-xs text-ink-muted">
-            Try an MP4 (H.264) or WebM (VP9) file, or open it in another browser.
-          </p>
-        </div>
-      );
+      // The shell closes the editor and shows why on Home.
+      return null;
     case "ready":
       return <VideoWorkspace {...props} probe={probe.probe} />;
     default: {

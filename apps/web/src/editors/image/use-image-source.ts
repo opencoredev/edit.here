@@ -15,7 +15,7 @@ export type DecodedImage = {
 export type ImageSourceState =
   | { readonly kind: "loading" }
   | { readonly kind: "ready"; readonly image: DecodedImage }
-  | { readonly kind: "error"; readonly message: string };
+  | { readonly kind: "error" };
 
 /** Decodes an image file into a full-size bitmap and a preview-sized one. */
 export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<DecodedImage> {
@@ -86,15 +86,8 @@ export function useImageSource(file: File): ImageSourceState {
         decoded = image;
         setState({ kind: "ready", image });
       },
-      (cause: unknown) => {
-        if (controller.signal.aborted) return;
-        setState({
-          kind: "error",
-          message:
-            cause instanceof Error && cause.message !== ""
-              ? `Could not decode this image: ${cause.message}`
-              : "Could not decode this image.",
-        });
+      () => {
+        if (!controller.signal.aborted) setState({ kind: "error" });
       },
     );
     return () => {

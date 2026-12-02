@@ -62,18 +62,27 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
     };
   }
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const name = file.name;
   const unsupported = (message: string): ProbeResult => {
     input.dispose();
     return { kind: "unsupported", message };
   };
   try {
-    if (!(await input.canRead())) return unsupported("This video container isn't supported.");
+    if (!(await input.canRead()))
+      return unsupported(
+        `${name} couldn't be opened. It may be damaged, or in a format this browser can't read. Try an MP4 (H.264) or WebM (VP9) file.`,
+      );
     const videoTrack = await input.getPrimaryVideoTrack();
-    if (videoTrack === null) return unsupported("This file has no video track.");
+    if (videoTrack === null)
+      return unsupported(
+        `${name} couldn't be opened: it has no video track, or the file is damaged.`,
+      );
     const videoCodec = await videoTrack.getCodec();
     if (!(await videoTrack.canDecode())) {
-      const name = videoCodec === null ? "this" : CODEC_NAMES[videoCodec];
-      return unsupported(`This browser can't decode ${name} video.`);
+      const codecName = videoCodec === null ? "this" : CODEC_NAMES[videoCodec];
+      return unsupported(
+        `This browser can't play ${codecName} video, so ${name} couldn't be opened. Try an MP4 (H.264) or WebM (VP9) file, or another browser.`,
+      );
     }
     const audio = await input.getPrimaryAudioTrack();
     const sourceAudio: SourceAudioTrack =
@@ -86,7 +95,7 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
       videoTrack.computePacketStats(120),
     ]);
     if (!Number.isFinite(duration) || duration <= 0) {
-      return unsupported("This video has no playable frames.");
+      return unsupported(`${name} has no playable frames. The file may be damaged.`);
     }
     // Each encoder check costs tens of milliseconds, so ask only what the default depends on.
     const defaultExportFormat = await resolveDefaultVideoExportFormat({
@@ -114,8 +123,7 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
         defaultExportFormat,
       },
     };
-  } catch (cause) {
-    const reason = cause instanceof Error && cause.message !== "" ? cause.message : String(cause);
-    return unsupported(`Couldn't read this video: ${reason}`);
+  } catch {
+    return unsupported(`${name} couldn't be opened. The file may be damaged or cut short.`);
   }
 }

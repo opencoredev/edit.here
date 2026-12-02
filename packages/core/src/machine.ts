@@ -71,6 +71,7 @@ export const editorMachine = setup({
     events: {
       "file.open": types<{ id: string; file: FileLike }>(),
       "session.close": types<{}>(),
+      "session.fail": types<{ message: string }>(),
       "export.start": types<{ label?: string }>(),
       "export.done": types<{ message: string }>(),
       "export.failed": types<{ message: string }>(),
@@ -168,6 +169,11 @@ export const editorMachine = setup({
         "session.close": ({ context }) => ({
           target: "idle",
           context: { ...context, session: null, keybindsOpen: false },
+        }),
+        // The editor could not load the file: back to Home, which shows why.
+        "session.fail": ({ context, event }) => ({
+          target: "error",
+          context: { ...context, session: null, keybindsOpen: false, error: event.message },
         }),
         "export.start": ({ context, event }) => ({
           target: "exporting",
