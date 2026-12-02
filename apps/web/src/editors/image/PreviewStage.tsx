@@ -404,18 +404,12 @@ export function PreviewStage({
     };
     switch (change.kind) {
       case "same":
-        return {
-          ...shared,
-          under: committedImage.canvas,
-          fonts: committedImage.fonts,
-          extras: NO_ANNOTATIONS,
-        };
       case "appended":
         return {
           ...shared,
           under: committedImage.canvas,
           fonts: committedImage.fonts,
-          extras: annotations.slice(change.index),
+          extras: change.kind === "same" ? NO_ANNOTATIONS : annotations.slice(change.index),
         };
       case "replaced":
         return underReplaced === null
