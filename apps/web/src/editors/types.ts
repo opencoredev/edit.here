@@ -67,13 +67,11 @@ export type ExportFormatChoice = {
   readonly onSelect: (id: string) => void;
 };
 
-export type StatusTone = ToastTone;
-
 export type EditorCommonProps = {
   file: File;
   meta: LoadedMediaMeta;
   /** Show a toast in the shell. */
-  onStatus: (msg: string, tone?: StatusTone) => void;
+  onStatus: (msg: string, tone?: ToastTone) => void;
   onRegisterActions: (actions: EditorToolbarActions) => void;
   /** Open a different file in place of the current one (it goes through detection again). */
   onReplaceFile: (file: File) => void;
