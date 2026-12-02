@@ -1145,11 +1145,10 @@ function VideoWorkspace({
     // clips the label says the fade is on the whole video, not the clip the scope points at.
     <div className="flex shrink-0 items-center gap-2">
       <span className="shrink-0 text-xs text-ink-muted">
-        {multiClip ? "Video " : ""}
-        {edge === "in" ? (multiClip ? "fade in" : "Fade in") : multiClip ? "fade out" : "Fade out"}
+        {multiClip ? `Video fade ${edge}` : `Fade ${edge}`}
       </span>
       <Segmented
-        label={`${edge === "in" ? "Fade in" : "Fade out"}${multiClip ? " for the whole video" : ""}`}
+        label={`Fade ${edge}${multiClip ? " for the whole video" : ""}`}
         value={String(edge === "in" ? doc.fadeIn : doc.fadeOut)}
         options={FADE_OPTIONS}
         isValue={isFadeOption}
