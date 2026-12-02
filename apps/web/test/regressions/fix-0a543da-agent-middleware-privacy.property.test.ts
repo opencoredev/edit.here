@@ -102,8 +102,10 @@ describe("agent middleware privacy (fix 0a543da)", () => {
         ),
         async (path, method, userAgent) => {
           const { response } = await send(path, { "user-agent": userAgent }, method);
-          expect(response).toBeInstanceOf(Response);
-          expect((response as Response).headers.get("x-middleware-next")).toBe("1");
+          if (!(response instanceof Response)) {
+            throw new Error("the middleware returned " + String(response) + ", not a Response");
+          }
+          expect(response.headers.get("x-middleware-next")).toBe("1");
         },
       ),
       { numRuns: 30 },
