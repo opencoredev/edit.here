@@ -140,6 +140,7 @@ import {
   usePlayheadSelector,
   type PlayheadStore,
 } from "./playhead";
+import { capturedPngAction } from "../../lib/png-fallback";
 import { encodeFramePng, writeFrameToClipboard } from "./copy-frame";
 import { attachPreviewAudio, releasePreviewAudio, setPreviewGain } from "./preview-audio";
 import { probeVideo, type ProbeResult, type VideoProbe } from "./probe";
@@ -685,15 +686,20 @@ function VideoWorkspace({
       onStatus("The video isn't ready to copy yet.", "error");
       return;
     }
-    const fallback = { label: "Download PNG", run: downloadFrame };
-    if (typeof ClipboardItem === "undefined" || navigator.clipboard?.write === undefined) {
-      onStatus(CLIPBOARD_MISSING, "error", fallback);
-      return;
-    }
     // Pass the PNG as a promise so Safari keeps the user gesture while it encodes.
     const png = encodeFramePng(video, docRef.current);
     if (png === null) {
       onStatus("This browser can't copy images to the clipboard.", "error");
+      return;
+    }
+    const fallback = capturedPngAction({
+      png,
+      encodeAgain: null,
+      save: (blob) => downloadBlob(blob, videoFrameFileName(meta.name)),
+      onFailed: () => onStatus("The frame couldn't be saved as a PNG.", "error"),
+    });
+    if (typeof ClipboardItem === "undefined" || navigator.clipboard?.write === undefined) {
+      onStatus(CLIPBOARD_MISSING, "error", fallback);
       return;
     }
     return writeFrameToClipboard({
@@ -703,17 +709,6 @@ function VideoWorkspace({
       fallback,
       onStatus,
     });
-  };
-
-  /** Saves the current frame as a PNG, for when the clipboard won't take it. */
-  const downloadFrame = (): void => {
-    const video = videoRef.current;
-    const png =
-      video === null || video.videoWidth === 0 ? null : encodeFramePng(video, docRef.current);
-    (png ?? Promise.reject(new Error("No frame to save."))).then(
-      (blob) => downloadBlob(blob, videoFrameFileName(meta.name)),
-      () => onStatus("The frame couldn't be saved as a PNG.", "error"),
-    );
   };
 
   const exportFile = async (requested?: string): Promise<ExportedFile> => {
