@@ -491,34 +491,30 @@ function VideoWorkspace({
         raf = requestAnimationFrame(tick);
       };
       raf = requestAnimationFrame(tick);
-      return () => {
-        cancelAnimationFrame(raf);
-        seeker.stop();
+    } else {
+      video.pause();
+      let t = current;
+      const head = firstKeptTime(segments());
+      if (head !== null && t <= head + 1e-3) t = lastKeptTime(segments()) ?? t;
+      let last = performance.now();
+      const speed = shuttle.speed;
+      const tick = (now: number) => {
+        const dt = (now - last) / 1000;
+        last = now;
+        const previous = previousKeptTime(segments(), t - dt * speed * clipSpeed(t));
+        if (previous === null) {
+          stop(firstKeptTime(segments()) ?? 0);
+          return;
+        }
+        t = previous;
+        // Reverse "playback" is a stream of seeks; the seeker drops a frame while the last is
+        // still decoding or the user's queued target has yet to land.
+        seeker.frame(t);
+        playhead.set(t);
+        raf = requestAnimationFrame(tick);
       };
-    }
-
-    video.pause();
-    let t = current;
-    const head = firstKeptTime(segments());
-    if (head !== null && t <= head + 1e-3) t = lastKeptTime(segments()) ?? t;
-    let last = performance.now();
-    const speed = shuttle.speed;
-    const tick = (now: number) => {
-      const dt = (now - last) / 1000;
-      last = now;
-      const previous = previousKeptTime(segments(), t - dt * speed * clipSpeed(t));
-      if (previous === null) {
-        stop(firstKeptTime(segments()) ?? 0);
-        return;
-      }
-      t = previous;
-      // Reverse "playback" is a stream of seeks; the seeker drops a frame while the last is
-      // still decoding or the user's queued target has yet to land.
-      seeker.frame(t);
-      playhead.set(t);
       raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
+    }
     return () => {
       cancelAnimationFrame(raf);
       seeker.stop();
