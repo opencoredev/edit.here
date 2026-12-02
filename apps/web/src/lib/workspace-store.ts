@@ -99,13 +99,10 @@ export type RestoredWorkspace = Omit<WorkspaceRecord, "file" | "extraFiles" | "t
 };
 
 /** What Home lists for a saved project. */
-export type RecentWorkspace = {
-  readonly id: string;
-  readonly meta: LoadedMediaMeta;
-  readonly fileName: string;
-  readonly thumbnail: string | null;
-  readonly updatedAt: number;
-};
+export type RecentWorkspace = Pick<
+  RestoredWorkspace,
+  "id" | "meta" | "fileName" | "thumbnail" | "updatedAt"
+>;
 
 /*
  * Stored records are untrusted: an older build, another tab or a cut-short write may have left
@@ -162,19 +159,12 @@ function decodeMeta(input: unknown): LoadedMediaMeta | undefined {
   return { id, name, mimeType, size, kind };
 }
 
-type Header = {
-  readonly id: string;
-  readonly meta: LoadedMediaMeta;
-  readonly fileName: string;
-  readonly fileType: string;
-  readonly state: unknown;
+type Header = Omit<RestoredWorkspace, "file" | "extraFiles"> & {
   readonly extraFileIds: readonly string[];
   /** Token of the blob under `<id>:file`. */
   readonly fileToken: string;
   /** Extra file id to the token of the blob under `<id>:extra:<extra id>`. */
   readonly extraTokens: Readonly<Record<string, string>>;
-  readonly thumbnail: string | null;
-  readonly updatedAt: number;
   /** Random per write, so a tab can tell its own revision from another tab's. Absent before. */
   readonly writeId?: string | undefined;
 };
