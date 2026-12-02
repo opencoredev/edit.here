@@ -3,6 +3,7 @@ import {
   createRedaction,
   dragRect,
   isUsableDraw,
+  KEYBOARD_DRAW_RECT,
   minViewRectSize,
   RECT_HANDLES,
   rectFromPoints,
@@ -14,7 +15,11 @@ import {
   type NormalizedRect,
   type RectHandle,
 } from "@edit-here/core";
-import { useRef, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { randomId } from "../../lib/new-id";
 import { placePct, unzoomedPx, viewPoint } from "./AnnotationOverlay";
 
@@ -190,6 +195,20 @@ export function RedactionOverlay({
     onCommit(draft);
   };
 
+  /** Enter adds a box in the middle of the image, selected so the arrows move it. */
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Enter" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target !== event.currentTarget || gestureRef.current !== null) return;
+    event.preventDefault();
+    const rect = viewRectToSource(KEYBOARD_DRAW_RECT, base);
+    onCommit(
+      addImageRedaction(
+        base,
+        createRedaction({ id: randomId(), rect, style: base.redactionStyle }),
+      ),
+    );
+  };
+
   const onCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (gestureRef.current?.pointerId !== event.pointerId) return;
     gestureRef.current = null;
@@ -199,13 +218,17 @@ export function RedactionOverlay({
   return (
     <div
       ref={surfaceRef}
-      className="absolute inset-0 cursor-crosshair touch-none overflow-hidden select-none"
+      tabIndex={0}
+      data-draw-surface=""
+      className="absolute inset-0 cursor-crosshair touch-none overflow-hidden select-none focus-visible:outline-solid focus-visible:outline-[length:calc(2px/var(--stage-zoom,1))] focus-visible:outline-offset-[calc(2px/var(--stage-zoom,1))] focus-visible:outline-brand"
       onPointerDown={onSurfaceDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={onCancel}
       onLostPointerCapture={onCancel}
+      onKeyDown={onKeyDown}
       aria-label="Redaction area. Drag to cover a region."
+      aria-description="Press Enter to add a box, then move it with the arrow keys."
       role="application"
     >
       {shown.redactions.map((redaction, index) => {

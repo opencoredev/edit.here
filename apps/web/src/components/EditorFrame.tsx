@@ -167,7 +167,17 @@ export function FadeScroller({
     reveal.current(previous !== null && !reduced);
   });
   return (
-    <div ref={ref} className={["fade-scroller min-w-0", className ?? ""].join(" ")}>
+    <div
+      ref={ref}
+      className={["fade-scroller min-w-0", className ?? ""].join(" ")}
+      // Tab can land on a control under a faded edge; bring it fully into view.
+      onFocus={(event) => {
+        const element = ref.current;
+        const target = event.target;
+        if (element === null || target === element || !target.matches(":focus-visible")) return;
+        revealControl(element, target, false);
+      }}
+    >
       <div className={["mx-auto flex w-max items-center", innerClassName ?? ""].join(" ")}>
         {children}
       </div>

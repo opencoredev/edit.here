@@ -391,7 +391,7 @@ const TrimHandles = memo(function TrimHandles(props: {
         aria-valuetext={formatTimecode(time, frameRate)}
         data-dragging={active ? "" : undefined}
         // A 24px hit target holding the 12px grip, wholly outside the kept span.
-        className="group pointer-events-auto absolute -inset-y-1 z-30 flex w-6 cursor-ew-resize touch-none items-stretch outline-none"
+        className="group pointer-events-auto absolute -inset-y-1 z-30 flex w-6 cursor-ew-resize touch-none items-stretch outline-none forced-colors:focus-visible:outline-solid forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-[Highlight]"
         style={{
           left: percent(time, duration),
           transform: edge === "in" ? "translateX(-100%)" : undefined,
@@ -404,7 +404,7 @@ const TrimHandles = memo(function TrimHandles(props: {
         onKeyDown={nudge(edge)}
       >
         <div
-          className={`flex w-3 items-center justify-center bg-brand shadow-sm transition-[scale] duration-150 group-hover:scale-x-110 group-focus-visible:outline-2 group-focus-visible:outline-offset-1 group-focus-visible:outline-brand group-data-dragging:scale-x-110 ${
+          className={`flex w-3 items-center justify-center bg-brand shadow-sm transition-[scale] duration-150 group-hover:scale-x-110 group-focus-visible:shadow-[0_0_0_2px_var(--neutral-1),0_0_0_4px_var(--cte-text)] group-data-dragging:scale-x-110 ${
             edge === "in" ? "rounded-l-[5px] rounded-r-[2px]" : "rounded-l-[2px] rounded-r-[5px]"
           }`}
         >
@@ -499,7 +499,7 @@ export function Timeline(props: TimelineProps) {
           aria-label="Timeline"
           aria-valuemin={0}
           aria-valuemax={Number(duration.toFixed(3))}
-          className="absolute inset-0 cursor-ew-resize rounded-sm bg-n2 touch-none overflow-hidden outline-none select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          className="absolute inset-0 cursor-ew-resize rounded-sm bg-n2 touch-none overflow-hidden select-none outline-none after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-sm focus-visible:after:shadow-[inset_0_0_0_2px_var(--cte-accent),inset_0_0_0_4px_var(--cte-text)] forced-colors:focus-visible:outline-solid forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 forced-colors:focus-visible:outline-[Highlight]"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerEnd}

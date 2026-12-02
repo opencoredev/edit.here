@@ -77,7 +77,7 @@ export function StarPrompt({
                 // it plays video or pans the image.
                 if (event.key === " ") event.preventDefault();
               }}
-              className="shrink-0 rounded-xs px-1 py-1 font-medium whitespace-nowrap text-ink underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-brand"
+              className="shrink-0 rounded-xs px-1 py-1 font-medium whitespace-nowrap text-ink underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-brand"
             >
               Star on GitHub
             </a>

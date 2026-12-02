@@ -32,7 +32,11 @@ export const KEYBIND_CATALOG = {
   "image.redact": { scope: "image", keys: ["7", "r"], label: "Redact tool" },
   "image.crop": { scope: "image", keys: ["8", "c"], label: "Crop tool" },
   "image.frame": { scope: "image", keys: ["9", "b"], label: "Frame and background" },
-  "image.done": { scope: "image", keys: ["Enter"], label: "Finish crop" },
+  "image.done": {
+    scope: "image",
+    keys: ["Enter"],
+    label: "Finish crop, or draw on the focused canvas",
+  },
   "image.transparent": { scope: "image", keys: ["t"], label: "Toggle transparent background" },
   "image.rotate": { scope: "image", keys: ["Shift+R", "]"], label: "Rotate 90°" },
   "image.flip": { scope: "image", keys: ["f"], label: "Flip horizontally" },
@@ -83,6 +87,12 @@ export const KEYBIND_CATALOG = {
   "video.shuttleForward": { scope: "video", keys: ["l"], label: "Shuttle forward" },
   "video.stepBack": { scope: "video", keys: ["ArrowLeft"], label: "Previous frame" },
   "video.stepForward": { scope: "video", keys: ["ArrowRight"], label: "Next frame" },
+  // Only the focused crop area acts on these; the editor's own handler leaves them alone.
+  "video.cropNudge": {
+    scope: "video",
+    keys: ["ArrowUp", "ArrowDown", "Alt+ArrowLeft", "Alt+ArrowRight", "Alt+ArrowUp", "Alt+ArrowDown"],
+    label: "Focused crop: arrows move it (Shift: 10px), Alt and arrows resize",
+  },
 } as const satisfies Record<string, KeybindDefinition>;
 
 export type KeybindAction = keyof typeof KEYBIND_CATALOG;

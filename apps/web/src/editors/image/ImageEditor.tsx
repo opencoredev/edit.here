@@ -1009,6 +1009,9 @@ function ImageWorkspace({
         aria-label="Image"
         className={[
           "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+          // Zoomed in, a focused drawing surface's own ring sits outside the clipped stage; this one
+          // stays on screen.
+          "after:pointer-events-none after:absolute after:inset-0 after:z-30 has-[[data-draw-surface]:focus-visible]:after:outline-2 has-[[data-draw-surface]:focus-visible]:after:-outline-offset-2 has-[[data-draw-surface]:focus-visible]:after:outline-brand has-[[data-draw-surface]:focus-visible]:after:outline-solid",
           // The preview reaches under the floating controls (its dot grid fills the window) and
           // pads its own content; the cropper keeps clear of them here.
           shown.tool === "crop" ? "pt-[var(--dock-top)] pb-[var(--dock-bottom)]" : "",
