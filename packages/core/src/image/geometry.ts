@@ -278,10 +278,7 @@ export function cropToCenter(crop: NormalizedRect): {
   };
 }
 
-export function cropFromCenter(value: {
-  readonly center: { readonly x: number; readonly y: number };
-  readonly size: { readonly width: number; readonly height: number };
-}): NormalizedRect {
+export function cropFromCenter(value: ReturnType<typeof cropToCenter>): NormalizedRect {
   const width = Math.min(1, value.size.width);
   const height = Math.min(1, value.size.height);
   // Snap float dust so a full crop reads as exactly full.
