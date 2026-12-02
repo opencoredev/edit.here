@@ -117,6 +117,7 @@ describe("fix 0b97c22: image export waits for Inter only when it draws text", ()
           } finally {
             fonts.settle(outcome);
             await exporting.catch(() => {});
+            vi.unstubAllGlobals();
           }
         },
       ),
