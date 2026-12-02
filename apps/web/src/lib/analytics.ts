@@ -310,18 +310,6 @@ export function safeErrorName(name: unknown): SafeErrorName {
   return SAFE_ERROR_NAMES.find((allowed) => allowed === name) ?? "Error";
 }
 
-/** The js_error properties for anything thrown. */
-export function errorProperties(
-  error: unknown,
-  context: ErrorContext,
-): AnalyticsEvents["js_error"] {
-  return {
-    source: context.source,
-    name: safeErrorName(error instanceof Error ? error.name : undefined),
-    code: classifyError(error, context.source),
-  };
-}
-
 // --- browser surface ----------------------------------------------------------------------
 
 /** What the loader can see of where the page is and the visitor's opt-outs. */
@@ -550,7 +538,11 @@ export function createAnalytics<E extends ScriptLike>(env: AnalyticsEnv<E>): Ana
     const report = (error: unknown, context: ErrorContext = { source: "app" }) => {
       try {
         if (reported.size >= MAX_ERRORS_PER_PAGE) return;
-        const properties = errorProperties(error, context);
+        const properties: AnalyticsEvents["js_error"] = {
+          source: context.source,
+          name: safeErrorName(error instanceof Error ? error.name : undefined),
+          code: classifyError(error, context.source),
+        };
         const key = `${properties.source}|${properties.name}|${properties.code}`;
         if (reported.has(key)) return;
         reported.add(key);
