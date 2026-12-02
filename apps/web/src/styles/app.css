@@ -63,8 +63,6 @@
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 
   --color-canvas: var(--cte-canvas);
-  --color-surface: var(--cte-surface);
-  --color-surface-muted: var(--cte-surface-muted);
   --color-ink: var(--cte-text);
   --color-ink-muted: var(--cte-text-muted);
   --color-line: var(--cte-border);
@@ -72,17 +70,11 @@
   --color-brand-ink: var(--cte-accent-text);
   --color-danger: var(--cte-danger);
   --color-ok: var(--success);
-  --color-warn: var(--warning);
 
   --color-n1: var(--neutral-1);
   --color-n2: var(--neutral-2);
   --color-n3: var(--neutral-3);
-  --color-n4: var(--neutral-4);
   --color-n5: var(--neutral-5);
-  --color-n6: var(--neutral-6);
-  --color-n7: var(--neutral-7);
-  --color-n8: var(--neutral-8);
-  --color-n9: var(--neutral-9);
   --color-n10: var(--neutral-10);
 
   --radius-xs: var(--radius-xs);
@@ -406,8 +398,7 @@
   }
 
   /* Keycaps for shortcut hints and the shortcut sheet. */
-  kbd,
-  .keycap {
+  kbd {
     display: inline-flex;
     align-items: center;
     justify-content: center;
