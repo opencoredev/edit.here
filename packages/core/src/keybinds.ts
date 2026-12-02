@@ -201,7 +201,11 @@ export function matchKeybind(input: KeyInput, scope: KeybindScope | null): Keybi
   return matchInScope("global", input, lowerKey);
 }
 
-function matchInScope(scope: KeybindScope, input: KeyInput, lowerKey: string): KeybindAction | null {
+function matchInScope(
+  scope: KeybindScope,
+  input: KeyInput,
+  lowerKey: string,
+): KeybindAction | null {
   for (const entry of PARSED_BY_SCOPE.get(scope) ?? []) {
     for (const combo of entry.combos) {
       if (matchComboMatches(combo, input, lowerKey)) return entry.action;
