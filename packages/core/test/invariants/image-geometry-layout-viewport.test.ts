@@ -30,6 +30,7 @@ import {
   MAX_VIEWPORT_ZOOM,
   MIN_RECT_SIZE,
   MIN_VIEWPORT_ZOOM,
+  minViewRectSize,
   nudgeCrop,
   orientationMatrix,
   orientedSize,
@@ -46,6 +47,7 @@ import {
   rotateRectCw,
   SAFE_CANVAS_PIXELS,
   sameRect,
+  scaleLayoutToFitArea,
   scaleToFitArea,
   scaleToFitEdge,
   setImageCrop,
@@ -127,6 +129,11 @@ const geometryArb: fc.Arbitrary<ImageGeometry> = fc.record({
 });
 const pixels = fc.integer({ min: 1, max: 8000 });
 const sizeArb = fc.record({ width: pixels, height: pixels });
+/** Sources around the iOS canvas limit (4096 x 4096), where rounding decides whether a scale fits. */
+const bigSourceArb = fc.record({
+  width: fc.integer({ min: 2500, max: 6500 }),
+  height: fc.integer({ min: 2500, max: 6500 }),
+});
 const frameArb: fc.Arbitrary<FrameConfig> = fc
   .record({
     enabled: fc.boolean(),
@@ -192,6 +199,37 @@ function same(p: PixelRect | null, q: PixelRect | null): boolean {
 function sourceCrop(geometry: ImageGeometry): NormalizedRect {
   return viewRectToSource(FULL_RECT, geometry);
 }
+
+const tightCrop: ImageGeometry = {
+  crop: { x: 0.45, y: 0.45, width: 0.1, height: 0.1 },
+  rotation: 0,
+  flipX: false,
+};
+const tightBox = { x: 0.46, y: 0.46, width: 0.05, height: 0.05 };
+/** The redaction's view-space east edge before and after a west-handle drag of dx. */
+const eastEdgesAfterWestDrag = (args: {
+  geometry: ImageGeometry;
+  source: NormalizedRect;
+  dx: number;
+  viewMin: boolean;
+}): readonly [number, number] => {
+  const { geometry, source, dx } = args;
+  const before = sourceRectToView(source, geometry);
+  const view = dragRect({
+    rect: before,
+    handle: "w",
+    dx,
+    dy: 0,
+    ...(args.viewMin ? { minSize: minViewRectSize(geometry) } : {}),
+  });
+  const [resized] = updateRedaction(
+    [createRedaction({ id: "r", rect: source, style: "blackout" })],
+    "r",
+    { rect: viewRectToSource(view, geometry) },
+  );
+  const after = sourceRectToView(resized?.rect ?? FULL_RECT, geometry);
+  return [before.x + before.width, after.x + after.width];
+};
 
 describe("image geometry", () => {
   it("INV-GEO-01: orientRect and unorientRect are inverses for all eight orientations", () => {
@@ -463,14 +501,27 @@ describe("image geometry", () => {
   // 2.4999999999999996, which rounds back to 2: the exported crop does not move, and the next
   // press jumps 2 px. nudgeCrop never snaps the crop to the pixel grid it claims to move on.
   it.fails("CEX-GEO-03: a 1 px nudgeCrop moves the crop's pixel rect by exactly 1 px", () => {
-    const oriented = { width: 7, height: 7 };
-    const crop = { x: 1.5 / 7, y: 0, width: 3 / 7, height: 1 };
-    const before = imageCropPixels(crop, oriented);
-    const after = imageCropPixels(
-      nudgeCrop({ crop, oriented, dxPixels: 1, dyPixels: 0 }),
-      oriented,
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 2, max: 64 }),
+        fc.integer({ min: 0, max: 126 }),
+        fc.integer({ min: 1, max: 63 }),
+        fc.constantFrom(-1, 1),
+        (size, halfPixels, widthPixels, dxPixels) => {
+          const left = halfPixels / 2;
+          const room = left + dxPixels >= 0 && left + Math.max(0, dxPixels) + widthPixels <= size;
+          const oriented = { width: size, height: size };
+          const crop = { x: left / size, y: 0, width: widthPixels / size, height: 1 };
+          const before = imageCropPixels(crop, oriented);
+          const after = imageCropPixels(
+            nudgeCrop({ crop, oriented, dxPixels, dyPixels: 0 }),
+            oriented,
+          );
+          expect(!room || after.x - before.x === dxPixels).toBe(true);
+        },
+      ),
+      { numRuns: 300, examples: [[7, 3, 3, 1]] },
     );
-    expect(after.x - before.x).toBe(1);
   });
 
   it("INV-GEO-12: cropFromCenter always returns a valid crop and round-trips cropToCenter", () => {
@@ -528,27 +579,33 @@ describe("image geometry", () => {
   // Crop 0.45..0.55 (10% of the image), redaction source x 0.46..0.51. Dragging its west handle
   // by dx 0.45 stops at the view-space minimum (0.01 of the view = 0.001 of the source), then
   // createRedaction re-applies MIN_RECT_SIZE in source space and grows it east: 0.51 -> 0.515.
-  it.fails("CEX-GEO-02: dragging a redaction's west handle never moves its east edge", () => {
-    const geometry: ImageGeometry = {
-      crop: { x: 0.45, y: 0.45, width: 0.1, height: 0.1 },
-      rotation: 0,
-      flipX: false,
-    };
-    const source = { x: 0.46, y: 0.46, width: 0.05, height: 0.05 };
-    const view = dragRect({
-      rect: sourceRectToView(source, geometry),
-      handle: "w",
-      dx: 0.45,
-      dy: 0,
-    });
-    const [resized] = updateRedaction(
-      [createRedaction({ id: "r", rect: source, style: "blackout" })],
-      "r",
-      { rect: viewRectToSource(view, geometry) },
+  it.fails("CEX-GEO-02: dragging a redaction's west handle with dragRect's default minimum never moves its east edge", () => {
+    fc.assert(
+      fc.property(
+        geometryArb,
+        validRect,
+        fc.double({ min: -1, max: 1, noNaN: true }),
+        (geometry, source, dx) => {
+          const [before, after] = eastEdgesAfterWestDrag({ geometry, source, dx, viewMin: false });
+          expect(after).toBeCloseTo(before, 9);
+        },
+      ),
+      { numRuns: 300, examples: [[tightCrop, tightBox, 0.45]] },
     );
-    expect((resized?.rect.x ?? 0) + (resized?.rect.width ?? 0)).toBeCloseTo(
-      source.x + source.width,
-      9,
+  });
+
+  it("INV-GEO-14: dragging a redaction's west handle with minViewRectSize (the editor's path) never moves its east edge", () => {
+    fc.assert(
+      fc.property(
+        geometryArb,
+        validRect,
+        fc.double({ min: -1, max: 1, noNaN: true }),
+        (geometry, source, dx) => {
+          const [before, after] = eastEdgesAfterWestDrag({ geometry, source, dx, viewMin: true });
+          expect(after).toBeCloseTo(before, 9);
+        },
+      ),
+      { numRuns: 300, examples: [[tightCrop, tightBox, 0.45]] },
     );
   });
 });
@@ -983,12 +1040,42 @@ describe("image layout", () => {
   // computeImageLayout rounds 4097.5 and 4094.5 back up to 4098x4095, so the export's iOS retry
   // (exportImageBlob in apps/web render.ts) asks for the same oversized canvas and fails again.
   it.fails("CEX-LAYOUT-01: the layout at scaleToFitArea's scale fits under the canvas area limit", () => {
-    const source = { width: 4098, height: 4095 };
-    const geometry: ImageGeometry = { crop: FULL_RECT, rotation: 0, flipX: false };
-    const full = computeImageLayout({ source, geometry, frame: DEFAULT_FRAME_CONFIG });
-    const scale = scaleToFitArea(full.output, SAFE_CANVAS_PIXELS);
-    const { output } = computeImageLayout({ source, geometry, frame: DEFAULT_FRAME_CONFIG, scale });
-    expect(output.width * output.height).toBeLessThanOrEqual(SAFE_CANVAS_PIXELS);
+    fc.assert(
+      fc.property(bigSourceArb, rotationArb, frameArb, (source, rotation, frame) => {
+        const geometry: ImageGeometry = { crop: FULL_RECT, rotation, flipX: false };
+        const full = computeImageLayout({ source, geometry, frame });
+        const scale = scaleToFitArea(full.output, SAFE_CANVAS_PIXELS);
+        const { output } = computeImageLayout({ source, geometry, frame, scale });
+        expect(output.width * output.height).toBeLessThanOrEqual(SAFE_CANVAS_PIXELS);
+      }),
+      { numRuns: 300, examples: [[{ width: 4098, height: 4095 }, 0, DEFAULT_FRAME_CONFIG]] },
+    );
+  });
+
+  it("INV-LAYOUT-16: the layout at scaleLayoutToFitArea's scale (the export's fallback) fits under the canvas area limit, within 3 px of the exact scale", () => {
+    fc.assert(
+      fc.property(bigSourceArb, rotationArb, frameArb, (source, rotation, frame) => {
+        const geometry: ImageGeometry = { crop: FULL_RECT, rotation, flipX: false };
+        const layoutAt = (scale: number) => computeImageLayout({ source, geometry, frame, scale });
+        const full = layoutAt(1).output;
+        const exact = scaleToFitArea(full, SAFE_CANVAS_PIXELS);
+        const scale = scaleLayoutToFitArea({ layoutAt, maxPixels: SAFE_CANVAS_PIXELS });
+        const { output } = layoutAt(scale);
+        expect(output.width * output.height).toBeLessThanOrEqual(SAFE_CANVAS_PIXELS);
+        expect(scale).toBeGreaterThanOrEqual(exact - 3 / Math.max(full.width, full.height));
+      }),
+      {
+        numRuns: 300,
+        examples: [
+          [{ width: 4098, height: 4095 }, 0, DEFAULT_FRAME_CONFIG],
+          [
+            { width: 3900, height: 4138 },
+            0,
+            { ...DEFAULT_FRAME_CONFIG, enabled: true, padding: 40 },
+          ],
+        ],
+      },
+    );
   });
 });
 
@@ -1454,8 +1541,16 @@ describe("image document operations", () => {
   // ({ x: 0, y: 0.5, width: 1, height: 0.5 }) instead of its left half. rotateGeometryCw (the
   // editor's own turn) keeps the left half; rotateImage is exported from core beside it.
   it.fails("CEX-IMG-01: rotateImage keeps the crop on the same source pixels", () => {
-    const state = { ...createInitialImageState(), crop: { x: 0, y: 0, width: 0.5, height: 1 } };
-    expect(sourceCrop(rotateImage(state))).toEqual(sourceCrop(state));
+    fc.assert(
+      fc.property(geometryArb, (geometry) => {
+        const state = { ...createInitialImageState(), ...geometry };
+        expect(sameRect(sourceCrop(rotateImage(state)), sourceCrop(state), 1e-9)).toBe(true);
+      }),
+      {
+        numRuns: 200,
+        examples: [[{ crop: { x: 0, y: 0, width: 0.5, height: 1 }, rotation: 0, flipX: false }]],
+      },
+    );
   });
 
   // At rotation 90, flipImage toggles flipX only, which mirrors the source left-right, i.e. the
@@ -1463,13 +1558,15 @@ describe("image document operations", () => {
   // { x: 0.5, y: 0.5 } instead of { x: 0, y: 0 }. flipGeometryX (the editor's flip) inverts the
   // rotation too, as its doc says; flipImage is the exported document op that does not.
   it.fails("CEX-IMG-02: flipImage mirrors the image left-to-right as the user sees it", () => {
-    const state = { ...createInitialImageState(), rotation: 90 as const };
-    const probe = { x: 0, y: 0, width: 0.5, height: 0.5 };
-    const seen = sourceRectToView(probe, state);
-    expect(sourceRectToView(probe, flipImage(state))).toEqual({
-      ...seen,
-      x: 1 - seen.x - seen.width,
-    });
+    fc.assert(
+      fc.property(rotationArb, fc.boolean(), validRect, (rotation, flipX, probe) => {
+        const state = { ...createInitialImageState(), rotation, flipX };
+        const seen = sourceRectToView(probe, state);
+        const mirrored = { ...seen, x: 1 - seen.x - seen.width };
+        expect(sameRect(sourceRectToView(probe, flipImage(state)), mirrored, 1e-9)).toBe(true);
+      }),
+      { numRuns: 200, examples: [[90, false, { x: 0, y: 0, width: 0.5, height: 0.5 }]] },
+    );
   });
 });
 

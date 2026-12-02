@@ -520,13 +520,29 @@ describe("video segments (operations.ts)", () => {
   // [0,1] + [1,10], bounds 0..1.02: the split at 1.02 is ignored (0.02 from the boundary at 1),
   // and [1,10] does not start at or after 1.02, so the whole 9 s tail stays kept.
   it.fails("CEX-VID-01: setVideoTrimBounds keeps no media more than MIN_SEGMENT_DURATION outside the bounds", () => {
-    const segments = splitVideoAtTime({
+    const pinned = splitVideoAtTime({
       segments: createInitialVideoSegments({ duration: 10 }),
       time: 1,
       newId: "b",
     });
-    const trimmed = setVideoTrimBounds({ segments, start: 0, end: 1.02, newIds: ["p", "q"] });
-    expect(lastKeptTime(trimmed)).toBeLessThanOrEqual(1.02 + MIN_SEGMENT_DURATION);
+    const segmentsArb = fc.oneof(
+      stateArb.map((state) => state.segments),
+      fc.constant(pinned),
+    );
+    fc.assert(
+      fc.property(segmentsArb, unit, unit, (segments, u, v) => {
+        const duration = segments.at(-1)?.end ?? 0;
+        const [start, end] = u <= v ? [u * duration, v * duration] : [v * duration, u * duration];
+        const trimmed = setVideoTrimBounds({ segments, start, end, newIds: ["p", "q"] });
+        const slack = MIN_SEGMENT_DURATION + 1e-9;
+        expect(
+          trimmed === segments ||
+            ((firstKeptTime(trimmed) ?? duration) >= start - slack &&
+              (lastKeptTime(trimmed) ?? 0) <= end + slack),
+        ).toBe(true);
+      }),
+      { numRuns: 300, examples: [[pinned, 0, 0.102]] },
+    );
   });
 });
 
@@ -1471,15 +1487,19 @@ describe("video crop (crop.ts)", () => {
   // 1920x1080 frame is 19.2 px wide, under the 43.2 px drag minimum; a zero-distance drag of
   // the sw handle clamps left into [0, right - min] = [0, -24] and lands at x = -0.0125.
   it.fails("CEX-VCROP-01: resizeCrop keeps the crop inside the frame, even for a zero-distance drag", () => {
-    const r = resizeCrop({
-      rect: { x: 0, y: 0, width: 0.01, height: 0.01 },
-      handle: "sw",
-      dx: 0,
-      dy: 0,
-      aspect: "free",
-      frame: { width: 1920, height: 1080 },
-    });
-    expect(r.x).toBeGreaterThanOrEqual(0);
+    const delta = fc.double({ min: -1, max: 1, noNaN: true });
+    fc.assert(
+      fc.property(rectArb, handleArb, delta, delta, frameArb, (rect, handle, dx, dy, frame) => {
+        const r = resizeCrop({ rect, handle, dx, dy, aspect: "free", frame });
+        expect(
+          r.x >= -1e-9 && r.y >= -1e-9 && r.x + r.width <= 1 + 1e-9 && r.y + r.height <= 1 + 1e-9,
+        ).toBe(true);
+      }),
+      {
+        numRuns: 300,
+        examples: [[{ x: 0, y: 0, width: 0.01, height: 0.01 }, "sw", 0, 0, { width: 1920, height: 1080 }]],
+      },
+    );
   });
 });
 
@@ -1646,8 +1666,17 @@ describe("video playback (playback.ts)", () => {
   // duration 0.0005 s, one tile: Math.min(duration - 1e-3, ...) = -0.0005, a negative timestamp,
   // though the doc says every time is clamped inside [0, duration).
   it.fails("CEX-PLAY-01: filmstripTimestamps never returns a time outside [0, duration)", () => {
-    const [t] = filmstripTimestamps({ duration: 0.0005, count: 1 });
-    expect(t).toBeGreaterThanOrEqual(0);
+    const durationArb = fc.oneof(
+      fc.double({ min: 1e-6, max: 0.01, noNaN: true }),
+      fc.double({ min: 0.01, max: 3600, noNaN: true }),
+    );
+    fc.assert(
+      fc.property(durationArb, fc.integer({ min: 1, max: 64 }), (duration, count) => {
+        const times = filmstripTimestamps({ duration, count });
+        expect(times.every((t) => t >= 0 && t < duration)).toBe(true);
+      }),
+      { numRuns: 300, examples: [[0.0005, 1]] },
+    );
   });
 });
 

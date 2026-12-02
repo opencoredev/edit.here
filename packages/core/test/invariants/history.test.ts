@@ -193,19 +193,57 @@ describe("history invariants", () => {
   // The stacks are generic over T, but undo and redo treat an `undefined` entry as "nothing
   // there": createHistory(undefined) then push(1) gives canUndo true, yet undo returns the same
   // history, so the first state can never be restored.
+  const maybeValue = fc.option(fc.integer({ min: 0, max: 5 }), { nil: undefined });
+  const maybeOpArb = fc.oneof(
+    fc.record({ kind: fc.constant("push" as const), value: maybeValue }),
+    fc.constant({ kind: "undo" as const }),
+    fc.constant({ kind: "redo" as const }),
+  );
+  const replayMaybe = (
+    first: number | undefined,
+    ops: readonly (typeof maybeOpArb extends fc.Arbitrary<infer O> ? O : never)[],
+  ): HistoryStack<number | undefined> =>
+    ops.reduce(
+      (h, op) =>
+        op.kind === "push"
+          ? pushHistory(h, op.value)
+          : op.kind === "undo"
+            ? undoHistory(h)
+            : redoHistory(h),
+      createHistory<number | undefined>(first),
+    );
+
   it.fails("CEX-HIST-01: when canUndo is true, undo steps back for every value type, undefined included", () => {
-    const h = pushHistory<number | undefined>(createHistory<number | undefined>(undefined), 1);
-    expect(canUndo(h)).toBe(true);
-    expect(undoHistory(h).present).toBeUndefined();
+    fc.assert(
+      fc.property(maybeValue, fc.array(maybeOpArb, { maxLength: 8 }), (first, ops) => {
+        const h = replayMaybe(first, ops);
+        const back = undoHistory(h);
+        expect(
+          !canUndo(h) ||
+            (back.past.length === h.past.length - 1 && Object.is(back.present, h.past.at(-1))),
+        ).toBe(true);
+      }),
+      { numRuns: 300, examples: [[undefined, [{ kind: "push", value: 1 }]]] },
+    );
   });
 
   // Same root cause on the redo side: push(undefined) then undo leaves future [undefined], and
   // redo returns the history unchanged although canRedo is true.
   it.fails("CEX-HIST-02: when canRedo is true, redo steps forward for every value type, undefined included", () => {
-    const h = undoHistory(
-      pushHistory<number | undefined>(createHistory<number | undefined>(0), undefined),
+    fc.assert(
+      fc.property(maybeValue, fc.array(maybeOpArb, { maxLength: 8 }), (first, ops) => {
+        const h = replayMaybe(first, ops);
+        const forward = redoHistory(h);
+        expect(
+          !canRedo(h) ||
+            (forward.future.length === h.future.length - 1 &&
+              Object.is(forward.present, h.future[0])),
+        ).toBe(true);
+      }),
+      {
+        numRuns: 300,
+        examples: [[0, [{ kind: "push", value: undefined }, { kind: "undo" }]]],
+      },
     );
-    expect(canRedo(h)).toBe(true);
-    expect(redoHistory(h).future).toEqual([]);
   });
 });

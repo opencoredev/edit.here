@@ -835,30 +835,56 @@ describe("recents invariants", () => {
   // Only the first copy of keep is protected, so the second is pruned and "a" gets deleted.
   // Latent: IndexedDB keys are unique, so the web caller cannot pass duplicates today.
   it.fails("CEX-RECENT-01: recentToPrune never returns keep", () => {
-    const pruned = recentToPrune({
-      entries: [
-        { id: "a", updatedAt: 2 },
-        { id: "a", updatedAt: 1 },
-      ],
-      max: 1,
-      keep: "a",
-    });
-    expect(pruned).not.toContain("a");
+    const ids = fc.constantFrom("a", "b", "c");
+    fc.assert(
+      fc.property(
+        fc.array(fc.record({ id: ids, updatedAt: stamp }), { maxLength: 8 }),
+        fc.integer({ min: 0, max: 5 }),
+        ids,
+        (entries, max, keep) => {
+          expect(recentToPrune({ entries, max, keep })).not.toContain(keep);
+        },
+      ),
+      {
+        numRuns: 300,
+        examples: [
+          [
+            [
+              { id: "a", updatedAt: 2 },
+              { id: "a", updatedAt: 1 },
+            ],
+            1,
+            "a",
+          ],
+        ],
+      },
+    );
   });
 
   // Input: entries [{ id: "a", updatedAt: 1 }], max NaN. Math.max(0, NaN) is NaN and slice(NaN)
   // is slice(0), so an invalid limit deletes every project instead of none.
   // Latent: the web caller always passes MAX_RECENT_PROJECTS.
   it.fails("CEX-RECENT-02: an invalid (NaN) limit never deletes saved projects", () => {
-    expect(recentToPrune({ entries: [{ id: "a", updatedAt: 1 }], max: Number.NaN })).toEqual([]);
+    fc.assert(
+      fc.property(entriesArb, (entries) => {
+        expect(recentToPrune({ entries, max: Number.NaN })).toEqual([]);
+      }),
+      { numRuns: 100, examples: [[[{ id: "a", updatedAt: 1 }]]] },
+    );
   });
 
   // Input: two projects saved at the same time with ids "e\u0301" and "\u00e9" (one letter in
   // NFD and NFC). localeCompare calls them equal, so the tie keeps input order and the list
   // order depends on how storage returned it. Latent: project ids are UUIDs today.
   it.fails("CEX-RECENT-03: sortRecent's order does not depend on input order for distinct ids", () => {
-    const a = { id: "e\u0301", updatedAt: 1 };
-    const b = { id: "\u00e9", updatedAt: 1 };
-    expect(sortRecent([a, b])).toEqual(sortRecent([b, a]));
+    const id = fc.oneof(fc.string({ maxLength: 3 }), fc.constantFrom("e\u0301", "\u00e9", "a", "A"));
+    fc.assert(
+      fc.property(id, id, stamp, (idA, idB, updatedAt) => {
+        const a = { id: idA, updatedAt };
+        const b = { id: idB, updatedAt };
+        expect(idA === idB || JSON.stringify(sortRecent([a, b])) === JSON.stringify(sortRecent([b, a]))).toBe(true);
+      }),
+      { numRuns: 300, examples: [["e\u0301", "\u00e9", 1]] },
+    );
   });
 });
