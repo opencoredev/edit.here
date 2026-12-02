@@ -19,9 +19,12 @@ import {
   lastKeptTime,
   minViewRectSize,
   MIN_SEGMENT_DURATION,
+  moveAnnotation,
   nudgeCrop,
   parseVideoDocumentState,
+  replaceImageAnnotation,
   resizeCrop,
+  sameAnnotationControls,
   SAFE_CANVAS_PIXELS,
   scaleLayoutToFitArea,
   setVideoInPoint,
@@ -282,5 +285,34 @@ describe("invariant counterexamples, second climb", () => {
     const recolored = applyAnnotationStyle(state, { color: "#000000" });
     expect(recolored.annotations[0]).toMatchObject({ color: "#000000", size: 0.005 });
     expect(commitImageState(createHistory(state), recolored).past).toHaveLength(1);
+  });
+
+  // Moving a picture went to view space and back, so under a 1% crop its height came back an ulp
+  // off: the size the controls compare changed, and they re-rendered on every pointer move.
+  it("CEX-REPAINT-01: moving the selected picture keeps its size and its tool controls", () => {
+    const picture = {
+      id: "a0",
+      kind: "image" as const,
+      assetId: "asset",
+      rect: { x: 0, y: 0, width: 0.02, height: 0.3469202819720177 },
+      naturalWidth: 1,
+      naturalHeight: 1,
+      radius: 0,
+    };
+    const state: ImageDocumentState = {
+      ...createInitialImageState(),
+      crop: { x: 0, y: 0, width: 0.01, height: 0.01 },
+      annotations: [picture],
+      selectedAnnotationId: "a0",
+    };
+    for (const [dx, dy] of [
+      [0, 0],
+      [0.25, -0.5],
+    ] as const) {
+      const moved = moveAnnotation({ annotation: picture, dx, dy, geometry: state });
+      expect(moved.rect.width).toBe(picture.rect.width);
+      expect(moved.rect.height).toBe(picture.rect.height);
+      expect(sameAnnotationControls(state, replaceImageAnnotation(state, moved))).toBe(true);
+    }
   });
 });

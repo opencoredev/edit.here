@@ -262,7 +262,10 @@ export function annotationToSource<A extends ImageAnnotation>(
   );
 }
 
-/** Moves an annotation by a view-space offset; the result stays in source space. */
+/**
+ * Moves an annotation by a view-space offset; the result stays in source space. The offset is
+ * turned into a source-space offset and applied there, so sizes never round-trip through view space.
+ */
 export function moveAnnotation<A extends ImageAnnotation>(args: {
   readonly annotation: A;
   readonly dx: number;
@@ -270,13 +273,15 @@ export function moveAnnotation<A extends ImageAnnotation>(args: {
   readonly geometry: ImageGeometry;
 }): A {
   const { annotation, dx, dy, geometry } = args;
-  const view = annotationToView(annotation, geometry);
-  const moved = mapAnnotation(
-    view,
-    (p) => ({ x: p.x + dx, y: p.y + dy }),
-    (r) => ({ ...r, x: r.x + dx, y: r.y + dy }),
+  const origin = viewPointToSource({ x: 0, y: 0 }, geometry);
+  const shifted = viewPointToSource({ x: dx, y: dy }, geometry);
+  const sx = shifted.x - origin.x;
+  const sy = shifted.y - origin.y;
+  return mapAnnotation(
+    annotation,
+    (p) => ({ x: p.x + sx, y: p.y + sy }),
+    (r) => ({ ...r, x: r.x + sx, y: r.y + sy }),
   );
-  return annotationToSource(moved, geometry);
 }
 
 // ---------------------------------------------------------------------------

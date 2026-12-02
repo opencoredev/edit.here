@@ -8,12 +8,18 @@ import {
   filmstripTimestamps,
   imageCropPixels,
   MIN_RECT_SIZE,
+  moveAnnotation,
   nudgeCrop,
+  replaceImageAnnotation,
   resizeCrop,
+  sameAnnotationControls,
+  sourceRectToView,
   VIDEO_CROP_ASPECTS,
   type AnnotationStyle,
   type CropHandle,
   type ImageDocumentState,
+  type ImageLayer,
+  type ImageRotation,
   type NormalizedRect,
 } from "../../src/index";
 
@@ -151,6 +157,67 @@ describe("invariant counterexamples, second climb", () => {
         );
       }),
       { examples: [["#ff3b30", 0.005, {}, true]] },
+    );
+  });
+
+  it("CEX-REPAINT-01: moving the selected picture keeps its exact size and its tool controls", () => {
+    const rotations: readonly ImageRotation[] = [0, 90, 180, 270];
+    const pictureArb: fc.Arbitrary<ImageLayer> = cropArb.map((rect) => ({
+      id: "a0",
+      kind: "image",
+      assetId: "asset",
+      rect,
+      naturalWidth: 1,
+      naturalHeight: 1,
+      radius: 0,
+    }));
+    fc.assert(
+      fc.property(
+        cropArb,
+        fc.constantFrom(...rotations),
+        fc.boolean(),
+        pictureArb,
+        fc.double({ min: -1, max: 1, noNaN: true }),
+        fc.double({ min: -1, max: 1, noNaN: true }),
+        (crop, rotation, flipX, picture, dx, dy) => {
+          const state: ImageDocumentState = {
+            ...createInitialImageState(),
+            crop,
+            rotation,
+            flipX,
+            annotations: [picture],
+            selectedAnnotationId: "a0",
+          };
+          const moved = moveAnnotation({ annotation: picture, dx, dy, geometry: state });
+          expect(moved.rect.width).toBe(picture.rect.width);
+          expect(moved.rect.height).toBe(picture.rect.height);
+          expect(sameAnnotationControls(state, replaceImageAnnotation(state, moved))).toBe(true);
+          const before = sourceRectToView(picture.rect, state);
+          const after = sourceRectToView(moved.rect, state);
+          expect(after.x).toBeCloseTo(before.x + dx, 6);
+          expect(after.y).toBeCloseTo(before.y + dy, 6);
+        },
+      ),
+      {
+        examples: [
+          [
+            { x: 0, y: 0, width: 0.01, height: 0.01 },
+            0,
+            false,
+            {
+              id: "a0",
+              kind: "image",
+              assetId: "asset",
+              rect: { x: 0, y: 0, width: 0.02, height: 0.3469202819720177 },
+              naturalWidth: 1,
+              naturalHeight: 1,
+              radius: 0,
+            },
+            0,
+            0,
+          ],
+        ],
+      },
     );
   });
 });
