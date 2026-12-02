@@ -651,20 +651,13 @@ const ZoomStepButton = memo(function ZoomStepButton({
   platform: Platform;
   controller: StageViewportController;
 }) {
-  return direction === "in" ? (
+  const zoomIn = direction === "in";
+  return (
     <HintButton
-      label="Zoom in"
-      icon={<Icon icon={PlusSignIcon} className="size-4" />}
-      onClick={controller.zoomIn}
-      combo="="
-      platform={platform}
-    />
-  ) : (
-    <HintButton
-      label="Zoom out"
-      icon={<Icon icon={MinusSignIcon} className="size-4" />}
-      onClick={controller.zoomOut}
-      combo="-"
+      label={zoomIn ? "Zoom in" : "Zoom out"}
+      icon={<Icon icon={zoomIn ? PlusSignIcon : MinusSignIcon} className="size-4" />}
+      onClick={zoomIn ? controller.zoomIn : controller.zoomOut}
+      combo={zoomIn ? "=" : "-"}
       platform={platform}
     />
   );
