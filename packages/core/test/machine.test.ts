@@ -174,6 +174,48 @@ describe("editorMachine", () => {
     actor.stop();
   });
 
+  it("names the file that failed to decode, so Home can offer to remove it", async () => {
+    const { actor } = start();
+    expect(actor.getSnapshot().context.failedId).toBeNull();
+    actor.send({ type: "file.open", id: "a", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    actor.send({ type: "session.fail", id: "a", message: "shot.png couldn't be opened." });
+    expect(actor.getSnapshot().context.failedId).toBe("a");
+    actor.send({ type: "error.dismiss" });
+    expect(actor.getSnapshot().context.failedId).toBeNull();
+
+    actor.send({ type: "file.open", id: "b", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    actor.send({ type: "session.fail", id: "b", message: "shot.png couldn't be opened." });
+    expect(actor.getSnapshot().context.failedId).toBe("b");
+    actor.send({ type: "file.open", id: "c", file: mp4 });
+    expect(actor.getSnapshot().context.failedId).toBeNull();
+    await waitFor(actor, (s) => s.matches("editing"));
+    expect(actor.getSnapshot().context.failedId).toBeNull();
+    actor.stop();
+  });
+
+  it("names no failed file when the error shown is about another file", async () => {
+    const { actor } = start();
+    actor.send({ type: "file.open", id: "a", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    actor.send({ type: "file.open", id: "b", file: txt });
+    actor.send({ type: "session.fail", id: "a", message: "shot.png couldn't be opened." });
+    expect(actor.getSnapshot().context.failedId).toBe("a");
+    const errored = await waitFor(actor, (s) => s.matches("error"));
+    expect(errored.context.error).toContain("notes.txt");
+    expect(errored.context.failedId).toBeNull();
+
+    actor.send({ type: "file.open", id: "c", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    actor.send({ type: "file.open", id: "d", file: mp4 });
+    actor.send({ type: "session.fail", id: "c", message: "shot.png couldn't be opened." });
+    const opened = await waitFor(actor, (s) => s.matches("editing"));
+    expect(opened.context.error).toBeNull();
+    expect(opened.context.failedId).toBeNull();
+    actor.stop();
+  });
+
   it("drops a session that fails while another file is being read", async () => {
     const { actor } = start();
     actor.send({ type: "file.open", id: "a", file: png });

@@ -157,7 +157,8 @@ export function App() {
   const [colorMode, setColorMode] = useState<ColorMode>(readStoredColorMode);
   const [platform] = useState(detectPlatform);
   const { snapshot, send } = useEditorActor();
-  const { session, pending: detectingFile, toast, keybindsOpen, error } = snapshot.context;
+  const { session, pending: detectingFile, toast, keybindsOpen, error, failedId } =
+    snapshot.context;
   const exporting = snapshot.matches("exporting");
   const detecting = snapshot.matches("detecting");
 
@@ -860,6 +861,14 @@ export function App() {
                   onDeleteRecent={deleteRecent}
                   onClearRecents={clearRecents}
                   onDismissError={() => send({ type: "error.dismiss" })}
+                  onRemoveFailed={
+                    failedId !== null && recents.some((recent) => recent.id === failedId)
+                      ? () => {
+                          deleteRecent(failedId);
+                          send({ type: "error.dismiss" });
+                        }
+                      : null
+                  }
                 />
               )}
             </main>
