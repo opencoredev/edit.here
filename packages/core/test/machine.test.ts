@@ -174,6 +174,17 @@ describe("editorMachine", () => {
     actor.stop();
   });
 
+  it("keeps a sticky toast until it is dismissed", () => {
+    const { actor, clock } = start();
+    actor.send({ type: "toast.show", message: "Storage is full.", tone: "error", sticky: true });
+    clock.increment(TOAST_DURATION_MS * 3);
+    const toast = actor.getSnapshot().context.toast;
+    expect(toast?.message).toBe("Storage is full.");
+    actor.send({ type: "toast.dismiss", id: toast?.id ?? -1 });
+    expect(actor.getSnapshot().context.toast).toBeNull();
+    actor.stop();
+  });
+
   it("opens, toggles and closes the keybinds sheet in any state", () => {
     const { actor } = start();
     actor.send({ type: "keybinds.toggle" });

@@ -60,9 +60,28 @@ import {
   setActivePointer,
   type RecentWorkspace,
   type RestoredWorkspace,
+  type UnsavedReason,
 } from "./lib/workspace-store";
 
 const COLOR_MODE_KEY = "edit-here:color-mode";
+
+const UNSAVED_MESSAGES: Readonly<Record<UnsavedReason, { message: string; tone: ToastTone }>> = {
+  full: {
+    message:
+      "Browser storage is full, so this file isn't saved here and a reload will close it. Export to keep your work.",
+    tone: "error",
+  },
+  unavailable: {
+    message:
+      "This browser isn't letting edit.here save files right now, so a reload will close this one. Export to keep your work.",
+    tone: "error",
+  },
+  "too-large": {
+    message:
+      "This file is too big to save in the browser, so a reload will close it. Export to keep your work.",
+    tone: "info",
+  },
+};
 
 /** How long a Copy main button reads "Copied". */
 const COPIED_MS = 1500;
@@ -401,6 +420,17 @@ export function App() {
   const restoredId = restore?.sessionId;
   const firstSaved = useRef(new Set<string>());
   const warnedNoStorage = useRef(false);
+  /** Sessions already told that their file isn't being saved. */
+  const warnedUnsaved = useRef(new Set<string>());
+  const warnUnsaved = useCallback(
+    (id: string) => (reason: UnsavedReason) => {
+      if (warnedUnsaved.current.has(id) || sessionIdRef.current !== id) return;
+      warnedUnsaved.current.add(id);
+      const { message, tone } = UNSAVED_MESSAGES[reason];
+      send({ type: "toast.show", message, tone, sticky: tone === "error" });
+    },
+    [send],
+  );
   useEffect(() => {
     if (session === null || sessionFile === undefined || session.id === restoredId) return;
     if (firstSaved.current.has(session.id)) return;
@@ -428,9 +458,9 @@ export function App() {
         updatedAt: Date.now(),
         thumbnail: sourceThumbnail(sessionFile, session.kind),
       },
-      { activate: true },
+      { activate: true, onUnsaved: warnUnsaved(session.id) },
     );
-  }, [session, sessionFile, restoredId, send]);
+  }, [session, sessionFile, restoredId, send, warnUnsaved]);
 
   const onPersistState = useCallback(
     ({ state, extraFiles, thumbnail }: PersistSnapshot) => {
@@ -454,10 +484,13 @@ export function App() {
         },
         // The last save of an editor that just closed (Home, another file) still lands in its
         // project, but doesn't make it the one a reload reopens.
-        { activate: sessionIdRef.current === session.id },
+        {
+          activate: sessionIdRef.current === session.id,
+          onUnsaved: warnUnsaved(session.id),
+        },
       );
     },
-    [session, sessionFile],
+    [session, sessionFile, warnUnsaved],
   );
 
   // The rest of a multi-file drop or paste goes to the new editor once it can take files.

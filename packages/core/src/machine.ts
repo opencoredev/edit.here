@@ -75,7 +75,8 @@ export const editorMachine = setup({
       "export.start": types<{ label?: string }>(),
       "export.done": types<{ message: string }>(),
       "export.failed": types<{ message: string }>(),
-      "toast.show": types<{ message: string; tone: ToastTone }>(),
+      /** A sticky toast stays until dismissed or replaced. */
+      "toast.show": types<{ message: string; tone: ToastTone; sticky?: boolean }>(),
       "toast.dismiss": types<{ id: number }>(),
       "keybinds.open": types<{}>(),
       "keybinds.close": types<{}>(),
@@ -92,7 +93,9 @@ export const editorMachine = setup({
     "toast.show": ({ context, event }, enq) => {
       const id = context.toastSeq + 1;
       enq.cancel("toast-timeout");
-      enq.raise({ type: "toast.dismiss", id }, { delay: TOAST_DURATION_MS, id: "toast-timeout" });
+      if (event.sticky !== true) {
+        enq.raise({ type: "toast.dismiss", id }, { delay: TOAST_DURATION_MS, id: "toast-timeout" });
+      }
       return {
         context: {
           ...context,

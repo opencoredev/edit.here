@@ -196,6 +196,16 @@ describe("a deleted project stays deleted", () => {
     expect(await inTab(b, (s) => s.listRecentWorkspaces())).toEqual([]);
   });
 
+  it("says a file over the size limit isn't saved", async () => {
+    const a = await openTab();
+    const reasons: string[] = [];
+    const huge = record({ id: "p", file: sizedFile("p", a.store.MAX_STORED_BYTES + 1) });
+    await inTab(a, (s) =>
+      s.saveWorkspace(huge, { activate: true, onUnsaved: (reason) => reasons.push(reason) }),
+    );
+    expect(reasons).toEqual(["too-large"]);
+  });
+
   it("drops this tab's own project on a save over the size limit, and saves it afresh after", async () => {
     const a = await openTab();
     await inTab(a, (s) => s.saveWorkspace(record({ id: "p" }), { activate: true }));
@@ -295,6 +305,19 @@ describe("running out of quota", () => {
   afterEach(() => {
     quota?.restore();
     quota = null;
+  });
+
+  it("says storage is full when even evicting every other project can't fit the save", async () => {
+    quota = limitBlobQuota(1_000_000);
+    const tab = await openTab();
+    const reasons: string[] = [];
+    const onUnsaved = (reason: string) => reasons.push(reason);
+    await inTab(tab, async (s) => {
+      await s.saveWorkspace(record({ id: "a", bytes: 80_000 }), { activate: true, onUnsaved });
+      expect(reasons).toEqual([]);
+      await s.saveWorkspace(record({ id: "big", bytes: 1_200_000 }), { activate: true, onUnsaved });
+    });
+    expect(reasons).toEqual(["full"]);
   });
 
   it("keeps every other project when even evicting them all can't fit the save", async () => {
