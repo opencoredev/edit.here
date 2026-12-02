@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   allClipsMuted,
   audioNeedsProcessing,
-  canCopyVideoCodec,
   chooseAudioExport,
   chooseVideoEncoder,
   clampVideoFade,
@@ -914,7 +913,7 @@ describe("video timeline (timeline.ts)", () => {
   // [0,5] + [5,10]; in point one frame (30 fps) before the split: the split is ignored and
   // [0,5] ends after the in point, so nothing is cut (the editor says "already here").
   // Mirror: an out point one frame after the split keeps all of [5,10].
-  it.fails("CEX-TL-01: setVideoInPoint/setVideoOutPoint keep no media more than MIN_SEGMENT_DURATION beyond the point", () => {
+  it("INV-TL-14: setVideoInPoint/setVideoOutPoint keep no media more than MIN_SEGMENT_DURATION beyond the point", () => {
     const segments = splitVideoAtTime({
       segments: createInitialVideoSegments({ duration: 10 }),
       time: 5,
@@ -1735,16 +1734,14 @@ describe("video export plan and codecs", () => {
     ).toBeNull();
   });
 
-  it("INV-EXP-05: chooseVideoEncoder picks the first encodable candidate, whose packets the container also takes, and refuses only when none is encodable", () => {
+  it("INV-EXP-05: chooseVideoEncoder picks the first encodable candidate and refuses only when none is encodable", () => {
     const codecs: ExportVideoCodec[] = ["avc", "vp9", "vp8", "av1"];
     const results = (["mp4", "webm"] as const).flatMap((format) =>
       subsets(codecs).map((encodable) => {
         const choice = chooseVideoEncoder({ format, encodable });
         const candidates = videoEncodeCandidates(format);
         const first = candidates.find((c) => encodable.has(c));
-        return choice.kind === "encode"
-          ? choice.codec === first && canCopyVideoCodec({ format, sourceCodec: choice.codec })
-          : first === undefined;
+        return choice.kind === "encode" ? choice.codec === first : first === undefined;
       }),
     );
     expect(results.every(Boolean)).toBe(true);

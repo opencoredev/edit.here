@@ -550,7 +550,7 @@ describe("persist invariants", () => {
   // Input: segments a [0, 0.0005] then b [-0.0004, 10] for a 10 s video. Each boundary is within
   // the parser's 1 ms float tolerance, so it accepts b starting before a: the timeline runs out of
   // order and reaches before 0. The tolerance is checked per boundary, never against the order.
-  it.fails("CEX-PERSIST-01: parsed video segments are in timeline order", () => {
+  it("INV-PERSIST-15: parsed video segments are in timeline order", () => {
     const stored = {
       ...createInitialVideoState(10),
       segments: [

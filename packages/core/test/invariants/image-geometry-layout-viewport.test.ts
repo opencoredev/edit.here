@@ -496,7 +496,7 @@ describe("image geometry", () => {
   // Redaction box (source x 0.1..0.9) wider than a crop of x 0.3..0.7, so its view rect is
   // { x: -0.5, width: 2 }. A pure vertical move (dx 0, dy 0.1) pins its view x to 1 - 2 = -1 and
   // the stored source rect jumps from x 0.1 to x 0 (10% of the image), hidden until uncropped.
-  it.fails("CEX-GEO-01: a vertical drag of a redaction never shifts it horizontally in the source", () => {
+  it("INV-GEO-13: a vertical drag of a redaction never shifts it horizontally in the source", () => {
     const geometry: ImageGeometry = {
       crop: { x: 0.3, y: 0, width: 0.4, height: 1 },
       rotation: 0,

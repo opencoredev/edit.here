@@ -183,7 +183,7 @@ describe("file detection invariants", () => {
 
   // The MIME check rejects SVG, but a null from the MIME step falls through to the extension,
   // so an explicit image/svg+xml is overruled by a raster-looking name.
-  it.fails("CEX-FD-01: a file whose MIME type is image/svg+xml never opens, whatever its name", () => {
+  it("INV-FD-10: a file whose MIME type is image/svg+xml never opens, whatever its name", () => {
     expect(detectMediaKindSync({ name: "logo.png", type: "image/svg+xml", size: 1 })).toBeNull();
   });
 
