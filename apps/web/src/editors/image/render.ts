@@ -276,13 +276,7 @@ type RedactedBuffer = {
  * Each placed box's footprint on a composition of `layout`, as `createRedactedCanvasCache`
  * records them: equal lists mean equal redacted pixels.
  */
-export function redactionFootprints(args: {
-  redactions: readonly RedactionBox[];
-  geometry: DocGeometry;
-  layout: ImageLayout;
-  sourceSize: ImageSize;
-  drafts: ReadonlySet<string>;
-}): RedactionFootprint[] {
+export function redactionFootprints(args: RedactionPass): RedactionFootprint[] {
   return placeRedactions(args, null).map((p) => redactionFootprint(p, args.layout.content));
 }
 
@@ -293,14 +287,7 @@ export type RedactedCanvasCache = {
    * the last one returned nor the retained one, so the result is a new object whenever its
    * pixels differ from either.
    */
-  readonly render: (args: {
-    source: CanvasImageSource;
-    sourceSize: ImageSize;
-    geometry: DocGeometry;
-    redactions: readonly RedactionBox[];
-    layout: ImageLayout;
-    drafts: ReadonlySet<string>;
-  }) => AnyCanvas;
+  readonly render: (args: RedactionPass & { readonly source: CanvasImageSource }) => AnyCanvas;
   /**
    * Marks the canvas the screen now shows (call it from a layout effect with what the committed
    * render got). Later calls never draw into it, so a render React throws away can't change the
@@ -692,20 +679,14 @@ function textInkRect(args: {
  * onto the top-left `size` of `canvas`, only inside `region` when given. What lands inside the
  * region is exactly what a full repaint would put there.
  */
-export function paintComposition(args: {
-  ctx: Ctx;
-  canvas: AnyCanvas;
-  size: ImageSize;
-  under: AnyCanvas;
-  underAt: PixelOffset;
-  region: PixelRect | null;
-  annotations: readonly ImageAnnotation[];
-  geometry: DocGeometry;
-  sourceSize: ImageSize;
-  layout: ImageLayout;
-  layers: LayerSources;
-  redactions: readonly RedactionBox[];
-}): void {
+export function paintComposition(
+  args: Parameters<typeof drawAnnotations>[0] & {
+    size: ImageSize;
+    under: AnyCanvas;
+    underAt: PixelOffset;
+    region: PixelRect | null;
+  },
+): void {
   const { ctx, under, underAt } = args;
   const r = args.region ?? { x: 0, y: 0, width: args.size.width, height: args.size.height };
   ctx.save();
@@ -931,13 +912,9 @@ function renderAtScale(args: {
  * Renders the result at full resolution and encodes it. If the browser refuses a canvas that
  * large (iOS caps canvas area), it retries at the largest size it will allocate.
  */
-export async function exportImageBlob(args: {
-  source: CanvasImageSource;
-  sourceSize: ImageSize;
-  state: ImageDocumentState;
-  layers: LayerSources;
-  format: ImageExportFormat;
-}): Promise<Blob> {
+export async function exportImageBlob(
+  args: Omit<Parameters<typeof renderAtScale>[0], "scale">,
+): Promise<Blob> {
   const { quality } = exportFormatInfo(args.format);
   try {
     return await canvasToBlob(renderAtScale({ ...args, scale: 1 }), args.format, quality);
@@ -957,13 +934,9 @@ export async function exportImageBlob(args: {
  * a scale that brings its longest side down to about `edge` pixels. Draws synchronously, so it
  * can run while the editor's bitmaps are still open.
  */
-export function renderThumbnailCanvas(args: {
-  source: CanvasImageSource;
-  sourceSize: ImageSize;
-  state: ImageDocumentState;
-  layers: LayerSources;
-  edge: number;
-}): AnyCanvas {
+export function renderThumbnailCanvas(
+  args: Omit<Parameters<typeof renderAtScale>[0], "scale" | "format"> & { edge: number },
+): AnyCanvas {
   const full = layoutForState({ sourceSize: args.sourceSize, state: args.state });
   const longest = Math.max(full.output.width, full.output.height);
   const scale = longest > args.edge ? args.edge / longest : 1;
