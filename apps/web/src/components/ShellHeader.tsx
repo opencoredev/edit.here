@@ -76,7 +76,7 @@ function ExternalLink({
   href: string;
   label: string;
   icon: IconSvgElement;
-  className?: string;
+  className?: string | undefined;
   onOpen?: (() => void) | undefined;
 }) {
   return (
@@ -178,6 +178,24 @@ export function ShellHeader({
   const saveLabel = useIsNarrow() ? "Save" : exportLabel;
   const themeLabel = colorMode === "dark" ? "Switch to light mode" : "Switch to dark mode";
   const themeGlyph = colorMode === "dark" ? Sun03Icon : Moon02Icon;
+  const githubLink = (
+    <ExternalLink
+      href={REPO_URL}
+      label="View on GitHub"
+      icon={GithubIcon}
+      className={meta === null ? PHONE_TAP : undefined}
+      onOpen={onOpenGitHub}
+    />
+  );
+  const keybindsButton = (
+    <HintButton
+      label="Keyboard shortcuts"
+      icon={<Icon icon={KeyboardIcon} className="size-4" />}
+      onClick={onShowKeybinds}
+      combo="?"
+      platform={platform}
+    />
+  );
 
   return (
     <header className="relative z-30 flex h-12 shrink-0 items-center gap-2 bg-canvas px-2.5 sm:h-13 sm:px-4">
@@ -226,19 +244,8 @@ export function ShellHeader({
             {/* Desktop keeps the repo link and shortcut sheet one click away; phones find them
                 in the menu. */}
             <span className="contents max-sm:hidden">
-              <ExternalLink
-                href={REPO_URL}
-                label="View on GitHub"
-                icon={GithubIcon}
-                onOpen={onOpenGitHub}
-              />
-              <HintButton
-                label="Keyboard shortcuts"
-                icon={<Icon icon={KeyboardIcon} className="size-4" />}
-                onClick={onShowKeybinds}
-                combo="?"
-                platform={platform}
-              />
+              {githubLink}
+              {keybindsButton}
             </span>
             <HintButton
               label="Undo"
@@ -403,20 +410,8 @@ export function ShellHeader({
             icon={Activity01Icon}
             className={PHONE_TAP}
           />
-          <ExternalLink
-            href={REPO_URL}
-            label="View on GitHub"
-            icon={GithubIcon}
-            className={PHONE_TAP}
-            onOpen={onOpenGitHub}
-          />
-          <HintButton
-            label="Keyboard shortcuts"
-            icon={<Icon icon={KeyboardIcon} className="size-4" />}
-            onClick={onShowKeybinds}
-            combo="?"
-            platform={platform}
-          />
+          {githubLink}
+          {keybindsButton}
           <HintButton
             label={themeLabel}
             icon={<Icon icon={themeGlyph} className="size-4" />}
