@@ -54,7 +54,12 @@ const KNOWN_AGENTS: readonly (readonly [RegExp, string])[] = [
 ];
 
 /** Public paths reported as they are; any other path is reported as "/other". */
-const PUBLIC_PATHS: ReadonlySet<string> = new Set(["/", "/llms.txt", "/robots.txt", "/sitemap.xml"]);
+const PUBLIC_PATHS: ReadonlySet<string> = new Set([
+  "/",
+  "/llms.txt",
+  "/robots.txt",
+  "/sitemap.xml",
+]);
 
 /** The runtime's environment variables (Vercel sets the production client id there). */
 function runtimeEnv(): Readonly<Record<string, string | undefined>> {

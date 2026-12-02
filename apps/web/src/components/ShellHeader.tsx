@@ -337,7 +337,10 @@ export function ShellHeader({
                   <Menu.Popup className="max-w-[min(20rem,calc(100vw-20px))]">
                     {/* Phones hide the file pill in the header; the open file is named here. */}
                     <div className="flex min-w-0 items-center gap-2 px-2 pt-1 pb-2 sm:hidden">
-                      <Icon icon={KIND_ICONS[meta.kind]} className="size-4 shrink-0 text-ink-muted" />
+                      <Icon
+                        icon={KIND_ICONS[meta.kind]}
+                        className="size-4 shrink-0 text-ink-muted"
+                      />
                       <span className="min-w-0 flex-1 truncate text-sm text-ink">{meta.name}</span>
                       <span className="timecode shrink-0 text-xs text-ink-muted">
                         {formatBytes(meta.size)}

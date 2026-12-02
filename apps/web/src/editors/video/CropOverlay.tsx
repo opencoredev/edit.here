@@ -5,7 +5,12 @@ import {
   type NormalizedRect,
   type VideoCropAspect,
 } from "@edit-here/core";
-import { useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useRef,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 type CropOverlayProps = {
   readonly rect: NormalizedRect;
@@ -42,6 +47,13 @@ const HANDLE_LABELS: Readonly<Record<Exclude<CropHandle, "move">, string>> = {
   s: "bottom edge",
   w: "left edge",
   e: "right edge",
+};
+
+const ARROW_STEPS: Readonly<Record<string, readonly [number, number]>> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
 };
 
 /** Crop rectangle over the video box: drag inside to move, drag handles to resize. */
@@ -90,6 +102,25 @@ export function CropOverlay({ rect, aspect, frame, onChange }: CropOverlayProps)
     onChange(current.latest, true);
   };
 
+  // Arrows move the crop by a frame pixel (Shift: 10); Alt and arrows resize it from the bottom-right corner.
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = ARROW_STEPS[event.key];
+    if (step === undefined || event.ctrlKey || event.metaKey || drag.current !== null) return;
+    event.preventDefault();
+    const pixels = event.shiftKey ? 10 : 1;
+    onChange(
+      resizeCrop({
+        rect,
+        handle: event.altKey ? "se" : "move",
+        dx: (step[0] * pixels) / frame.width,
+        dy: (step[1] * pixels) / frame.height,
+        aspect,
+        frame,
+      }),
+      true,
+    );
+  };
+
   const box: CSSProperties = {
     left: `${rect.x * 100}%`,
     top: `${rect.y * 100}%`,
@@ -107,10 +138,12 @@ export function CropOverlay({ rect, aspect, frame, onChange }: CropOverlayProps)
     >
       <div
         role="group"
-        aria-label="Crop area"
-        className="absolute cursor-move shadow-[0_0_0_9999px_color-mix(in_srgb,var(--neutral-1)_70%,transparent),inset_0_0_0_1px_var(--neutral-10)]"
+        tabIndex={0}
+        aria-label="Crop area. Arrow keys move it, Alt and arrows resize it."
+        className="absolute cursor-move shadow-[0_0_0_9999px_color-mix(in_srgb,var(--neutral-1)_70%,transparent),inset_0_0_0_1px_var(--neutral-10)] outline-none focus-visible:shadow-[0_0_0_9999px_color-mix(in_srgb,var(--neutral-1)_70%,transparent),inset_0_0_0_3px_var(--cte-accent),inset_0_0_0_5px_var(--neutral-1)]"
         style={box}
         onPointerDown={begin("move")}
+        onKeyDown={onKeyDown}
       >
         {/* Rule-of-thirds guides */}
         <div className="pointer-events-none absolute inset-y-0 left-1/3 w-px bg-n10/35" />

@@ -93,7 +93,9 @@ describe("agent middleware", () => {
     expect(agentHit(request("/", { "user-agent": "text", accept: "text/markdown" }))).toBeNull();
     expect(agentHit(request("/", { "user-agent": "GPTBot/1.2", "sec-gpc": "1" }))).toBeNull();
     expect(agentHit(request("/", { "user-agent": "GPTBot/1.2", dnt: "1" }))).toBeNull();
-    expect(agentHit(request("/", { "user-agent": "GPTBot/1.2" }, "edit-here.vercel.app"))).toBeNull();
+    expect(
+      agentHit(request("/", { "user-agent": "GPTBot/1.2" }, "edit-here.vercel.app")),
+    ).toBeNull();
   });
 
   it("always continues the request, and sends no raw header text to Databuddy", async () => {

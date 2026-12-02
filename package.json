@@ -19,6 +19,10 @@
     "env:check": "varlock load",
     "prepare": "lefthook install || true"
   },
+  "dependencies": {
+    "@databuddy/sdk": "3.5.3",
+    "@vercel/functions": "3.11.3"
+  },
   "devDependencies": {
     "lefthook": "^2.2.2",
     "oxfmt": "^0.79.0",
@@ -30,9 +34,5 @@
   "engines": {
     "node": ">=22"
   },
-  "packageManager": "pnpm@10.18.3",
-  "dependencies": {
-    "@databuddy/sdk": "3.5.3",
-    "@vercel/functions": "3.11.3"
-  }
+  "packageManager": "pnpm@10.18.3"
 }

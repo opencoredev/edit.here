@@ -157,8 +157,14 @@ export function App() {
   const [colorMode, setColorMode] = useState<ColorMode>(readStoredColorMode);
   const [platform] = useState(detectPlatform);
   const { snapshot, send } = useEditorActor();
-  const { session, pending: detectingFile, toast, keybindsOpen, error, failedId } =
-    snapshot.context;
+  const {
+    session,
+    pending: detectingFile,
+    toast,
+    keybindsOpen,
+    error,
+    failedId,
+  } = snapshot.context;
   const exporting = snapshot.matches("exporting");
   const detecting = snapshot.matches("detecting");
 
@@ -308,7 +314,8 @@ export function App() {
             retried && navigator.onLine
               ? {
                   type: "toast.show",
-                  message: "The sample still couldn't load. Reload edit.here to get the latest version.",
+                  message:
+                    "The sample still couldn't load. Reload edit.here to get the latest version.",
                   tone: "error",
                   action: { label: "Reload", run: () => window.location.reload() },
                 }
@@ -793,118 +800,118 @@ export function App() {
     // `m` keeps drag and layout code (which only the editors use) off Home.
     <LazyMotion features={domAnimation}>
       <FlagsRoot>
-      <GraphicalProvider document={theme} colorMode={colorMode}>
-        <Tooltip.Provider delay={350}>
-          <div className="app-root" data-state={String(snapshot.value)}>
-            <ShellHeader
-              meta={session}
-              actions={actions}
-              exporting={exporting}
-              copied={copied}
-              colorMode={colorMode}
-              platform={platform}
-              onToggleColorMode={toggleColorMode}
-              onOpenFile={chooseFile}
-              onShowKeybinds={() => send({ type: "keybinds.open" })}
-              onCloseFile={closeFile}
-              onCopy={() => runCopy()}
-              onCopyFromMenu={() => runCopy(true)}
-              onExport={(format) => void runExport(format)}
-              onOpenGitHub={dismissStar}
-            />
-
-            {starMounted ? (
-              <StarPromptHost
-                active={starEligible && boot === "ready"}
-                kind={session?.kind ?? null}
-                onShown={(placement) => trackEvent("star_prompt_shown", { placement })}
-                onStar={(placement) => answerStar("star_prompt_clicked", placement)}
-                onDismiss={(placement) => answerStar("star_prompt_dismissed", placement)}
+        <GraphicalProvider document={theme} colorMode={colorMode}>
+          <Tooltip.Provider delay={350}>
+            <div className="app-root" data-state={String(snapshot.value)}>
+              <ShellHeader
+                meta={session}
+                actions={actions}
+                exporting={exporting}
+                copied={copied}
+                colorMode={colorMode}
+                platform={platform}
+                onToggleColorMode={toggleColorMode}
+                onOpenFile={chooseFile}
+                onShowKeybinds={() => send({ type: "keybinds.open" })}
+                onCloseFile={closeFile}
+                onCopy={() => runCopy()}
+                onCopyFromMenu={() => runCopy(true)}
+                onExport={(format) => void runExport(format)}
+                onOpenGitHub={dismissStar}
               />
-            ) : null}
 
-            <main className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
-              {session !== null && sessionFile !== undefined ? (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <EditorErrorBoundary key={session.id} onClose={closeFile}>
-                    <Suspense fallback={<EditorLoading />}>
-                      <EditorSlot
-                        file={sessionFile}
-                        meta={session}
-                        onStatus={onStatus}
-                        onRegisterActions={onRegisterActions}
-                        onReplaceFile={openFile}
-                        colorMode={colorMode}
-                        onPersistState={onPersistState}
-                        onMediaError={onMediaError}
-                        {...(restoring
-                          ? { initialState: restore.state, initialExtraFiles: restore.extraFiles }
-                          : {})}
-                      />
-                    </Suspense>
-                  </EditorErrorBoundary>
-                </div>
-              ) : boot !== "ready" ? (
-                // Reading the saved workspace takes a moment; an empty canvas avoids flashing home.
-                <div className="flex-1" aria-busy="true" />
-              ) : (
-                <DropzoneHome
-                  platform={platform}
-                  opening={detecting}
-                  dragging={dragDepth > 0}
-                  loadingSample={loadingSample}
-                  error={error}
-                  recents={recents}
-                  onChooseFile={chooseFile}
-                  onSample={(kind) => void openSample(kind)}
-                  onOpenRecent={(id) => void openRecent(id)}
-                  onDeleteRecent={deleteRecent}
-                  onClearRecents={clearRecents}
-                  onDismissError={() => send({ type: "error.dismiss" })}
-                  onRemoveFailed={
-                    failedId !== null && recents.some((recent) => recent.id === failedId)
-                      ? () => {
-                          deleteRecent(failedId);
-                          send({ type: "error.dismiss" });
-                        }
-                      : null
-                  }
+              {starMounted ? (
+                <StarPromptHost
+                  active={starEligible && boot === "ready"}
+                  kind={session?.kind ?? null}
+                  onShown={(placement) => trackEvent("star_prompt_shown", { placement })}
+                  onStar={(placement) => answerStar("star_prompt_clicked", placement)}
+                  onDismiss={(placement) => answerStar("star_prompt_dismissed", placement)}
                 />
-              )}
-            </main>
+              ) : null}
 
-            <KeybindsDialog
-              open={keybindsOpen}
-              activeKind={session?.kind ?? null}
-              platform={platform}
-              onOpenChange={(open) => send({ type: open ? "keybinds.open" : "keybinds.close" })}
-            />
-            <ToastBar toast={toast} onDismiss={(id) => send({ type: "toast.dismiss", id })} />
-            <DropOverlay
-              visible={dragDepth > 0}
-              hasSession={session !== null}
-              canAppend={actions.appendFiles !== undefined}
-              appendLabel={actions.appendLabel ?? "Add to file"}
-              appendDetail={actions.appendDetail ?? "Keep editing this file"}
-              onDropFiles={handleDroppedFiles}
-            />
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={FILE_INPUT_ACCEPT}
-              multiple
-              className="hidden"
-              tabIndex={-1}
-              aria-hidden="true"
-              onChange={(event) => {
-                const picked = Array.from(event.currentTarget.files ?? []);
-                event.currentTarget.value = "";
-                openFiles(picked);
-              }}
-            />
-          </div>
-        </Tooltip.Provider>
-      </GraphicalProvider>
+              <main className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
+                {session !== null && sessionFile !== undefined ? (
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    <EditorErrorBoundary key={session.id} onClose={closeFile}>
+                      <Suspense fallback={<EditorLoading />}>
+                        <EditorSlot
+                          file={sessionFile}
+                          meta={session}
+                          onStatus={onStatus}
+                          onRegisterActions={onRegisterActions}
+                          onReplaceFile={openFile}
+                          colorMode={colorMode}
+                          onPersistState={onPersistState}
+                          onMediaError={onMediaError}
+                          {...(restoring
+                            ? { initialState: restore.state, initialExtraFiles: restore.extraFiles }
+                            : {})}
+                        />
+                      </Suspense>
+                    </EditorErrorBoundary>
+                  </div>
+                ) : boot !== "ready" ? (
+                  // Reading the saved workspace takes a moment; an empty canvas avoids flashing home.
+                  <div className="flex-1" aria-busy="true" />
+                ) : (
+                  <DropzoneHome
+                    platform={platform}
+                    opening={detecting}
+                    dragging={dragDepth > 0}
+                    loadingSample={loadingSample}
+                    error={error}
+                    recents={recents}
+                    onChooseFile={chooseFile}
+                    onSample={(kind) => void openSample(kind)}
+                    onOpenRecent={(id) => void openRecent(id)}
+                    onDeleteRecent={deleteRecent}
+                    onClearRecents={clearRecents}
+                    onDismissError={() => send({ type: "error.dismiss" })}
+                    onRemoveFailed={
+                      failedId !== null && recents.some((recent) => recent.id === failedId)
+                        ? () => {
+                            deleteRecent(failedId);
+                            send({ type: "error.dismiss" });
+                          }
+                        : null
+                    }
+                  />
+                )}
+              </main>
+
+              <KeybindsDialog
+                open={keybindsOpen}
+                activeKind={session?.kind ?? null}
+                platform={platform}
+                onOpenChange={(open) => send({ type: open ? "keybinds.open" : "keybinds.close" })}
+              />
+              <ToastBar toast={toast} onDismiss={(id) => send({ type: "toast.dismiss", id })} />
+              <DropOverlay
+                visible={dragDepth > 0}
+                hasSession={session !== null}
+                canAppend={actions.appendFiles !== undefined}
+                appendLabel={actions.appendLabel ?? "Add to file"}
+                appendDetail={actions.appendDetail ?? "Keep editing this file"}
+                onDropFiles={handleDroppedFiles}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={FILE_INPUT_ACCEPT}
+                multiple
+                className="hidden"
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={(event) => {
+                  const picked = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                  openFiles(picked);
+                }}
+              />
+            </div>
+          </Tooltip.Provider>
+        </GraphicalProvider>
       </FlagsRoot>
     </LazyMotion>
   );

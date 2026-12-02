@@ -787,7 +787,10 @@ describe("usage events", () => {
     analytics.trackEvent("tool_used", { kind: "image", tool: "redact" });
     analytics.trackEvent("tool_used", { kind: "image", tool: "redact" });
     analytics.trackEvent("tool_used", { kind: "video", tool: "trim" });
-    Reflect.apply(analytics.trackEvent, analytics, ["tool_used", { kind: "image", tool: "my-file.png" }]);
+    Reflect.apply(analytics.trackEvent, analytics, [
+      "tool_used",
+      { kind: "image", tool: "my-file.png" },
+    ]);
     expect(calls).toEqual([
       { name: "tool_used", properties: { kind: "image", tool: "redact" } },
       { name: "tool_used", properties: { kind: "video", tool: "trim" } },
@@ -798,7 +801,10 @@ describe("usage events", () => {
     const { analytics, calls } = loaded();
     analytics.trackEvent("app_started", { display: "standalone", network: "offline" });
     analytics.trackEvent("pwa_installed", {});
-    Reflect.apply(analytics.trackEvent, analytics, ["app_started", { display: "tv", network: "online" }]);
+    Reflect.apply(analytics.trackEvent, analytics, [
+      "app_started",
+      { display: "tv", network: "online" },
+    ]);
     expect(calls).toEqual([
       { name: "app_started", properties: { display: "standalone", network: "offline" } },
       { name: "pwa_installed", properties: {} },

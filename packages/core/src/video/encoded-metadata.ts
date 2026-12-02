@@ -422,7 +422,11 @@ export function scrubMp4EncodedMetadata(bytes: Uint8Array): EncodedMetadataScrub
     const kind = sampleKind(bytes, stsd);
     if (kind.kind === "other") continue;
     if (kind.kind === "unreadable") {
-      return { kind: "unscrubbable", track: kind.track, reason: "a codec configuration it can't read" };
+      return {
+        kind: "unscrubbable",
+        track: kind.track,
+        reason: "a codec configuration it can't read",
+      };
     }
     const track = kind.kind === "aac" ? "audio" : "video";
     if (kind.kind === "aac" && kind.programConfig) {
