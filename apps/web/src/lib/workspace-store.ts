@@ -445,13 +445,7 @@ function writeTabPointer(id: string | null): void {
 async function readHeaders(db: IDBDatabase): Promise<Header[]> {
   const tx = db.transaction(PROJECTS, "readonly");
   const all = await requestValue(tx.objectStore(PROJECTS).getAll());
-  if (!Array.isArray(all)) return [];
-  const headers: Header[] = [];
-  for (const value of all) {
-    const header = decodeHeader(value);
-    if (header !== null) headers.push(header);
-  }
-  return headers;
+  return Array.isArray(all) ? all.flatMap((value: unknown) => decodeHeader(value) ?? []) : [];
 }
 
 /**
