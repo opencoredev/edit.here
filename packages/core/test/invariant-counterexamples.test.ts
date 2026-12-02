@@ -270,6 +270,7 @@ describe("invariant counterexamples, second climb", () => {
     expect(imageCropPixels(crop, oriented)).toEqual({ x: 50, y: 0, width: 50, height: 100 });
     const left = nudgeCrop({ crop, oriented, dxPixels: -1, dyPixels: 0 });
     expect(imageCropPixels(left, oriented)).toEqual({ x: 49, y: 0, width: 50, height: 100 });
+    expect(nudgeCrop({ crop, oriented, dxPixels: 1, dyPixels: 0 })).toBe(crop);
   });
 
   // A picture layer's crop is sampled at fractional source pixels, so its nudge stays a plain

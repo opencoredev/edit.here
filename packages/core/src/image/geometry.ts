@@ -238,13 +238,15 @@ function nudgeSpan(
   if (pixels === 0) return [start, extent];
   const from = clamp(Math.round(start * size), 0, size - 1);
   const span = clamp(Math.round(extent * size), 1, size - from);
-  return [clamp(from + pixels, 0, size - span) / size, span / size];
+  const to = clamp(from + pixels, 0, size - span);
+  return to === from ? [start, extent] : [to / size, span / size];
 }
 
 /**
  * Moves the image crop by whole oriented-image pixels, keeping it inside the image. The moved
  * axis snaps to the pixel span `imageCropPixels` exports and moves that span as a unit, so every
- * press moves the export by exactly that many pixels and never resizes it.
+ * press moves the export by exactly that many pixels and never resizes it. A press blocked by the
+ * image edge returns `crop` itself.
  */
 export function nudgeCrop(args: {
   readonly crop: NormalizedRect;
@@ -255,6 +257,7 @@ export function nudgeCrop(args: {
   const { crop, oriented } = args;
   const [x, width] = nudgeSpan(crop.x, crop.width, args.dxPixels, oriented.width);
   const [y, height] = nudgeSpan(crop.y, crop.height, args.dyPixels, oriented.height);
+  if (x === crop.x && y === crop.y && width === crop.width && height === crop.height) return crop;
   return clampNormalizedRect({ x, y, width, height });
 }
 

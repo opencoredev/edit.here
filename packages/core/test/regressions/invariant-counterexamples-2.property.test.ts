@@ -92,7 +92,7 @@ describe("invariant counterexamples, second climb", () => {
     );
   });
 
-  it("CEX-GEO-03: a 1 px nudgeCrop with room to move shifts the pixel rect by exactly 1 px", () => {
+  it("CEX-GEO-03: a 1 px nudgeCrop shifts the pixel rect by exactly 1 px, or leaves a blocked crop alone", () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 2, max: 4000 }),
@@ -111,25 +111,26 @@ describe("invariant counterexamples, second climb", () => {
           const before = imageCropPixels(crop, oriented);
           const from = vertical ? before.y : before.x;
           const span = vertical ? before.height : before.width;
-          fc.pre(span / size >= MIN_RECT_SIZE && from + step >= 0 && from + step + span <= size);
-          const after = imageCropPixels(
-            nudgeCrop({
-              crop,
-              oriented,
-              dxPixels: vertical ? 0 : step,
-              dyPixels: vertical ? step : 0,
-            }),
+          fc.pre(span / size >= MIN_RECT_SIZE);
+          const nudged = nudgeCrop({
+            crop,
             oriented,
-          );
-          expect(after).toEqual(
-            vertical ? { ...before, y: before.y + step } : { ...before, x: before.x + step },
-          );
+            dxPixels: vertical ? 0 : step,
+            dyPixels: vertical ? step : 0,
+          });
+          const blocked = from + step < 0 || from + step + span > size;
+          const shifted = vertical
+            ? { ...before, y: before.y + step }
+            : { ...before, x: before.x + step };
+          expect(nudged === crop).toBe(blocked);
+          expect(imageCropPixels(nudged, oriented)).toEqual(blocked ? before : shifted);
         },
       ),
       {
         examples: [
           [7, 3, 6, 1, false],
           [100, 99, 101, -1, false],
+          [100, 99, 101, 1, false],
         ],
       },
     );
