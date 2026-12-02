@@ -4,13 +4,10 @@
  */
 import { filmstripTimestamps } from "@edit-here/core";
 import { CanvasSink, type InputVideoTrack } from "mediabunny";
+import type { FilmstripRequest } from "./filmstrip-protocol";
 
-export type FilmstripJob = {
+export type FilmstripJob = Omit<FilmstripRequest, "kind" | "id" | "file"> & {
   readonly track: InputVideoTrack;
-  readonly duration: number;
-  readonly count: number;
-  readonly tileWidth: number;
-  readonly tileHeight: number;
 };
 
 /**
