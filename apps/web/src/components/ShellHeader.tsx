@@ -203,7 +203,7 @@ export function ShellHeader({
         href="/"
         aria-label="edit.here home"
         className={[
-          "flex items-center gap-2 rounded-sm px-1 py-1 font-semibold tracking-tight text-ink outline-none focus-visible:outline-2 focus-visible:outline-brand",
+          "flex items-center gap-2 rounded-sm px-1 py-1 font-semibold tracking-tight text-ink focus-visible:outline-2 focus-visible:outline-brand",
           meta === null ? "" : "max-sm:hidden",
         ].join(" ")}
         onClick={(event) => {
