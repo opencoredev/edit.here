@@ -339,39 +339,28 @@ export function ShellHeader({
                     <Menu.Separator className="sm:hidden" />
                     {/* The main button's other action, so neither is ever more than a menu away. */}
                     {copyFirst ? (
-                      <>
-                        <Menu.Item disabled={exportDisabled} onClick={() => onExport()}>
-                          <Menu.ItemContent
-                            icon={<Icon icon={Download01Icon} className="size-4" />}
-                            shortcut={shortcutText("Mod+E", platform)}
-                          >
-                            {exportLabel}
-                          </Menu.ItemContent>
-                        </Menu.Item>
-                        {/* The narrowest phones have no room for the header's Copy button. */}
-                        <Menu.Item
-                          disabled={copyDisabled}
-                          onClick={onCopyFromMenu}
-                          className="min-[380px]:hidden"
-                        >
-                          <Menu.ItemContent
-                            icon={<Icon icon={Copy01Icon} className="size-4" />}
-                            shortcut={shortcutText("Mod+C", platform)}
-                          >
-                            {actions.copyLabel ?? "Copy"}
-                          </Menu.ItemContent>
-                        </Menu.Item>
-                      </>
-                    ) : (
-                      <Menu.Item disabled={copyDisabled} onClick={onCopy}>
+                      <Menu.Item disabled={exportDisabled} onClick={() => onExport()}>
                         <Menu.ItemContent
-                          icon={<Icon icon={Copy01Icon} className="size-4" />}
-                          shortcut={shortcutText("Mod+C", platform)}
+                          icon={<Icon icon={Download01Icon} className="size-4" />}
+                          shortcut={shortcutText("Mod+E", platform)}
                         >
-                          {actions.copyLabel ?? "Copy"}
+                          {exportLabel}
                         </Menu.ItemContent>
                       </Menu.Item>
-                    )}
+                    ) : null}
+                    {/* Under a Copy main button, only the narrowest phones (no room for it) list Copy. */}
+                    <Menu.Item
+                      disabled={copyDisabled}
+                      onClick={copyFirst ? onCopyFromMenu : onCopy}
+                      className={copyFirst ? "min-[380px]:hidden" : undefined}
+                    >
+                      <Menu.ItemContent
+                        icon={<Icon icon={Copy01Icon} className="size-4" />}
+                        shortcut={shortcutText("Mod+C", platform)}
+                      >
+                        {actions.copyLabel ?? "Copy"}
+                      </Menu.ItemContent>
+                    </Menu.Item>
                     <Menu.Item onClick={onOpenFile}>
                       <Menu.ItemContent icon={<Icon icon={FolderOpenIcon} className="size-4" />}>
                         Open another file
