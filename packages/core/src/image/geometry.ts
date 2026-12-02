@@ -286,20 +286,13 @@ export function cropFromCenter(value: {
 }): NormalizedRect {
   const width = Math.min(1, value.size.width);
   const height = Math.min(1, value.size.height);
-  const rect = {
-    x: value.center.x - width / 2,
-    y: value.center.y - height / 2,
-    width,
-    height,
-  };
   // Snap float dust so a full crop reads as exactly full.
-  const snapped = {
-    x: snap(rect.x),
-    y: snap(rect.y),
-    width: snap(rect.width),
-    height: snap(rect.height),
-  };
-  return clampNormalizedRect(snapped);
+  return clampNormalizedRect({
+    x: snap(value.center.x - width / 2),
+    y: snap(value.center.y - height / 2),
+    width: snap(width),
+    height: snap(height),
+  });
 }
 
 function snap(value: number): number {
