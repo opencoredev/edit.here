@@ -715,15 +715,17 @@ export function applyAnnotationStyle(
 ): ImageDocumentState {
   const style = { ...state.annotationStyle, ...patch };
   const selected = state.tool === "select" ? state.selectedAnnotationId : null;
+  const restyles = (a: ImageAnnotation): boolean =>
+    a.id === selected &&
+    isStrokeAnnotation(a) &&
+    ((patch.color !== undefined && patch.color !== a.color) ||
+      (patch.size !== undefined && patch.size !== a.size));
   return {
     ...state,
     annotationStyle: style,
-    annotations:
-      selected === null
-        ? state.annotations
-        : state.annotations.map((a) =>
-            a.id === selected && isStrokeAnnotation(a) ? { ...a, ...patch } : a,
-          ),
+    annotations: state.annotations.some(restyles)
+      ? state.annotations.map((a) => (restyles(a) ? { ...a, ...patch } : a))
+      : state.annotations,
   };
 }
 

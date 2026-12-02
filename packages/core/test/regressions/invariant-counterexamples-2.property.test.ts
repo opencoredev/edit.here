@@ -1,13 +1,19 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  applyAnnotationStyle,
+  commitImageState,
+  createHistory,
+  createInitialImageState,
   filmstripTimestamps,
   imageCropPixels,
   MIN_RECT_SIZE,
   nudgeCrop,
   resizeCrop,
   VIDEO_CROP_ASPECTS,
+  type AnnotationStyle,
   type CropHandle,
+  type ImageDocumentState,
   type NormalizedRect,
 } from "../../src/index";
 
@@ -112,6 +118,39 @@ describe("invariant counterexamples, second climb", () => {
         },
       ),
       { examples: [[7, 3, 3, 1, false]] },
+    );
+  });
+
+  it("CEX-ANN-02: a restyle makes an undo step exactly when it changes the selected drawing", () => {
+    const color = fc.constantFrom("#ff3b30", "#000000", "#ffffff");
+    const size = fc.constantFrom(0.002, 0.005, 0.01);
+    const patchArb: fc.Arbitrary<Partial<AnnotationStyle>> = fc.record(
+      { color, size },
+      { requiredKeys: [] },
+    );
+    fc.assert(
+      fc.property(color, size, patchArb, fc.boolean(), (penColor, penSize, patch, selected) => {
+        const state: ImageDocumentState = {
+          ...createInitialImageState(),
+          tool: "select",
+          annotations: [
+            { id: "a0", kind: "pen", color: penColor, size: penSize, points: [{ x: 0, y: 0 }] },
+          ],
+          selectedAnnotationId: selected ? "a0" : null,
+        };
+        const changes =
+          selected &&
+          ((patch.color !== undefined && patch.color !== penColor) ||
+            (patch.size !== undefined && patch.size !== penSize));
+        const next = commitImageState(createHistory(state), applyAnnotationStyle(state, patch));
+        expect(next.past).toHaveLength(changes ? 1 : 0);
+        expect(next.present.annotations[0]).toMatchObject(
+          selected
+            ? { color: penColor, size: penSize, ...patch }
+            : { color: penColor, size: penSize },
+        );
+      }),
+      { examples: [["#ff3b30", 0.005, {}, true]] },
     );
   });
 });

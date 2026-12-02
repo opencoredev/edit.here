@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyAnnotationStyle,
+  commitImageState,
+  createHistory,
+  createInitialImageState,
   createInitialVideoSegments,
   createInitialVideoState,
   createRedaction,
@@ -27,6 +31,7 @@ import {
   updateRedaction,
   viewRectToSource,
   type FileLike,
+  type ImageDocumentState,
   type ImageGeometry,
 } from "../src/index";
 
@@ -251,5 +256,31 @@ describe("invariant counterexamples, second climb", () => {
     expect(xs).toEqual([2, 3, 4]);
     const down = nudgeCrop({ crop, oriented, dxPixels: 0, dyPixels: 1 });
     expect(imageCropPixels(down, oriented)).toEqual({ ...imageCropPixels(crop, oriented), y: 3 });
+  });
+
+  // With a red pen selected, clicking the red swatch (or leaving the custom color input without
+  // picking) rebuilt the annotation list, so it made an undo step that changed nothing.
+  it("CEX-ANN-02: restyling a selected drawing with its own style makes no undo step", () => {
+    const state: ImageDocumentState = {
+      ...createInitialImageState(),
+      tool: "select",
+      annotations: [
+        { id: "a0", kind: "pen", color: "#ff3b30", size: 0.005, points: [{ x: 0, y: 0 }] },
+      ],
+      selectedAnnotationId: "a0",
+    };
+    for (const patch of [
+      {},
+      { color: "#ff3b30" },
+      { size: 0.005 },
+      { color: "#ff3b30", size: 0.005 },
+    ]) {
+      const next = applyAnnotationStyle(state, patch);
+      expect(next.annotations).toBe(state.annotations);
+      expect(commitImageState(createHistory(state), next).past).toHaveLength(0);
+    }
+    const recolored = applyAnnotationStyle(state, { color: "#000000" });
+    expect(recolored.annotations[0]).toMatchObject({ color: "#000000", size: 0.005 });
+    expect(commitImageState(createHistory(state), recolored).past).toHaveLength(1);
   });
 });
