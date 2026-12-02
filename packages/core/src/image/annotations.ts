@@ -485,15 +485,7 @@ export type HitContext = {
 };
 
 /** Bounds of an annotation in view space (0..1), including its stroke. */
-export function annotationBounds(
-  annotation: ImageAnnotation,
-  context: HitContext,
-): {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-} {
+export function annotationBounds(annotation: ImageAnnotation, context: HitContext): NormalizedRect {
   const { view } = context;
   const scale = viewScale({
     source: context.source,
