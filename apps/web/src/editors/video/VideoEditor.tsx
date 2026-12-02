@@ -810,7 +810,7 @@ function VideoWorkspace({
         latest.current.commands.closeTool();
         return;
       }
-      if (action === null || !action.startsWith("video.")) return;
+      if (action === null || action === "video.cropNudge" || !action.startsWith("video.")) return;
       const { commands: c, exporting: busy } = latest.current;
       event.preventDefault();
       const repeatable = action === "video.stepBack" || action === "video.stepForward";

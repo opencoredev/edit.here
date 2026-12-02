@@ -85,9 +85,14 @@ export const KEYBIND_CATALOG = {
   "video.shuttleBack": { scope: "video", keys: ["j"], label: "Shuttle backward" },
   "video.shuttlePause": { scope: "video", keys: ["k"], label: "Pause shuttle" },
   "video.shuttleForward": { scope: "video", keys: ["l"], label: "Shuttle forward" },
-  // A focused crop area takes the arrows instead: they move it, and Alt and arrows resize it.
-  "video.stepBack": { scope: "video", keys: ["ArrowLeft"], label: "Previous frame (or move crop)" },
-  "video.stepForward": { scope: "video", keys: ["ArrowRight"], label: "Next frame (or move crop)" },
+  "video.stepBack": { scope: "video", keys: ["ArrowLeft"], label: "Previous frame" },
+  "video.stepForward": { scope: "video", keys: ["ArrowRight"], label: "Next frame" },
+  // Only the focused crop area acts on these; the editor's own handler leaves them alone.
+  "video.cropNudge": {
+    scope: "video",
+    keys: ["ArrowUp", "ArrowDown", "Alt+ArrowLeft", "Alt+ArrowRight", "Alt+ArrowUp", "Alt+ArrowDown"],
+    label: "Focused crop: arrows move it (Shift: 10px), Alt and arrows resize",
+  },
 } as const satisfies Record<string, KeybindDefinition>;
 
 export type KeybindAction = keyof typeof KEYBIND_CATALOG;

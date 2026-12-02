@@ -102,23 +102,29 @@ export function CropOverlay({ rect, aspect, frame, onChange }: CropOverlayProps)
     onChange(current.latest, true);
   };
 
-  // Arrows move the crop by a frame pixel (Shift: 10); Alt and arrows resize it from the bottom-right corner.
+  // Arrows move the crop by a frame pixel (Shift: 10); Alt and arrows resize it from the right or
+  // bottom edge. A press the frame edge blocks changes nothing, so it adds no undo step.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const step = ARROW_STEPS[event.key];
     if (step === undefined || event.ctrlKey || event.metaKey || drag.current !== null) return;
     event.preventDefault();
     const pixels = event.shiftKey ? 10 : 1;
-    onChange(
-      resizeCrop({
-        rect,
-        handle: event.altKey ? "se" : "move",
-        dx: (step[0] * pixels) / frame.width,
-        dy: (step[1] * pixels) / frame.height,
-        aspect,
-        frame,
-      }),
-      true,
-    );
+    const next = resizeCrop({
+      rect,
+      handle: event.altKey ? (step[0] === 0 ? "s" : "e") : "move",
+      dx: (step[0] * pixels) / frame.width,
+      dy: (step[1] * pixels) / frame.height,
+      aspect,
+      frame,
+    });
+    if (
+      next.x === rect.x &&
+      next.y === rect.y &&
+      next.width === rect.width &&
+      next.height === rect.height
+    )
+      return;
+    onChange(next, true);
   };
 
   const box: CSSProperties = {
@@ -140,7 +146,7 @@ export function CropOverlay({ rect, aspect, frame, onChange }: CropOverlayProps)
         role="group"
         tabIndex={0}
         aria-label="Crop area. Arrow keys move it, Alt and arrows resize it."
-        className="absolute cursor-move shadow-[0_0_0_9999px_color-mix(in_srgb,var(--neutral-1)_70%,transparent),inset_0_0_0_1px_var(--neutral-10)] outline-none focus-visible:shadow-[0_0_0_9999px_color-mix(in_srgb,var(--neutral-1)_70%,transparent),inset_0_0_0_3px_var(--cte-accent),inset_0_0_0_5px_var(--neutral-1)]"
+        className="absolute cursor-move shadow-[0_0_0_9999px_color-mix(in_srgb,var(--neutral-1)_70%,transparent),inset_0_0_0_1px_var(--neutral-10)] outline-none focus-visible:shadow-[0_0_0_9999px_color-mix(in_srgb,var(--neutral-1)_70%,transparent),inset_0_0_0_3px_var(--cte-accent),inset_0_0_0_5px_var(--neutral-1)] forced-colors:focus-visible:outline-solid forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 forced-colors:focus-visible:outline-[Highlight]"
         style={box}
         onPointerDown={begin("move")}
         onKeyDown={onKeyDown}

@@ -380,7 +380,7 @@ export function AnnotationOverlay({
   // --- keyboard -------------------------------------------------------------------------------
   /** Enter adds the active tool's drawing in the middle of the image, or opens a text box there. */
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== "Enter" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     if (tool === "select" || textEdit !== null || gestureRef.current !== null) return;
     event.preventDefault();
     if (tool === "text") {
@@ -519,6 +519,7 @@ export function AnnotationOverlay({
       <div
         ref={captureRef}
         tabIndex={0}
+        data-draw-surface=""
         className="pointer-events-auto absolute touch-none focus-visible:outline-solid focus-visible:outline-[length:calc(2px/var(--stage-zoom,1))] focus-visible:outline-offset-[calc(2px/var(--stage-zoom,1))] focus-visible:outline-brand"
         style={{
           ...placePct(bounds),
@@ -673,7 +674,8 @@ function TextEditor({
           onDone(false);
         } else if (event.key === "Enter" && !event.shiftKey) {
           event.preventDefault();
-          onDone(true);
+          // A held Enter that opened this box from the canvas must not close it straight away.
+          if (!event.repeat) onDone(true);
         }
       }}
       className="pointer-events-auto absolute m-0 resize-none overflow-hidden border-0 bg-transparent p-0 outline-1 outline-offset-2 outline-brand outline-dashed"

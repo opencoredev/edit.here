@@ -499,7 +499,7 @@ export function Timeline(props: TimelineProps) {
           aria-label="Timeline"
           aria-valuemin={0}
           aria-valuemax={Number(duration.toFixed(3))}
-          className="absolute inset-0 cursor-ew-resize rounded-sm bg-n2 touch-none overflow-hidden select-none outline-none after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-sm focus-visible:after:shadow-[inset_0_0_0_2px_var(--cte-accent),inset_0_0_0_4px_var(--cte-text)]"
+          className="absolute inset-0 cursor-ew-resize rounded-sm bg-n2 touch-none overflow-hidden select-none outline-none after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-sm focus-visible:after:shadow-[inset_0_0_0_2px_var(--cte-accent),inset_0_0_0_4px_var(--cte-text)] forced-colors:focus-visible:outline-solid forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 forced-colors:focus-visible:outline-[Highlight]"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerEnd}

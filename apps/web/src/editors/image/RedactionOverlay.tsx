@@ -197,7 +197,7 @@ export function RedactionOverlay({
 
   /** Enter adds a box in the middle of the image, selected so the arrows move it. */
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== "Enter" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.target !== event.currentTarget || gestureRef.current !== null) return;
     event.preventDefault();
     const rect = viewRectToSource(KEYBOARD_DRAW_RECT, base);
@@ -219,6 +219,7 @@ export function RedactionOverlay({
     <div
       ref={surfaceRef}
       tabIndex={0}
+      data-draw-surface=""
       className="absolute inset-0 cursor-crosshair touch-none overflow-hidden select-none focus-visible:outline-solid focus-visible:outline-[length:calc(2px/var(--stage-zoom,1))] focus-visible:outline-offset-[calc(2px/var(--stage-zoom,1))] focus-visible:outline-brand"
       onPointerDown={onSurfaceDown}
       onPointerMove={onMove}
