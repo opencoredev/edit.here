@@ -27,20 +27,11 @@ type Drag = {
 };
 
 /** Handle anchors on the crop box: corners get square grips, edges get short bars. */
-const HANDLES: ReadonlyArray<{
-  handle: Exclude<CropHandle, "move">;
-  style: CSSProperties;
-  cursor: string;
-}> = [
-  { handle: "nw", style: { left: 0, top: 0 }, cursor: "nwse-resize" },
-  { handle: "ne", style: { left: "100%", top: 0 }, cursor: "nesw-resize" },
-  { handle: "sw", style: { left: 0, top: "100%" }, cursor: "nesw-resize" },
-  { handle: "se", style: { left: "100%", top: "100%" }, cursor: "nwse-resize" },
-  { handle: "n", style: { left: "50%", top: 0 }, cursor: "ns-resize" },
-  { handle: "s", style: { left: "50%", top: "100%" }, cursor: "ns-resize" },
-  { handle: "w", style: { left: 0, top: "50%" }, cursor: "ew-resize" },
-  { handle: "e", style: { left: "100%", top: "50%" }, cursor: "ew-resize" },
-];
+const HANDLES = ["nw", "ne", "sw", "se", "n", "s", "w", "e"] as const;
+
+/** Where a handle sits along one axis: at the `start` side, the `end` side, or the middle. */
+const anchor = (handle: string, start: string, end: string) =>
+  handle.includes(start) ? 0 : handle.includes(end) ? "100%" : "50%";
 
 const HANDLE_LABELS: Readonly<Record<Exclude<CropHandle, "move">, string>> = {
   nw: "top-left corner",
@@ -126,16 +117,23 @@ export function CropOverlay({ rect, aspect, frame, onChange }: CropOverlayProps)
         <div className="pointer-events-none absolute inset-y-0 left-2/3 w-px bg-n10/35" />
         <div className="pointer-events-none absolute inset-x-0 top-1/3 h-px bg-n10/35" />
         <div className="pointer-events-none absolute inset-x-0 top-2/3 h-px bg-n10/35" />
-        {HANDLES.map(({ handle, style, cursor }) => {
+        {HANDLES.map((handle) => {
           const corner = handle.length === 2;
           const vertical = handle === "n" || handle === "s";
+          const cursor = corner
+            ? handle === "nw" || handle === "se"
+              ? "nwse-resize"
+              : "nesw-resize"
+            : vertical
+              ? "ns-resize"
+              : "ew-resize";
           return (
             <div
               key={handle}
               aria-label={`Resize from ${HANDLE_LABELS[handle]}`}
               // 32px touch target around a smaller visible grip.
               className="absolute z-10 flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
-              style={{ ...style, cursor }}
+              style={{ left: anchor(handle, "w", "e"), top: anchor(handle, "n", "s"), cursor }}
               onPointerDown={begin(handle)}
             >
               <div
