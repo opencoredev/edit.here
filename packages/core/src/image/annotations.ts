@@ -916,15 +916,16 @@ export function sameAnnotationControls(a: ImageDocumentState, b: ImageDocumentSt
   if (a === b) return true;
   for (const same of SAME_FIELDS) if (!same(a, b)) return false;
   if (a.annotations.length !== b.annotations.length) return false;
+  const id = a.selectedAnnotationId;
+  let selected = -1;
   for (let index = 0; index < a.annotations.length; index += 1) {
     const x = a.annotations[index];
     const y = b.annotations[index];
-    if (x === undefined || y === undefined || x.id !== y.id || x.kind !== y.kind) return false;
+    if (x === undefined || y === undefined) return false;
+    if (x !== y && (x.id !== y.id || x.kind !== y.kind)) return false;
+    if (selected < 0 && x.id === id) selected = index;
   }
-  const id = a.selectedAnnotationId;
   if (id === null) return true;
-  const x = a.annotations.find((annotation) => annotation.id === id);
-  const y = b.annotations.find((annotation) => annotation.id === id);
-  if (x === undefined || y === undefined) return x === y;
-  return sameSelectionControls(x, y);
+  if (selected < 0) return true;
+  return sameSelectionControls(a.annotations[selected]!, b.annotations[selected]!);
 }
