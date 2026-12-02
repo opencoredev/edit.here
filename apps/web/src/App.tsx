@@ -639,20 +639,15 @@ export function App() {
       openFiles(Array.from(event.dataTransfer?.files ?? []));
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("paste", onPaste);
-    window.addEventListener("dragenter", onDragEnter);
-    window.addEventListener("dragover", onDragOver);
-    window.addEventListener("dragleave", onDragLeave);
-    window.addEventListener("drop", onDrop);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("paste", onPaste);
-      window.removeEventListener("dragenter", onDragEnter);
-      window.removeEventListener("dragover", onDragOver);
-      window.removeEventListener("dragleave", onDragLeave);
-      window.removeEventListener("drop", onDrop);
-    };
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener("keydown", onKeyDown, { signal });
+    window.addEventListener("paste", onPaste, { signal });
+    window.addEventListener("dragenter", onDragEnter, { signal });
+    window.addEventListener("dragover", onDragOver, { signal });
+    window.addEventListener("dragleave", onDragLeave, { signal });
+    window.addEventListener("drop", onDrop, { signal });
+    return () => listeners.abort();
   }, [openFiles, send]);
 
   const meta: LoadedMediaMeta | null = session;
