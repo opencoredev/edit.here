@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import type { Plugin as PostcssPlugin } from "postcss";
 import { defineConfig, type Plugin } from "vite";
 import { publicFiles, serviceWorkerSource, vercelRedirects } from "./offline-sw";
 
@@ -47,6 +48,85 @@ function offlineServiceWorker(): Plugin {
   };
 }
 
+/** The `ui-*` classes an element needs to match: those outside attribute selectors and `:not()`-style arguments. */
+function requiredUiClasses(selector: string): string[] {
+  let rest = selector.replace(/\[[^\]]*\]/g, "");
+  for (let previous = ""; previous !== rest;) {
+    previous = rest;
+    rest = rest.replace(/:[\w-]+\([^()]*\)/g, "");
+  }
+  return [...rest.matchAll(/\.(ui-[\w-]+)/g)].map((match) => match[1] ?? "");
+}
+
+/** Every `ui-*` token the app's own sources and page write, which is where Graphical's class names live. */
+function sourceUiTokens(appDir: string): Set<string> {
+  const tokens = new Set<string>();
+  const add = (text: string) => {
+    for (const token of text.match(/ui-[\w-]+/g) ?? []) tokens.add(token);
+  };
+  add(readFileSync(path.join(appDir, "index.html"), "utf8"));
+  const srcDir = path.join(appDir, "src");
+  for (const name of readdirSync(srcDir, { recursive: true, encoding: "utf8" })) {
+    if (/\.tsx?$/.test(name)) add(readFileSync(path.join(srcDir, name), "utf8"));
+  }
+  return tokens;
+}
+
+/**
+ * Graphical's styles.css styles every component in its catalog. In builds, a PostCSS pass drops
+ * each selector that needs a `ui-*` class the app's sources and page never write, so it could never
+ * match. It runs while Vite compiles the CSS, before any file is hashed, so the stylesheet's name
+ * and every chunk that preloads it stay in step. Classes inside `:not()`, `:is()`, `:where()` or
+ * `:has()` don't count, so those selectors stay. The build fails if an emitted chunk or page still
+ * contains a class whose rules were dropped.
+ */
+function dropUnmatchableGraphicalRules(): Plugin {
+  const dropped = new Set<string>();
+  return {
+    name: "edit-here-unmatchable-graphical-css",
+    apply: "build",
+    config() {
+      const used = sourceUiTokens(import.meta.dirname);
+      const prune: PostcssPlugin = {
+        postcssPlugin: "edit-here-unmatchable-graphical-css",
+        OnceExit(root) {
+          root.walkRules((rule) => {
+            const kept = rule.selectors.filter((selector) => {
+              const missing = requiredUiClasses(selector).filter((name) => !used.has(name));
+              for (const name of missing) dropped.add(name);
+              return missing.length === 0;
+            });
+            if (kept.length === 0) rule.remove();
+            else if (kept.length < rule.selectors.length) rule.selectors = kept;
+          });
+          for (let emptied = true; emptied;) {
+            emptied = false;
+            root.walkAtRules((atRule) => {
+              if (atRule.nodes?.length !== 0) return;
+              atRule.remove();
+              emptied = true;
+            });
+          }
+        },
+      };
+      return { css: { postcss: { plugins: [prune] } } };
+    },
+    generateBundle(_options, bundle) {
+      for (const output of Object.values(bundle)) {
+        const text =
+          output.type === "chunk"
+            ? output.code
+            : output.fileName.endsWith(".html") && typeof output.source === "string"
+              ? output.source
+              : "";
+        const missed = text.match(/ui-[\w-]+/g)?.find((token) => dropped.has(token));
+        if (missed !== undefined)
+          this.error(`${output.fileName} uses ${missed}, whose CSS was dropped: write it in src`);
+      }
+    },
+  };
+}
+
 /**
  * `motion/react` is a re-export of framer-motion, except that it binds `motion` and `m` to local
  * constants (`const motion = fm.motion`). Editors import `motion`, so that wrapper keeps the full
@@ -63,7 +143,7 @@ const framerMotionEntry = path.join(
 );
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), offlineServiceWorker()],
+  plugins: [react(), tailwindcss(), offlineServiceWorker(), dropUnmatchableGraphicalRules()],
   resolve: {
     alias: [{ find: /^motion\/react$/, replacement: framerMotionEntry }],
   },
@@ -79,7 +159,13 @@ export default defineConfig({
         // The vendored Graphical library builds every component family at module top level
         // (components/graphical/components/library/{primitives,consumer}.tsx). These helpers
         // only wrap their arguments, so families nothing renders (and their Base UI code) drop.
-        manualPureFunctions: ["themeFamily", "themeStatics", "themePart", "themeContainer"],
+        manualPureFunctions: [
+          "themeFamily",
+          "themeStatics",
+          "themePart",
+          "themeContainer",
+          "themeGlyph",
+        ],
         // Its modules only define components (styles come from app.css), so a module whose
         // exports nothing uses is skipped even when it has top-level calls like createContext.
         moduleSideEffects: (id) => (id.includes("/src/components/graphical/") ? false : undefined),

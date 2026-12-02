@@ -44,7 +44,10 @@ export const FILE_INPUT_ACCEPT = [
 const REFUSED_MIME_TYPE = "image/svg+xml";
 
 function mimeEssence(mimeType: string): string {
-  return mimeType.toLowerCase().split(";")[0]?.trim() ?? "";
+  if (mimeType === "") return "";
+  const lower = mimeType.toLowerCase();
+  const semicolon = lower.indexOf(";");
+  return (semicolon < 0 ? lower : lower.slice(0, semicolon)).trim();
 }
 
 function kindFromMimeType(type: string): MediaKind | null {

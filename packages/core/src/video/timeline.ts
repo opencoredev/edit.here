@@ -56,13 +56,14 @@ export function getKeptRanges(segments: readonly VideoSegment[]): readonly KeptR
 export function getExportRanges(
   state: Pick<VideoDocumentState, "segments" | "speed" | "volume" | "muted">,
 ): readonly ExportRange[] {
-  const ranges: ExportRange[] = [];
+  // Built here and handed out frozen at the end, so extending the last range in place is safe.
+  const ranges: { -readonly [K in keyof ExportRange]: ExportRange[K] }[] = [];
   for (const segment of state.segments) {
     if (segment.deleted || segment.end - segment.start <= EPSILON) continue;
     const speed = effectiveSegmentSpeed(segment, state);
     const volume = effectiveSegmentVolume(segment, state);
     const muted = effectiveSegmentMuted(segment, state);
-    const last = ranges.at(-1);
+    const last = ranges[ranges.length - 1];
     if (
       last !== undefined &&
       segment.start - last.end <= EPSILON &&
@@ -70,11 +71,14 @@ export function getExportRanges(
       last.volume === volume &&
       last.muted === muted
     ) {
-      ranges[ranges.length - 1] = { ...last, end: segment.end };
+      last.end = segment.end;
     } else {
       ranges.push({ start: segment.start, end: segment.end, speed, volume, muted });
     }
   }
+  for (const range of ranges) Object.freeze(range);
+  Object.freeze(ranges);
+  exportRangeLists.add(ranges);
   return ranges;
 }
 
@@ -93,20 +97,78 @@ export function getRangesOutputDuration(ranges: readonly (KeptRange | ExportRang
   return ranges.reduce((total, r) => total + (r.end - r.start) / rangeSpeed(r), 0);
 }
 
+/**
+ * For a long range list: `limits[i]` is the source time range `i` ends the scan at (its start or
+ * end, less EPSILON, whichever is later) and `offsets[i]` the output seconds before it, summed in
+ * the same order as the scan so every value is bit-identical. Null when the limits ever decrease,
+ * because then the first range that stops the scan cannot be found by bisection, and for a list
+ * that could still change: only lists getExportRanges built (frozen, plain data) are indexed, so
+ * a cached index can never go stale.
+ */
+type RangeIndex = { readonly limits: Float64Array; readonly offsets: Float64Array } | null;
+
+const INDEX_MIN_RANGES = 16;
+const rangeIndexes = new WeakMap<readonly (KeptRange | ExportRange)[], RangeIndex>();
+const exportRangeLists = new WeakSet<object>();
+
+function rangeIndex(ranges: readonly (KeptRange | ExportRange)[]): RangeIndex {
+  if (!exportRangeLists.has(ranges)) return null;
+  const cached = rangeIndexes.get(ranges);
+  if (cached !== undefined) return cached;
+  const limits = new Float64Array(ranges.length);
+  const offsets = new Float64Array(ranges.length + 1);
+  let index: RangeIndex = { limits, offsets };
+  let offset = 0;
+  let previous = -Infinity;
+  for (let i = 0; i < ranges.length; i += 1) {
+    const range = ranges[i]!;
+    const limit = Math.max(range.start, range.end) - EPSILON;
+    if (!(limit >= previous)) {
+      index = null;
+      break;
+    }
+    previous = limit;
+    limits[i] = limit;
+    offsets[i] = offset;
+    offset += (range.end - range.start) / rangeSpeed(range);
+  }
+  if (index !== null) offsets[ranges.length] = offset;
+  rangeIndexes.set(ranges, index);
+  return index;
+}
+
 /** Output time for a source time, or null when the source time is cut. */
 export function sourceToOutputTime(
   ranges: readonly (KeptRange | ExportRange)[],
   time: number,
 ): number | null {
-  let offset = 0;
-  for (const range of ranges) {
-    const speed = rangeSpeed(range);
-    if (time < range.start - EPSILON) return null;
-    if (time < range.end - EPSILON) return offset + Math.max(0, time - range.start) / speed;
-    offset += (range.end - range.start) / speed;
+  const index = ranges.length >= INDEX_MIN_RANGES ? rangeIndex(ranges) : null;
+  if (index === null) {
+    let offset = 0;
+    for (const range of ranges) {
+      const speed = rangeSpeed(range);
+      if (time < range.start - EPSILON) return null;
+      if (time < range.end - EPSILON) return offset + Math.max(0, time - range.start) / speed;
+      offset += (range.end - range.start) / speed;
+    }
+    const last = ranges.at(-1);
+    return last !== undefined && Math.abs(time - last.end) <= EPSILON ? offset : null;
   }
-  const last = ranges.at(-1);
-  return last !== undefined && Math.abs(time - last.end) <= EPSILON ? offset : null;
+  const { limits, offsets } = index;
+  let low = 0;
+  let high = ranges.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (time < limits[mid]!) high = mid;
+    else low = mid + 1;
+  }
+  const range = ranges[low];
+  if (range === undefined) {
+    const last = ranges.at(-1);
+    return last !== undefined && Math.abs(time - last.end) <= EPSILON ? offsets[low]! : null;
+  }
+  if (time < range.start - EPSILON) return null;
+  return offsets[low]! + Math.max(0, time - range.start) / rangeSpeed(range);
 }
 
 /** Source time for an output time, clamped to the kept timeline. Null when nothing is kept. */

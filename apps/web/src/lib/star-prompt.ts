@@ -1,5 +1,3 @@
-import { Option, Schema } from "effect";
-
 /**
  * Asks returning visitors to star the repo. `localStorage` keeps the visit count and whether the
  * prompt was answered; a `sessionStorage` marker makes every reload in one tab count as a single
@@ -12,12 +10,7 @@ export const STAR_PROMPT_KEY = "edit-here:star-prompt";
 /** `sessionStorage` key marking that this tab's visit is already counted. */
 export const VISIT_COUNTED_KEY = "edit-here:visit-counted";
 
-const VisitStateSchema = Schema.Struct({
-  visits: Schema.Finite,
-  dismissed: Schema.Boolean,
-});
-
-export type VisitState = typeof VisitStateSchema.Type;
+export type VisitState = { readonly visits: number; readonly dismissed: boolean };
 
 const EMPTY_STATE: VisitState = { visits: 0, dismissed: false };
 
@@ -34,7 +27,17 @@ function browserStores(): StarPromptStores {
   return { local: window.localStorage, session: window.sessionStorage };
 }
 
-const decodeVisitState = Schema.decodeUnknownOption(VisitStateSchema);
+/** The stored state as a fresh copy, or null when it is not one (matches the old Schema decode). */
+export function decodeVisitState(input: unknown): VisitState | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
+  const { visits, dismissed } = input as {
+    readonly visits?: unknown;
+    readonly dismissed?: unknown;
+  };
+  return typeof visits === "number" && Number.isFinite(visits) && typeof dismissed === "boolean"
+    ? { visits, dismissed }
+    : null;
+}
 
 /** Reads the stored state; anything missing, malformed or out of range starts over. */
 export function parseVisitState(raw: string | null): VisitState {
@@ -46,8 +49,8 @@ export function parseVisitState(raw: string | null): VisitState {
     return EMPTY_STATE;
   }
   const decoded = decodeVisitState(json);
-  if (Option.isNone(decoded)) return EMPTY_STATE;
-  const { visits, dismissed } = decoded.value;
+  if (decoded === null) return EMPTY_STATE;
+  const { visits, dismissed } = decoded;
   return { visits: Math.max(0, Math.floor(visits)), dismissed };
 }
 

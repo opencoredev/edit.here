@@ -139,37 +139,77 @@ export function parseKeyCombo(combo: KeyCombo): ParsedCombo {
 
 const isLetter = (key: string): boolean => key.length === 1 && /[a-z]/i.test(key);
 
+/** A parsed combo with the facts matching needs, worked out once. */
+type MatchCombo = ParsedCombo & {
+  readonly letter: boolean;
+  /** The key lowercased for letters; the key itself otherwise. */
+  readonly matchKey: string;
+  /** Whether Shift must match: letters and named keys, and Space. */
+  readonly checksShift: boolean;
+};
+
+function toMatchCombo(parsed: ParsedCombo): MatchCombo {
+  const single = parsed.key.length === 1;
+  const letter = single && isLetter(parsed.key);
+  return {
+    ...parsed,
+    letter,
+    matchKey: letter ? parsed.key.toLowerCase() : parsed.key,
+    checksShift: letter || !single || parsed.key === " ",
+  };
+}
+
+function matchComboMatches(combo: MatchCombo, input: KeyInput, lowerKey: string): boolean {
+  if (combo.mod !== (input.metaKey || input.ctrlKey)) return false;
+  if (combo.alt !== input.altKey) return false;
+  if ((combo.letter ? lowerKey : input.key) !== combo.matchKey) return false;
+  return !combo.checksShift || combo.shift === input.shiftKey;
+}
+
 /**
  * Shift is checked for letters and named keys. For punctuation such as `?`, `[` and `]` the
  * produced character already reflects Shift and the keyboard layout, so Shift is ignored.
  */
 export function comboMatches(combo: KeyCombo, input: KeyInput): boolean {
-  const parsed = parseKeyCombo(combo);
-  const mod = input.metaKey || input.ctrlKey;
-  if (parsed.mod !== mod) return false;
-  if (parsed.alt !== input.altKey) return false;
-  const single = parsed.key.length === 1;
-  if (single && isLetter(parsed.key)) {
-    if (input.key.toLowerCase() !== parsed.key.toLowerCase()) return false;
-    return parsed.shift === input.shiftKey;
-  }
-  if (input.key !== parsed.key) return false;
-  if (single && parsed.key !== " ") return true;
-  return parsed.shift === input.shiftKey;
+  return matchComboMatches(toMatchCombo(parseKeyCombo(combo)), input, input.key.toLowerCase());
 }
+
+/** Each scope's entries with their combos parsed once, in catalog order. */
+const PARSED_BY_SCOPE: ReadonlyMap<
+  KeybindScope,
+  readonly { readonly action: KeybindAction; readonly combos: readonly MatchCombo[] }[]
+> = new Map(
+  (["global", "image", "video"] as const).map((scope) => [
+    scope,
+    keybindsForScope(scope).map((entry) => ({
+      action: entry.action,
+      combos: entry.keys.map((combo) => toMatchCombo(parseKeyCombo(combo))),
+    })),
+  ]),
+);
 
 /**
  * Resolves a key press to an action. The media scope wins over global bindings so editor
  * keys stay predictable; returns null when nothing matches.
  */
 export function matchKeybind(input: KeyInput, scope: KeybindScope | null): KeybindAction | null {
-  const scopes: readonly KeybindScope[] =
-    scope === null || scope === "global" ? ["global"] : [scope, "global"];
-  for (const s of scopes) {
-    const hit = KEYBIND_ENTRIES.find(
-      (entry) => entry.scope === s && entry.keys.some((combo) => comboMatches(combo, input)),
-    );
-    if (hit !== undefined) return hit.action;
+  const lowerKey = input.key.toLowerCase();
+  if (scope !== null && scope !== "global") {
+    const action = matchInScope(scope, input, lowerKey);
+    if (action !== null) return action;
+  }
+  return matchInScope("global", input, lowerKey);
+}
+
+function matchInScope(
+  scope: KeybindScope,
+  input: KeyInput,
+  lowerKey: string,
+): KeybindAction | null {
+  for (const entry of PARSED_BY_SCOPE.get(scope) ?? []) {
+    for (const combo of entry.combos) {
+      if (matchComboMatches(combo, input, lowerKey)) return entry.action;
+    }
   }
   return null;
 }

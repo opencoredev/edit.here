@@ -81,6 +81,7 @@ import {
   Stamp,
   Trash2,
   UsersRound,
+  type LucideIcon,
 } from 'lucide-react';
 import type { ThemeDefinition } from "../../lib/theme-model";
 import {
@@ -184,13 +185,14 @@ const controls = {
   shieldCheck: ShieldCheck,
   trendingUp: TrendingUp,
 };
-const allIcons = { ...lucide, ...controls };
+// Pure annotations let these maps drop when only control glyphs render.
+const allIcons = /* @__PURE__ */ Object.assign({}, lucide, controls);
 export type ThemeIconName =
   | keyof typeof allIcons
   | CatalogIconName
   | `hugeicons:${string}`;
-export const THEME_ICON_NAMES = Object.keys(lucide) as ThemeIconName[];
-export const CONTROL_ICON_NAMES = Object.keys(
+export const THEME_ICON_NAMES = /* @__PURE__ */ Object.keys(lucide) as ThemeIconName[];
+export const CONTROL_ICON_NAMES = /* @__PURE__ */ Object.keys(
   controls,
 ) as (keyof typeof controls)[];
 
@@ -306,17 +308,7 @@ export function useHasIconArtwork() {
   return useContext(IconArtworkContext) !== null;
 }
 
-/** Decorative artwork; the containing control owns its accessible name. */
-export function ThemedIcon({
-  name: authoredName,
-  family: explicitFamily,
-  centralStyle,
-  variant,
-  weight,
-  semantic = false,
-  style,
-  ...props
-}: SVGProps<SVGSVGElement> & {
+type ThemedIconProps = SVGProps<SVGSVGElement> & {
   name: ThemeIconName;
   family?: ThemeDefinition['iconFamily'] | undefined;
   centralStyle?: 'filled' | 'outlined' | undefined;
@@ -324,7 +316,47 @@ export function ThemedIcon({
   weight?: number | undefined;
   /** Fixed control meaning; editor icon replacement applies only to decorative icons. */
   semantic?: boolean | undefined;
-}) {
+};
+
+/** The Lucide components and semantic names an icon can draw from. */
+export type IconArtworkSet = {
+  icons: Readonly<Partial<Record<string, LucideIcon>>>;
+  semantics: Readonly<
+    Partial<Record<string, { readonly lucide: string; readonly phosphor: string }>>
+  >;
+};
+
+const ALL_ARTWORK: IconArtworkSet = { icons: allIcons, semantics: ICON_SEMANTICS };
+
+/** Decorative artwork; the containing control owns its accessible name. */
+export function ThemedIcon(props: ThemedIconProps) {
+  return useThemedIcon(ALL_ARTWORK, props);
+}
+
+/**
+ * A fixed control glyph. It carries only its own artwork, so the icons and
+ * semantic vocabulary no rendered glyph names drop out of the bundle.
+ */
+export function ThemedGlyph({
+  iconSet,
+  ...props
+}: ThemedIconProps & { iconSet: IconArtworkSet }) {
+  return useThemedIcon(iconSet, props);
+}
+
+function useThemedIcon(
+  iconSet: IconArtworkSet,
+  {
+    name: authoredName,
+    family: explicitFamily,
+    centralStyle,
+    variant,
+    weight,
+    semantic = false,
+    style,
+    ...props
+  }: ThemedIconProps,
+) {
   const inherited = useContext(IconThemeContext);
   const renderer = useThemeIconRenderer();
   const HostIcon = useContext(HostIconContext);
@@ -412,11 +444,10 @@ export function ThemedIcon({
     variant: resolvedStyle,
   });
   if (artwork !== undefined) return artwork;
-  const semanticName = name as keyof typeof allIcons;
   if (family === 'Phosphor') {
     return (
       <CatalogIcon
-        name={`phosphor:${ICON_SEMANTICS[semanticName].phosphor}`}
+        name={`phosphor:${iconSet.semantics[name]!.phosphor}`}
         variant={resolvedStyle}
         weight={weight ?? inherited.weight}
         {...props}
@@ -425,15 +456,15 @@ export function ThemedIcon({
       />
     );
   }
-  const Icon = allIcons[semanticName];
+  const Icon = iconSet.icons[name];
   // Preview vocabulary beyond the named set draws from the free catalog.
   // An app's own glyph can reach the picker as its current value, unmapped.
-  if (!Icon && !Object.hasOwn(ICON_SEMANTICS, name))
+  if (!Icon && !Object.hasOwn(iconSet.semantics, name))
     return <svg width={24} height={24} {...props} {...identity} style={iconStyle} />;
   if (!Icon) {
     return (
       <CatalogIcon
-        name={`lucide:${ICON_SEMANTICS[semanticName].lucide}`}
+        name={`lucide:${iconSet.semantics[name]!.lucide}`}
         variant="outlined"
         weight={weight ?? inherited.weight}
         {...props}

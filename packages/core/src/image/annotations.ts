@@ -185,9 +185,17 @@ export function sourcePointToView(
   point: NormalizedPoint,
   geometry: ImageGeometry,
 ): NormalizedPoint {
-  const oriented = orientPoint(point, geometry);
+  // orientPoint's arithmetic on plain numbers, without an object per step: this runs for every
+  // point of every drawing on each pointer move.
+  let x = geometry.flipX ? 1 - point.x : point.x;
+  let y = point.y;
+  for (let turned = 0; turned < geometry.rotation; turned += 90) {
+    const turnedX = 1 - y;
+    y = x;
+    x = turnedX;
+  }
   const { crop } = geometry;
-  return { x: (oriented.x - crop.x) / crop.width, y: (oriented.y - crop.y) / crop.height };
+  return { x: (x - crop.x) / crop.width, y: (y - crop.y) / crop.height };
 }
 
 /** View space → source space. */
@@ -404,13 +412,63 @@ export function textAnchorFromTopLeft(
 
 type PixelPoint = { readonly x: number; readonly y: number };
 
-function distanceToSegment(p: PixelPoint, a: PixelPoint, b: PixelPoint): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
+function distanceToSegmentXY(
+  p: PixelPoint,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
   const lengthSquared = dx * dx + dy * dy;
   const t =
-    lengthSquared === 0 ? 0 : clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared, 0, 1);
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+    lengthSquared === 0 ? 0 : clamp(((p.x - ax) * dx + (p.y - ay) * dy) / lengthSquared, 0, 1);
+  return Math.hypot(p.x - (ax + t * dx), p.y - (ay + t * dy));
+}
+
+function distanceToSegment(p: PixelPoint, a: PixelPoint, b: PixelPoint): number {
+  return distanceToSegmentXY(p, a.x, a.y, b.x, b.y);
+}
+
+/**
+ * `distanceToPolyline(p, points.map((q) => toPx(sourcePointToView(q, geometry))))` with the same
+ * arithmetic on plain numbers, so a pen stroke's points cost no object each.
+ */
+function distanceToSourcePolyline(
+  p: PixelPoint,
+  points: readonly NormalizedPoint[],
+  geometry: ImageGeometry,
+  view: ImageSize,
+): number {
+  if (points[0] === undefined) return Number.POSITIVE_INFINITY;
+  const { crop } = geometry;
+  let best = Number.POSITIVE_INFINITY;
+  let ax = 0;
+  let ay = 0;
+  let previous = false;
+  for (let i = 0; i < points.length; i += 1) {
+    const point = points[i];
+    if (point === undefined) {
+      previous = false;
+      continue;
+    }
+    let x = geometry.flipX ? 1 - point.x : point.x;
+    let y = point.y;
+    for (let turned = 0; turned < geometry.rotation; turned += 90) {
+      const turnedX = 1 - y;
+      y = x;
+      x = turnedX;
+    }
+    const bx = ((x - crop.x) / crop.width) * view.width;
+    const by = ((y - crop.y) / crop.height) * view.height;
+    if (points.length === 1) return Math.hypot(p.x - bx, p.y - by);
+    if (previous) best = Math.min(best, distanceToSegmentXY(p, ax, ay, bx, by));
+    ax = bx;
+    ay = by;
+    previous = true;
+  }
+  return best;
 }
 
 function distanceToPolyline(p: PixelPoint, points: readonly PixelPoint[]): number {
@@ -518,17 +576,21 @@ export function hitsAnnotation(args: {
   });
   const reach = strokeWidthOf(annotation, context.source, scale) / 2 + tolerance;
   const p = toPx(point);
-  const shown = annotationToView(annotation, context.geometry);
-  switch (shown.kind) {
+  // Each case maps only the geometry it measures to view pixels, the same way annotationToView
+  // would, without copying the annotation first.
+  const { geometry } = context;
+  const viewPx = (q: NormalizedPoint): PixelPoint => toPx(sourcePointToView(q, geometry));
+  switch (annotation.kind) {
     case "pen":
     case "highlighter":
-      return distanceToPolyline(p, shown.points.map(toPx)) <= reach;
+      return distanceToSourcePolyline(p, annotation.points, geometry, view) <= reach;
     case "arrow":
       return (
-        distanceToPolyline(p, [toPx(shown.from), toPx(shown.to)]) <= Math.max(reach, tolerance * 2)
+        distanceToPolyline(p, [viewPx(annotation.from), viewPx(annotation.to)]) <=
+        Math.max(reach, tolerance * 2)
       );
     case "rectangle": {
-      const { x, y, width, height } = shown.rect;
+      const { x, y, width, height } = sourceRectToView(annotation.rect, geometry);
       const corners = [
         { x, y },
         { x: x + width, y },
@@ -551,7 +613,7 @@ export function hitsAnnotation(args: {
       );
     }
     default: {
-      const _exhaustive: never = shown;
+      const _exhaustive: never = annotation;
       return _exhaustive;
     }
   }
@@ -832,8 +894,11 @@ export function annotationChangeRegion(args: {
   }
   if (rect === null) return { kind: "none" };
   if (args.redacted) {
-    for (const annotation of after.slice(above)) {
-      if (isImageLayer(annotation)) rect = unionPixelRects(rect, footprint(annotation)) ?? rect;
+    for (let index = above; index < after.length; index += 1) {
+      const annotation = after[index];
+      if (annotation !== undefined && isImageLayer(annotation)) {
+        rect = unionPixelRects(rect, footprint(annotation)) ?? rect;
+      }
     }
   }
   return { kind: "region", rect };
@@ -879,17 +944,18 @@ function sameSelectionControls(a: ImageAnnotation, b: ImageAnnotation): boolean 
  */
 export function sameAnnotationControls(a: ImageDocumentState, b: ImageDocumentState): boolean {
   if (a === b) return true;
-  if (!SAME_FIELDS.every((same) => same(a, b))) return false;
+  for (const same of SAME_FIELDS) if (!same(a, b)) return false;
   if (a.annotations.length !== b.annotations.length) return false;
+  const id = a.selectedAnnotationId;
+  let selected = -1;
   for (let index = 0; index < a.annotations.length; index += 1) {
     const x = a.annotations[index];
     const y = b.annotations[index];
-    if (x === undefined || y === undefined || x.id !== y.id || x.kind !== y.kind) return false;
+    if (x === undefined || y === undefined) return false;
+    if (x !== y && (x.id !== y.id || x.kind !== y.kind)) return false;
+    if (selected < 0 && x.id === id) selected = index;
   }
-  const id = a.selectedAnnotationId;
   if (id === null) return true;
-  const x = a.annotations.find((annotation) => annotation.id === id);
-  const y = b.annotations.find((annotation) => annotation.id === id);
-  if (x === undefined || y === undefined) return x === y;
-  return sameSelectionControls(x, y);
+  if (selected < 0) return true;
+  return sameSelectionControls(a.annotations[selected]!, b.annotations[selected]!);
 }
