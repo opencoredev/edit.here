@@ -83,7 +83,7 @@ export const editorMachine = setup({
     events: {
       "file.open": types<{ id: string; file: FileLike }>(),
       "session.close": types<{}>(),
-      "session.fail": types<{ message: string }>(),
+      "session.fail": types<{ id: string; message: string }>(),
       "export.start": types<{ label?: string }>(),
       "export.done": types<{ message: string }>(),
       /** `action` puts a way out on the error toast, such as exporting in another format. */
@@ -181,6 +181,19 @@ export const editorMachine = setup({
           reenter: true,
           context: { ...context, pending: { id: event.id, file: event.file } },
         }),
+        // The open file failed while another one is being read: drop it, keep reading the other.
+        "session.fail": ({ context, event }) => {
+          if (context.session?.id !== event.id) return;
+          return {
+            context: {
+              ...context,
+              session: null,
+              keybindsOpen: false,
+              error: event.message,
+              toast: plainToast(context.toast),
+            },
+          };
+        },
       },
     },
     editing: {
@@ -199,16 +212,19 @@ export const editorMachine = setup({
           },
         }),
         // The editor could not load the file: back to Home, which shows why.
-        "session.fail": ({ context, event }) => ({
-          target: "error",
-          context: {
-            ...context,
-            session: null,
-            keybindsOpen: false,
-            error: event.message,
-            toast: plainToast(context.toast),
-          },
-        }),
+        "session.fail": ({ context, event }) => {
+          if (context.session?.id !== event.id) return;
+          return {
+            target: "error",
+            context: {
+              ...context,
+              session: null,
+              keybindsOpen: false,
+              error: event.message,
+              toast: plainToast(context.toast),
+            },
+          };
+        },
         "export.start": ({ context, event }) => ({
           target: "exporting",
           context: { ...context, exportLabel: event.label ?? "Exporting…" },

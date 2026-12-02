@@ -74,12 +74,12 @@ const COLOR_MODE_KEY = "edit-here:color-mode";
 const UNSAVED_MESSAGES: Readonly<Record<UnsavedReason, { message: string; tone: ToastTone }>> = {
   full: {
     message:
-      "Browser storage is full, so this file isn't saved here and a reload will close it. Export to keep your work.",
+      "Browser storage is full, so your latest changes aren't saved here. Export to keep your work.",
     tone: "error",
   },
   unavailable: {
     message:
-      "This browser isn't letting edit.here save files right now, so a reload will close this one. Export to keep your work.",
+      "This browser isn't letting edit.here save right now, so your latest changes aren't saved here. Export to keep your work.",
     tone: "error",
   },
   "too-large": {
@@ -286,16 +286,22 @@ export function App() {
   const chooseFile = useCallback(() => fileInputRef.current?.click(), []);
 
   const openSample = useCallback(
-    async function open(kind: MediaKind) {
+    async function open(kind: MediaKind, retried = false) {
       setLoadingSample(kind);
       try {
         const generators = await loadSampleGenerators().catch(() => null);
         if (generators === null) {
+          // Online and still failing: this tab's chunk is gone after a deploy, so fetch the
+          // page afresh.
+          if (retried && navigator.onLine) {
+            window.location.reload();
+            return;
+          }
           send({
             type: "toast.show",
             message: "The sample couldn't load. Check your connection and try again.",
             tone: "error",
-            action: { label: "Try again", run: () => void open(kind) },
+            action: { label: "Try again", run: () => void open(kind, true) },
           });
           return;
         }
@@ -410,19 +416,37 @@ export function App() {
   }, [openSessionId, pendingId]);
 
   // --- editor callbacks -------------------------------------------------------------------
+  const sessionId = session?.id;
+  // An editor speaks only for its own file: a late report from a closed one is dropped, and its
+  // action runs only while that file is still open.
   const onStatus = useCallback(
-    (message: string, tone: ToastTone = "info", action?: ToastAction) =>
-      send({ type: "toast.show", message, tone, ...(action === undefined ? {} : { action }) }),
-    [send],
+    (message: string, tone: ToastTone = "info", action?: ToastAction) => {
+      if (sessionId === undefined || sessionIdRef.current !== sessionId) return;
+      send({
+        type: "toast.show",
+        message,
+        tone,
+        ...(action === undefined
+          ? {}
+          : {
+              action: {
+                label: action.label,
+                run: () => {
+                  if (sessionIdRef.current === sessionId) action.run();
+                },
+              },
+            }),
+      });
+    },
+    [send, sessionId],
   );
 
-  const sessionId = session?.id;
   // A file that fails to decode is not an open; Home says why.
   const onMediaError = useCallback(
     (message: string) => {
       if (sessionId === undefined || sessionIdRef.current !== sessionId) return;
       pendingOpens.current.fail(sessionId);
-      send({ type: "session.fail", message });
+      send({ type: "session.fail", id: sessionId, message });
       // A reload shouldn't reopen a file that can't be opened.
       void clearActivePointer();
     },
@@ -445,10 +469,18 @@ export function App() {
   const warnedUnsaved = useRef(new Set<string>());
   const warnUnsaved = useCallback(
     (id: string) => (reason: UnsavedReason) => {
-      if (warnedUnsaved.current.has(id) || sessionIdRef.current !== id) return;
-      warnedUnsaved.current.add(id);
-      const { message, tone } = UNSAVED_MESSAGES[reason];
-      send({ type: "toast.show", message, tone, sticky: tone === "error" });
+      const warn = () => {
+        if (warnedUnsaved.current.has(id) || sessionIdRef.current !== id) return;
+        warnedUnsaved.current.add(id);
+        const { message, tone } = UNSAVED_MESSAGES[reason];
+        send({ type: "toast.show", message, tone, sticky: tone === "error" });
+      };
+      // A browser that can't store files at all already hears so once, below.
+      if (reason === "unavailable") {
+        void canStoreBlobs().then((stores) => {
+          if (stores) warn();
+        });
+      } else warn();
     },
     [send],
   );
@@ -568,7 +600,9 @@ export function App() {
                 message,
                 action: {
                   label: `Export ${other.label}`,
-                  run: () => void runExportRef.current?.(other.id),
+                  run: () => {
+                    if (sessionIdRef.current === session.id) void runExportRef.current?.(other.id);
+                  },
                 },
               },
         );

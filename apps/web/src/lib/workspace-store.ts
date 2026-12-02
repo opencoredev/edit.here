@@ -919,17 +919,17 @@ async function writeQueuedSave({ record, activate, onUnsaved }: QueuedSave): Pro
       }
       break;
     } catch (cause) {
-      // Anything but quota (a state that can't be cloned): forget this project rather than
-      // keep a stale one. Out of quota: borrow the oldest other project's space and try again.
+      // Out of quota: borrow the oldest other project's space and try again. Anything else (a
+      // database that stopped taking writes, a state that can't be cloned) gives up at once.
       const oldest = isQuotaError(cause)
         ? oldestRecent({ entries: await readStoredEntries(db), keep: record.id })
         : null;
       const freed: Eviction = oldest === null ? { kind: "failed" } : await evictProject(db, oldest);
       if (freed.kind === "failed") {
-        // Nothing left to borrow, or not a quota problem: the others go back as they were.
+        // Nothing left to borrow, or not a quota problem: the others go back as they were, and
+        // the write rolled back, so this project's last saved revision stays.
         await restoreEvicted(db, evicted);
-        await forgetOwnProject(db, record.id);
-        if (isQuotaError(cause)) onUnsaved?.("full");
+        onUnsaved?.(isQuotaError(cause) ? "full" : "unavailable");
         return false;
       }
       if (freed.kind === "evicted") evicted.push(freed.project);
