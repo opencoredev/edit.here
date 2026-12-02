@@ -77,7 +77,9 @@ export function getExportRanges(
     }
   }
   for (const range of ranges) Object.freeze(range);
-  return Object.freeze(ranges);
+  Object.freeze(ranges);
+  exportRangeLists.add(ranges);
+  return ranges;
 }
 
 /** Playback speed of a range: its own for an `ExportRange`, 1 for a plain `KeptRange`. */
@@ -100,16 +102,17 @@ export function getRangesOutputDuration(ranges: readonly (KeptRange | ExportRang
  * end, less EPSILON, whichever is later) and `offsets[i]` the output seconds before it, summed in
  * the same order as the scan so every value is bit-identical. Null when the limits ever decrease,
  * because then the first range that stops the scan cannot be found by bisection, and for a list
- * that could still change: only a frozen list of frozen ranges (as getExportRanges returns) is
- * indexed, so a cached index can never go stale.
+ * that could still change: only lists getExportRanges built (frozen, plain data) are indexed, so
+ * a cached index can never go stale.
  */
 type RangeIndex = { readonly limits: Float64Array; readonly offsets: Float64Array } | null;
 
 const INDEX_MIN_RANGES = 16;
 const rangeIndexes = new WeakMap<readonly (KeptRange | ExportRange)[], RangeIndex>();
+const exportRangeLists = new WeakSet<object>();
 
 function rangeIndex(ranges: readonly (KeptRange | ExportRange)[]): RangeIndex {
-  if (!Object.isFrozen(ranges)) return null;
+  if (!exportRangeLists.has(ranges)) return null;
   const cached = rangeIndexes.get(ranges);
   if (cached !== undefined) return cached;
   const limits = new Float64Array(ranges.length);
@@ -120,7 +123,7 @@ function rangeIndex(ranges: readonly (KeptRange | ExportRange)[]): RangeIndex {
   for (let i = 0; i < ranges.length; i += 1) {
     const range = ranges[i]!;
     const limit = Math.max(range.start, range.end) - EPSILON;
-    if (!(limit >= previous) || !Object.isFrozen(range)) {
+    if (!(limit >= previous)) {
       index = null;
       break;
     }

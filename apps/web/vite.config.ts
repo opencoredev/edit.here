@@ -1,10 +1,9 @@
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { parse } from "postcss";
+import type { Plugin as PostcssPlugin } from "postcss";
 import { defineConfig, type Plugin } from "vite";
 import { publicFiles, serviceWorkerSource, vercelRedirects } from "./offline-sw";
 
@@ -59,78 +58,70 @@ function requiredUiClasses(selector: string): string[] {
   return [...rest.matchAll(/\.(ui-[\w-]+)/g)].map((match) => match[1] ?? "");
 }
 
+/** Every `ui-*` token the app's own sources and page write, which is where Graphical's class names live. */
+function sourceUiTokens(appDir: string): Set<string> {
+  const tokens = new Set<string>();
+  const add = (text: string) => {
+    for (const token of text.match(/ui-[\w-]+/g) ?? []) tokens.add(token);
+  };
+  add(readFileSync(path.join(appDir, "index.html"), "utf8"));
+  const srcDir = path.join(appDir, "src");
+  for (const name of readdirSync(srcDir, { recursive: true, encoding: "utf8" })) {
+    if (/\.tsx?$/.test(name)) add(readFileSync(path.join(srcDir, name), "utf8"));
+  }
+  return tokens;
+}
+
 /**
- * Graphical's styles.css styles every component in its catalog. After bundling, this drops each
- * selector that needs a `ui-*` class no emitted chunk or page contains, so it could never match,
- * and renames the stylesheet by its new content. Classes inside `:not()`, `:is()`, `:where()` or
- * `:has()` don't count, so those selectors stay.
+ * Graphical's styles.css styles every component in its catalog. In builds, a PostCSS pass drops
+ * each selector that needs a `ui-*` class the app's sources and page never write, so it could never
+ * match. It runs while Vite compiles the CSS, before any file is hashed, so the stylesheet's name
+ * and every chunk that preloads it stay in step. Classes inside `:not()`, `:is()`, `:where()` or
+ * `:has()` don't count, so those selectors stay. The build fails if an emitted chunk or page still
+ * contains a class whose rules were dropped.
  */
 function dropUnmatchableGraphicalRules(): Plugin {
-  const renamed: string[] = [];
+  const dropped = new Set<string>();
   return {
     name: "edit-here-unmatchable-graphical-css",
     apply: "build",
-    enforce: "post",
+    config() {
+      const used = sourceUiTokens(import.meta.dirname);
+      const prune: PostcssPlugin = {
+        postcssPlugin: "edit-here-unmatchable-graphical-css",
+        OnceExit(root) {
+          root.walkRules((rule) => {
+            const kept = rule.selectors.filter((selector) => {
+              const missing = requiredUiClasses(selector).filter((name) => !used.has(name));
+              for (const name of missing) dropped.add(name);
+              return missing.length === 0;
+            });
+            if (kept.length === 0) rule.remove();
+            else if (kept.length < rule.selectors.length) rule.selectors = kept;
+          });
+          for (let emptied = true; emptied;) {
+            emptied = false;
+            root.walkAtRules((atRule) => {
+              if (atRule.nodes?.length !== 0) return;
+              atRule.remove();
+              emptied = true;
+            });
+          }
+        },
+      };
+      return { css: { postcss: { plugins: [prune] } } };
+    },
     generateBundle(_options, bundle) {
-      renamed.length = 0;
-      const outputs = Object.values(bundle);
-      const markup = outputs
-        .map((output) =>
+      for (const output of Object.values(bundle)) {
+        const text =
           output.type === "chunk"
             ? output.code
             : output.fileName.endsWith(".html") && typeof output.source === "string"
               ? output.source
-              : "",
-        )
-        .join("\n");
-      const used = new Set(markup.match(/ui-[\w-]+/g));
-      for (const output of outputs) {
-        if (output.type !== "asset" || !output.fileName.endsWith(".css")) continue;
-        if (typeof output.source !== "string") continue;
-        const root = parse(output.source);
-        root.walkRules((rule) => {
-          const kept = rule.selectors.filter((selector) =>
-            requiredUiClasses(selector).every((name) => used.has(name)),
-          );
-          if (kept.length === 0) rule.remove();
-          else if (kept.length < rule.selectors.length) rule.selectors = kept;
-        });
-        for (let emptied = true; emptied;) {
-          emptied = false;
-          root.walkAtRules((atRule) => {
-            if (atRule.nodes?.length !== 0) return;
-            atRule.remove();
-            emptied = true;
-          });
-        }
-        const source = root.toString();
-        if (source === output.source) continue;
-        const hash = createHash("sha256").update(source).digest("base64url").slice(0, 8);
-        const fileName = output.fileName.replace(/-[\w-]{8}\.css$/, `-${hash}.css`);
-        if (fileName === output.fileName)
-          this.error(`Unexpected stylesheet name ${output.fileName}`);
-        for (const other of outputs) {
-          if (other.type === "chunk" && other.code.includes(output.fileName))
-            this.error(`${other.fileName} names ${output.fileName}, so its hash would go stale`);
-          if (other.type === "asset" && typeof other.source === "string")
-            other.source = other.source.replaceAll(output.fileName, fileName);
-        }
-        for (const other of outputs) {
-          const importedCss = other.type === "chunk" ? other.viteMetadata?.importedCss : undefined;
-          if (importedCss?.delete(output.fileName) === true) importedCss.add(fileName);
-        }
-        renamed.push(output.fileName);
-        delete bundle[output.fileName];
-        this.emitFile({ type: "asset", fileName, source });
-      }
-    },
-    // Vite writes each lazy chunk's CSS preload list after this plugin's generateBundle, from
-    // viteMetadata.importedCss, so check the written chunks name only the renamed stylesheets.
-    writeBundle(_options, bundle) {
-      for (const output of Object.values(bundle)) {
-        if (output.type !== "chunk") continue;
-        const stale = renamed.find((name) => output.code.includes(name));
-        if (stale !== undefined) this.error(`${output.fileName} still names ${stale}`);
+              : "";
+        const missed = text.match(/ui-[\w-]+/g)?.find((token) => dropped.has(token));
+        if (missed !== undefined)
+          this.error(`${output.fileName} uses ${missed}, whose CSS was dropped: write it in src`);
       }
     },
   };
