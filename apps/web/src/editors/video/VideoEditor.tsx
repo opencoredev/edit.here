@@ -661,12 +661,8 @@ function VideoWorkspace({
 
   const onCropChange = useCallback(
     (rect: NormalizedRect, done: boolean) => {
-      if (done) {
-        setDraftCrop(null);
-        commands.setCrop(rect);
-      } else {
-        setDraftCrop(rect);
-      }
+      setDraftCrop(done ? null : rect);
+      if (done) commands.setCrop(rect);
     },
     [commands],
   );
