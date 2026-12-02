@@ -184,13 +184,27 @@ describe("file detection invariants", () => {
   // The MIME check rejects SVG, but a null from the MIME step falls through to the extension,
   // so an explicit image/svg+xml is overruled by a raster-looking name.
   it("INV-FD-10: a file whose MIME type is image/svg+xml never opens, whatever its name", () => {
-    expect(detectMediaKindSync({ name: "logo.png", type: "image/svg+xml", size: 1 })).toBeNull();
+    const svgMime = fc
+      .tuple(randomCase("image/svg+xml"), fc.constantFrom("", " ", "; charset=utf-8", " ;x=1 "))
+      .map(([essence, rest]) => `${essence}${rest}`);
+    fc.assert(
+      fc.property(fc.oneof(nameArb, fc.string({ maxLength: 20 })), svgMime, fc.nat(), (name, type, size) => {
+        expect(detectMediaKindSync({ name, type, size })).toBeNull();
+      }),
+      { numRuns: 300, examples: [["logo.png", "image/svg+xml", 1]] },
+    );
   });
 
-  // `image/*` in the accept list lets the picker offer SVGs, which detection then rejects.
+  // #19 dropped `image/*` from the accept list, so a plain SVG is no longer offered, but the
+  // `.png` token still admits an SVG whose name ends in .png, which detection then refuses.
   it.fails("CEX-FD-02: every file the picker's accept list admits is one detection opens", () => {
-    const file = { name: "logo.svg", type: "image/svg+xml", size: 1 };
-    expect(acceptAdmits(FILE_INPUT_ACCEPT, file)).toBe(true);
-    expect(detectMediaKindSync(file)).not.toBeNull();
+    fc.assert(
+      fc.property(fileArb, (file) => {
+        expect(!acceptAdmits(FILE_INPUT_ACCEPT, file) || detectMediaKindSync(file) !== null).toBe(
+          true,
+        );
+      }),
+      { numRuns: 300, examples: [[{ name: "logo.png", type: "image/svg+xml", size: 1 }]] },
+    );
   });
 });

@@ -496,25 +496,32 @@ describe("image geometry", () => {
   // Redaction box (source x 0.1..0.9) wider than a crop of x 0.3..0.7, so its view rect is
   // { x: -0.5, width: 2 }. A pure vertical move (dx 0, dy 0.1) pins its view x to 1 - 2 = -1 and
   // the stored source rect jumps from x 0.1 to x 0 (10% of the image), hidden until uncropped.
-  it("INV-GEO-13: a vertical drag of a redaction never shifts it horizontally in the source", () => {
-    const geometry: ImageGeometry = {
+  it("INV-GEO-13: a vertical drag of a redaction never shifts it horizontally in the view", () => {
+    const pinned: ImageGeometry = {
       crop: { x: 0.3, y: 0, width: 0.4, height: 1 },
       rotation: 0,
       flipX: false,
     };
-    const source = { x: 0.1, y: 0.4, width: 0.8, height: 0.1 };
-    const view = dragRect({
-      rect: sourceRectToView(source, geometry),
-      handle: "move",
-      dx: 0,
-      dy: 0.1,
-    });
-    const [moved] = updateRedaction(
-      [createRedaction({ id: "r", rect: source, style: "blackout" })],
-      "r",
-      { rect: viewRectToSource(view, geometry) },
+    fc.assert(
+      fc.property(
+        geometryArb,
+        validRect,
+        fc.double({ min: -1, max: 1, noNaN: true }),
+        (geometry, source, dy) => {
+          const before = sourceRectToView(source, geometry);
+          const view = dragRect({ rect: before, handle: "move", dx: 0, dy });
+          const [moved] = updateRedaction(
+            [createRedaction({ id: "r", rect: source, style: "blackout" })],
+            "r",
+            { rect: viewRectToSource(view, geometry) },
+          );
+          const after = sourceRectToView(moved?.rect ?? FULL_RECT, geometry);
+          expect(after.x).toBeCloseTo(before.x, 9);
+          expect(after.width).toBeCloseTo(before.width, 9);
+        },
+      ),
+      { numRuns: 300, examples: [[pinned, { x: 0.1, y: 0.4, width: 0.8, height: 0.1 }, 0.1]] },
     );
-    expect(moved?.rect.x).toBeCloseTo(source.x, 9);
   });
 
   // Crop 0.45..0.55 (10% of the image), redaction source x 0.46..0.51. Dragging its west handle

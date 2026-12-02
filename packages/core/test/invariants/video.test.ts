@@ -914,22 +914,39 @@ describe("video timeline (timeline.ts)", () => {
   // [0,5] ends after the in point, so nothing is cut (the editor says "already here").
   // Mirror: an out point one frame after the split keeps all of [5,10].
   it("INV-TL-14: setVideoInPoint/setVideoOutPoint keep no media more than MIN_SEGMENT_DURATION beyond the point", () => {
-    const segments = splitVideoAtTime({
+    const pinned = splitVideoAtTime({
       segments: createInitialVideoSegments({ duration: 10 }),
       time: 5,
       newId: "b",
     });
-    const inTime = 149 / 30;
-    const outTime = 151 / 30;
-    const afterIn = setVideoInPoint({ segments, time: inTime, newId: "x" });
-    const afterOut = setVideoOutPoint({ segments, time: outTime, newId: "y" });
-    expect({
-      firstKept: firstKeptTime(afterIn) ?? 0,
-      lastKept: lastKeptTime(afterOut) ?? 0,
-    }).toEqual({
-      firstKept: expect.toSatisfy((t: number) => t >= inTime - MIN_SEGMENT_DURATION),
-      lastKept: expect.toSatisfy((t: number) => t <= outTime + MIN_SEGMENT_DURATION),
-    });
+    const segmentsArb = fc.oneof(
+      stateArb.map((state) => state.segments),
+      fc.constant(pinned),
+    );
+    const run = fc.check(
+      fc.property(segmentsArb, unit, edgeArb, (segments, u, edge) => {
+        const duration = segments.at(-1)?.end ?? 0;
+        const time = u * duration;
+        const slack = MIN_SEGMENT_DURATION + 1e-9;
+        const next = (edge === "in" ? setVideoInPoint : setVideoOutPoint)({
+          segments,
+          time,
+          newId: "x",
+        });
+        if (next === segments) return true;
+        return edge === "in"
+          ? (firstKeptTime(next) ?? duration) >= time - slack
+          : (lastKeptTime(next) ?? 0) <= time + slack;
+      }),
+      {
+        numRuns: 400,
+        examples: [
+          [pinned, 149 / 300, "in"],
+          [pinned, 151 / 300, "out"],
+        ],
+      },
+    );
+    expect(run.counterexample).toBeNull();
   });
 });
 

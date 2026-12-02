@@ -551,15 +551,55 @@ describe("persist invariants", () => {
   // the parser's 1 ms float tolerance, so it accepts b starting before a: the timeline runs out of
   // order and reaches before 0. The tolerance is checked per boundary, never against the order.
   it("INV-PERSIST-15: parsed video segments are in timeline order", () => {
-    const stored = {
-      ...createInitialVideoState(10),
-      segments: [
-        { id: "a", start: 0, end: 0.0005, deleted: false },
-        { id: "b", start: -0.0004, end: 10, deleted: false },
-      ],
-    };
-    const starts = parseVideoDocumentState(stored, 10)?.segments.map((s) => s.start) ?? [];
-    expect(starts.every((start, i) => i === 0 || start > (starts[i - 1] ?? -Infinity))).toBe(true);
+    const jitter = fc.oneof(real(-0.0012, 0.0012), fc.constantFrom(0, 0.0004, -0.0004, 0.001));
+    /** Near-tilings: every stored boundary is off by up to about the parser's 1 ms tolerance. */
+    const nearTiling = real(0.0005, 60).chain((duration) =>
+      fc
+        .uniqueArray(fc.integer({ min: 1, max: 9999 }), { maxLength: 5 })
+        .map((cuts) => [0, ...cuts.toSorted((a, b) => a - b).map((k) => (duration * k) / 1e4)])
+        .chain((starts) =>
+          fc
+            .array(fc.tuple(jitter, jitter), { minLength: starts.length, maxLength: starts.length })
+            .map((jitters) => ({
+              duration,
+              segments: jitters.map(([js, je], i) => ({
+                id: `s${i}`,
+                start: (starts[i] ?? 0) + js,
+                end: (starts[i + 1] ?? duration) + je,
+                deleted: false,
+              })),
+            })),
+        ),
+    );
+    fc.assert(
+      fc.property(nearTiling, ({ duration, segments }) => {
+        const parsed = parseVideoDocumentState(
+          { ...createInitialVideoState(duration), segments },
+          duration,
+        );
+        const list = parsed?.segments ?? [];
+        expect(
+          list.every((s, i) => {
+            const prev = list[i - 1];
+            return s.start < s.end && (prev === undefined || (s.start > prev.start && s.end > prev.end));
+          }),
+        ).toBe(true);
+      }),
+      {
+        numRuns: 400,
+        examples: [
+          [
+            {
+              duration: 10,
+              segments: [
+                { id: "a", start: 0, end: 0.0005, deleted: false },
+                { id: "b", start: -0.0004, end: 10, deleted: false },
+              ],
+            },
+          ],
+        ],
+      },
+    );
   });
 });
 
