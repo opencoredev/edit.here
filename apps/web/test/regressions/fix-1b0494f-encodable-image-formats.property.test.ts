@@ -1,13 +1,11 @@
-import { exportFileName, type ImageExportFormat } from "@edit-here/core";
 import * as fc from "fast-check";
 import { domAnimation, LazyMotion } from "motion/react";
 import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot } from "react-dom/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { GraphicalProvider, theme, Tooltip } from "../../src/components/graphical/index";
 import type { EditorToolbarActions } from "../../src/editors/types";
 
-await vi.hoisted(async () => {
+const page = await vi.hoisted(async () => {
   // happy-dom, set up from this package rather than by a `@vitest-environment` comment, which
   // resolves it from vitest's own install and so needs it in that commit's lockfile.
   const [{ GlobalWindow }, { populateGlobal }] = await Promise.all([
@@ -19,7 +17,7 @@ await vi.hoisted(async () => {
     console: globalThis.console,
     settings: { disableErrorCapturing: true },
   });
-  populateGlobal(globalThis, window, {
+  const populated = populateGlobal(globalThis, window, {
     bindFunctions: true,
     additionalKeys: [
       "Request",
@@ -46,17 +44,40 @@ await vi.hoisted(async () => {
   });
   // Without WAAPI, Motion animates on its own frame loop; happy-dom's cancelled animations reject.
   Reflect.deleteProperty(Element.prototype, "animate");
+  return { window, populated };
 });
 
-/** Safari's canvas: it encodes PNG and JPEG, and asked for WebP quietly hands back a PNG. */
-const ENCODES: ReadonlySet<string> = new Set(["image/png", "image/jpeg"]);
-const encodedType = (requested: string | undefined): string =>
-  requested !== undefined && ENCODES.has(requested) ? requested : "image/png";
+type Format = "image/png" | "image/jpeg" | "image/webp";
+const CATALOG: readonly Format[] = ["image/png", "image/jpeg", "image/webp"];
+const DOWNLOAD_NAME: Readonly<Record<Format, string>> = {
+  "image/png": "photo-edited.png",
+  "image/jpeg": "photo-edited.jpg",
+  "image/webp": "photo-edited.webp",
+};
+
+/**
+ * This browser's canvas, generated per run. `probe` is what a canvas says it encodes when asked for a
+ * data URL; `writes` is what its encoders really return for each request. The two are drawn
+ * separately: Safari's probe says no to WebP, and an encoder may still hand back PNG for a format
+ * the probe said yes to.
+ */
+type Canvas = {
+  readonly probe: Readonly<Record<Format, boolean>>;
+  readonly writes: Readonly<Record<Format, Format>>;
+};
+let canvas: Canvas = {
+  probe: { "image/png": true, "image/jpeg": true, "image/webp": true },
+  writes: { "image/png": "image/png", "image/jpeg": "image/jpeg", "image/webp": "image/webp" },
+};
+
+const asFormat = (type: string | undefined): Format =>
+  CATALOG.find((format) => format === type) ?? "image/png";
+const written = (type: string | undefined): string => canvas.writes[asFormat(type)];
 
 /** A 2D context that draws nothing: the test reads only what the encoder returns. */
-function blankContext(canvas: object): object {
+function blankContext(owner: object): object {
   const fields: Record<string | symbol, unknown> = {
-    canvas,
+    canvas: owner,
     font: "10px sans-serif",
     measureText: (text: string) => ({
       width: text.length * 5,
@@ -90,151 +111,201 @@ function blankContext(canvas: object): object {
   });
 }
 
-class SafariOffscreenCanvas {
+class StubOffscreenCanvas {
   width: number;
   height: number;
   constructor(width: number, height: number) {
     this.width = width;
     this.height = height;
   }
-  getContext() {
+  getContext(): object {
     return blankContext(this);
   }
-  convertToBlob(options?: { readonly type?: string }) {
-    return Promise.resolve(new Blob([new Uint8Array([1])], { type: encodedType(options?.type) }));
+  convertToBlob(options?: { readonly type?: string }): Promise<Blob> {
+    return Promise.resolve(new Blob([new Uint8Array([1])], { type: written(options?.type) }));
   }
-  transferToImageBitmap() {
+  transferToImageBitmap(): { width: number; height: number; close: () => void } {
     return { width: this.width, height: this.height, close: () => {} };
   }
 }
 
+/** Every property this file replaces, with what it held, so afterAll can put it back. */
+const replaced: {
+  readonly target: object;
+  readonly key: PropertyKey;
+  readonly was: PropertyDescriptor | undefined;
+}[] = [];
+function replace(target: object, key: PropertyKey, value: unknown): void {
+  replaced.push({ target, key, was: Object.getOwnPropertyDescriptor(target, key) });
+  Object.defineProperty(target, key, { configurable: true, writable: true, value });
+}
+
 const downloads: { readonly name: string; readonly type: string }[] = [];
 const blobsByUrl = new Map<string, Blob>();
-let latest: EditorToolbarActions = {};
-let root: Root;
 
-beforeAll(async () => {
-  vi.stubGlobal("Worker", undefined);
-  vi.stubGlobal("OffscreenCanvas", SafariOffscreenCanvas);
-  vi.stubGlobal("createImageBitmap", async (source: unknown) => {
-    const size =
-      typeof source === "object" && source !== null && "width" in source && "height" in source
-        ? { width: Number(source.width) || 640, height: Number(source.height) || 480 }
-        : { width: 640, height: 480 };
-    return { ...size, close: () => {} };
-  });
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
-    this: HTMLCanvasElement,
-  ) {
-    return blankContext(this) as CanvasRenderingContext2D;
-  });
-  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(
-    (type?: string) => `data:${encodedType(type)};base64,`,
+beforeAll(() => {
+  // happy-dom copies a style's every property on each set, so the theme provider's hundreds of
+  // CSS variables take seconds per mount. Nothing here reads them; skip them.
+  const setProperty = CSSStyleDeclaration.prototype.setProperty;
+  replace(
+    CSSStyleDeclaration.prototype,
+    "setProperty",
+    function (this: CSSStyleDeclaration, name: string, value: string | null, priority?: string) {
+      if (!name.startsWith("--")) setProperty.call(this, name, value, priority);
+    },
   );
-  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
-    (callback: BlobCallback, type?: string) =>
-      callback(new Blob([new Uint8Array([1])], { type: encodedType(type) })),
+  replace(globalThis, "Worker", undefined);
+  replace(globalThis, "OffscreenCanvas", StubOffscreenCanvas);
+  replace(globalThis, "createImageBitmap", async () => ({
+    width: 640,
+    height: 480,
+    close: () => {},
+  }));
+  replace(HTMLCanvasElement.prototype, "getContext", function (this: HTMLCanvasElement) {
+    return blankContext(this);
+  });
+  replace(HTMLCanvasElement.prototype, "toDataURL", (type?: string) => {
+    const format = asFormat(type);
+    return "data:" + (canvas.probe[format] ? format : "image/png") + ";base64,";
+  });
+  replace(HTMLCanvasElement.prototype, "toBlob", (callback: BlobCallback, type?: string) =>
+    callback(new Blob([new Uint8Array([1])], { type: written(type) })),
   );
   let urls = 0;
-  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+  replace(URL, "createObjectURL", (blob: unknown) => {
     urls += 1;
-    const url = `blob:test/${urls}`;
+    const url = "blob:test/" + urls;
     if (blob instanceof Blob) blobsByUrl.set(url, blob);
     return url;
   });
-  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
+  replace(URL, "revokeObjectURL", () => {});
+  replace(HTMLAnchorElement.prototype, "click", function (this: HTMLAnchorElement) {
     const blob = blobsByUrl.get(this.href);
     if (this.download !== "" && blob !== undefined) {
       downloads.push({ name: this.download, type: blob.type });
     }
   });
+});
 
-  const { ImageEditor } = await import("../../src/editors/image/ImageEditor");
+afterAll(async () => {
+  for (const { target, key, was } of replaced.toReversed()) {
+    if (was === undefined) Reflect.deleteProperty(target, key);
+    else Object.defineProperty(target, key, was);
+  }
+  await page.window.happyDOM.abort();
+  page.window.close();
+  for (const key of page.populated.keys) Reflect.deleteProperty(globalThis, key);
+  for (const [key, descriptor] of page.populated.originals) {
+    Object.defineProperty(globalThis, key, descriptor);
+  }
+});
+
+/** Runs `work`, then lets the editor commit what it scheduled before Export reads it. */
+async function settled(work: () => unknown): Promise<void> {
+  await work();
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Opens photo.png in a fresh copy of the image editor (new modules, so nothing a previous run
+ * probed is remembered), runs `use` with its latest registered actions, and closes it.
+ */
+async function withEditor(
+  use: (actions: () => EditorToolbarActions) => Promise<void>,
+): Promise<void> {
+  vi.resetModules();
+  const [{ ImageEditor }, { GraphicalProvider, theme, Tooltip }] = await Promise.all([
+    import("../../src/editors/image/ImageEditor"),
+    import("../../src/components/graphical/index"),
+  ]);
+  let latest: EditorToolbarActions = {};
   const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "photo.png", {
     type: "image/png",
   });
   const container = document.createElement("div");
   document.body.append(container);
-  root = createRoot(container);
-  const editor = createElement(ImageEditor, {
-    file,
-    meta: { id: "s1", name: file.name, mimeType: file.type, size: file.size, kind: "image" },
-    onStatus: () => {},
-    onRegisterActions: (actions: EditorToolbarActions) => {
-      latest = actions;
-    },
-    onReplaceFile: () => {},
-    colorMode: "dark",
+  const root = createRoot(container);
+  try {
+    const editor = createElement(ImageEditor, {
+      file,
+      meta: { id: "s1", name: file.name, mimeType: file.type, size: file.size, kind: "image" },
+      onStatus: () => {},
+      onRegisterActions: (actions: EditorToolbarActions) => {
+        latest = actions;
+      },
+      onReplaceFile: () => {},
+      colorMode: "dark",
+    });
+    // The shell's providers, as App mounts every editor inside them.
+    root.render(
+      createElement(
+        LazyMotion,
+        { features: domAnimation },
+        createElement(GraphicalProvider, {
+          document: theme,
+          colorMode: "dark",
+          // oxlint-disable-next-line react/no-children-prop -- no JSX in a .ts test; its props type requires children
+          children: createElement(Tooltip.Provider, { delay: 350 }, editor),
+        }),
+      ),
+    );
+    await vi.waitFor(
+      () => {
+        if (latest.exportFile === undefined) throw new Error("the image has not decoded");
+      },
+      { timeout: 20_000, interval: 5 },
+    );
+    await use(() => latest);
+  } finally {
+    root.unmount();
+    container.remove();
+  }
+}
+
+const flags = fc.record({ jpeg: fc.boolean(), webp: fc.boolean() });
+const runs = fc
+  .record({ probe: flags, honors: flags, via: fc.constantFrom("menu", "selection") })
+  .chain(({ probe, honors, via }) => {
+    const machine: Canvas = {
+      probe: { "image/png": true, "image/jpeg": probe.jpeg, "image/webp": probe.webp },
+      writes: {
+        "image/png": "image/png",
+        "image/jpeg": honors.jpeg ? "image/jpeg" : "image/png",
+        "image/webp": honors.webp ? "image/webp" : "image/png",
+      },
+    };
+    const offered = CATALOG.filter((format) => machine.probe[format]);
+    // The menu offers only what it lists; a selection can be any saved choice.
+    const requested = fc.constantFrom(...(via === "menu" ? offered : CATALOG));
+    return requested.map((format) => ({ canvas: machine, offered, via, format }));
   });
-  // The shell's providers, as App mounts every editor inside them.
-  root.render(
-    createElement(
-      LazyMotion,
-      { features: domAnimation },
-      createElement(GraphicalProvider, {
-        document: theme,
-        colorMode: "dark",
-        // oxlint-disable-next-line react/no-children-prop -- no JSX in a .ts test; its props type requires children
-        children: createElement(Tooltip.Provider, { delay: 350 }, editor),
-      }),
-    ),
-  );
-  await vi.waitFor(
-    () => {
-      if (latest.exportFile === undefined) throw new Error("the image has not decoded");
-    },
-    { timeout: 20_000, interval: 5 },
-  );
-}, 30_000);
-
-afterAll(() => {
-  root.unmount();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
-
-const FORMATS: readonly ImageExportFormat[] = ["image/png", "image/jpeg", "image/webp"];
 
 describe("fix 1b0494f: image exports offer and name only what the browser really encodes", () => {
-  it("offers only encodable formats, and names each download for the bytes it holds", async () => {
+  it("offers exactly the encodable formats, exports a non-encodable choice as PNG, and names the file for the bytes", async () => {
     await fc.assert(
-      fc.asyncProperty(
-        fc.constantFrom(...FORMATS),
-        fc.constantFrom("menu", "selection"),
-        async (format, via) => {
-          const offered = latest.exportFormats?.options.map((option) => option.id) ?? [];
-          expect(offered.filter((id) => !ENCODES.has(id))).toEqual([]);
-          const exportFile = latest.exportFile;
-          if (exportFile === undefined) throw new Error("the editor offers no export");
+      fc.asyncProperty(runs, async (run) => {
+        canvas = run.canvas;
+        // What should be written: the choice where the probe says it encodes, else PNG, and
+        // then whatever the encoder really hands back for that.
+        const exported = run.canvas.probe[run.format] ? run.format : "image/png";
+        const bytes = run.canvas.writes[exported];
+        await withEditor(async (actions) => {
+          expect(actions().exportFormats?.options.map((option) => option.id)).toEqual(run.offered);
           const before = downloads.length;
-          if (via === "selection") {
-            latest.exportFormats?.onSelect(format);
-            // Let the editor commit the choice before Export reads it.
-            for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
-            const current = latest.exportFile;
-            if (current === undefined) throw new Error("the editor offers no export");
-            await current();
+          // A saved choice shows as what it will export; the menu exports what was picked.
+          let selected: string | null = null;
+          if (run.via === "selection") {
+            await settled(() => actions().exportFormats?.onSelect(run.format));
+            selected = actions().exportFormats?.selected ?? null;
+            await settled(() => actions().exportFile?.());
           } else {
-            await exportFile(format);
+            await settled(() => actions().exportFile?.(run.format));
           }
-          const download = downloads.at(before);
-          if (download === undefined) throw new Error("the export downloaded nothing");
-          expect(downloads).toHaveLength(before + 1);
-          expect(download.name).toBe(
-            exportFileName("photo.png", encodedTypeAsFormat(download.type)),
-          );
-        },
-      ),
-      { numRuns: 12 },
+          expect(selected).toBe(run.via === "selection" ? exported : null);
+          expect(downloads.slice(before)).toEqual([{ name: DOWNLOAD_NAME[bytes], type: bytes }]);
+        });
+      }),
+      { numRuns: 40 },
     );
-  }, 30_000);
+  }, 120_000);
 });
-
-function encodedTypeAsFormat(type: string): ImageExportFormat {
-  const format = FORMATS.find((f) => f === type);
-  if (format === undefined) throw new Error(`the encoder returned ${type}`);
-  return format;
-}
