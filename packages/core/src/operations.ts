@@ -305,9 +305,11 @@ export function createInitialImageState(): ImageDocumentState {
   };
 }
 
+/** Where a quarter turn clockwise lands. */
+export const CW_TURN: Record<ImageRotation, ImageRotation> = { 0: 90, 90: 180, 180: 270, 270: 0 };
+
 export function rotateImage(state: ImageDocumentState): ImageDocumentState {
-  const next: Record<ImageRotation, ImageRotation> = { 0: 90, 90: 180, 180: 270, 270: 0 };
-  return { ...state, rotation: next[state.rotation] };
+  return { ...state, rotation: CW_TURN[state.rotation] };
 }
 
 export function flipImage(state: ImageDocumentState): ImageDocumentState {

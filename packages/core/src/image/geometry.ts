@@ -10,7 +10,7 @@
  * Redactions live in source space so they stay on the same pixels when the crop, rotation or
  * flip change.
  */
-import { clamp, clampNormalizedRect, MIN_RECT_SIZE } from "../operations";
+import { clamp, clampNormalizedRect, CW_TURN, MIN_RECT_SIZE } from "../operations";
 import type { ImageRotation, NormalizedRect } from "../types";
 
 export type ImageSize = {
@@ -126,8 +126,7 @@ export function intersectRects(a: NormalizedRect, b: NormalizedRect): Normalized
 
 /** Turns the image 90° clockwise as the user sees it; the crop turns with it. */
 export function rotateGeometryCw<T extends ImageGeometry>(geometry: T): T {
-  const next: Record<ImageRotation, ImageRotation> = { 0: 90, 90: 180, 180: 270, 270: 0 };
-  return { ...geometry, rotation: next[geometry.rotation], crop: rotateRectCw(geometry.crop) };
+  return { ...geometry, rotation: CW_TURN[geometry.rotation], crop: rotateRectCw(geometry.crop) };
 }
 
 /**
