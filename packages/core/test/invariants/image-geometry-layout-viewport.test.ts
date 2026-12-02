@@ -22,6 +22,7 @@ import {
   exportFormatInfo,
   flipGeometryX,
   flipImage,
+  frameBackground,
   FULL_RECT,
   imageCropPixels,
   imageLayoutsEqual,
@@ -945,6 +946,37 @@ describe("image layout", () => {
         }
       }
     }
+    const hexArb = fc
+      .integer({ min: 0, max: 0xffffff })
+      .map((n) => `#${n.toString(16).padStart(6, "0")}`);
+    const lookArb = fc.record({
+      preset: fc.constantFrom(...PRESETS),
+      customMode: fc.constantFrom("solid" as const, "gradient" as const),
+      customColor: hexArb,
+      customColorEnd: hexArb,
+      customAngle: fc.integer({ min: -720, max: 720 }),
+    });
+    fc.assert(
+      fc.property(
+        frameArb,
+        lookArb,
+        fc.boolean(),
+        fc.constantFrom(...FORMATS),
+        (base, look, transparent, format) => {
+          const frame: FrameConfig = { ...base, ...look };
+          const result = resolveExportBackground({ frame, transparent, format });
+          const alpha = exportFormatInfo(format).alpha;
+          const visibleFrame = frame.enabled && frame.preset !== "none";
+          expect(result).toEqual(
+            visibleFrame && (!transparent || !alpha)
+              ? { kind: "frame", background: frameBackground(frame) }
+              : { kind: alpha ? "transparent" : "matte" },
+          );
+          expect(alpha || result.kind !== "transparent").toBe(true);
+        },
+      ),
+      RUNS,
+    );
   });
 
   // 4098x4095 is just over SAFE_CANVAS_PIXELS (16,781,310 px). scaleToFitArea gives 0.99988, and

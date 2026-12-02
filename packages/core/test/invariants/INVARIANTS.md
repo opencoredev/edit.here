@@ -59,9 +59,9 @@ a `CEX` needs a run that fails with an assertion on a pinned example.
 - **INV-KEY-13** Matching is total: any key event in any scope resolves to a catalog action or `null` without throwing.
 - **INV-KEY-14** No key press matches two actions of the same scope, so declaration order never decides a conflict.
 
-## Editor machine (`machine.ts`: editorMachine), by exhaustive model check
+## Editor machine (`machine.ts`: editorMachine), by exhaustive model check and random walks
 
-`test/invariants/machine.test.ts` explores the machine breadth-first to depth 7 over 19 abstract steps (three kinds of file open, detection settling newest-first, oldest-first or crashing, every shell event, and the toast clock) with a deferred detection actor, deduplicating about 1,150 abstract states. Each invariant below holds over every recorded state or transition.
+`test/invariants/machine.test.ts` explores the machine breadth-first to depth 7 over 19 abstract steps (three kinds of file open, detection settling newest-first, oldest-first or crashing, every shell event, and the toast clock) with a deferred detection actor, deduplicating about 1,150 abstract states. Each invariant below holds over every recorded state or transition. Beside that check, a fast-check property runs random walks of up to 30 picks over the same steps (some picks are short runs such as `export.start > export.done` that reach the rarer transitions) through the same harness, with no cap on pending detections, and asserts the invariant on every transition.
 
 - **INV-MACH-01** `idle` never holds a session; `editing` and `exporting` always do.
 - **INV-MACH-02** An error message is set exactly in the `error` state, and `error` never holds a session.

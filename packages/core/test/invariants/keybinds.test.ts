@@ -85,6 +85,24 @@ describe("keybind catalog invariants", () => {
       });
       expect(entry.action.startsWith(`${entry.scope}.`)).toBe(true);
     }
+    const actions = Object.keys(KEYBIND_CATALOG);
+    fc.assert(
+      fc.property(fc.nat({ max: actions.length - 1 }), (index) => {
+        const action = actions[index];
+        const at = KEYBIND_ENTRIES.flatMap((e, i) => (e.action === action ? [i] : []));
+        expect(at).toEqual([index]);
+        const entry = KEYBIND_ENTRIES[index];
+        if (entry === undefined) return false;
+        const def = KEYBIND_CATALOG[entry.action];
+        expect({ scope: entry.scope, keys: entry.keys, label: entry.label }).toEqual({
+          scope: def.scope,
+          keys: def.keys,
+          label: def.label,
+        });
+        return entry.action.startsWith(`${entry.scope}.`);
+      }),
+      { numRuns: 200 },
+    );
   });
 
   it("INV-KEY-02: keybindsForScope partitions the entries by scope and keeps their order", () => {
@@ -97,6 +115,22 @@ describe("keybind catalog invariants", () => {
         part.map((e) => KEYBIND_ENTRIES.indexOf(e)).toSorted((a, b) => a - b),
       );
     }
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...KEYBIND_ENTRIES),
+        fc.constantFrom(...KEYBIND_ENTRIES),
+        (entry, other) => {
+          for (const scope of SCOPES)
+            expect(keybindsForScope(scope).includes(entry)).toBe(scope === entry.scope);
+          if (other.scope !== entry.scope) return;
+          const part = keybindsForScope(entry.scope);
+          expect(Math.sign(part.indexOf(entry) - part.indexOf(other))).toBe(
+            Math.sign(KEYBIND_ENTRIES.indexOf(entry) - KEYBIND_ENTRIES.indexOf(other)),
+          );
+        },
+      ),
+      { numRuns: 300 },
+    );
   });
 
   it("INV-KEY-03: every listed combo triggers its own action in its scope: no binding is shadowed", () => {
@@ -112,6 +146,24 @@ describe("keybind catalog invariants", () => {
         }
       }
     }
+    fc.assert(
+      fc.property(
+        fc
+          .constantFrom(...ALL_COMBOS)
+          .chain(({ entry, combo }) =>
+            fc.tuple(
+              fc.constant(entry),
+              fc.constant(combo),
+              entry.scope === "global" ? scopeArb : fc.constant(entry.scope),
+              fc.constantFrom("meta" as const, "ctrl" as const),
+            ),
+          ),
+        ([entry, combo, scope, mod]) => {
+          expect(matchKeybind(canonicalInput(combo, mod), scope)).toBe(entry.action);
+        },
+      ),
+      { numRuns: 500 },
+    );
   });
 
   it("INV-KEY-04: Mod means Meta or Ctrl: swapping them never changes whether a combo matches", () => {
@@ -261,6 +313,20 @@ describe("keybind catalog invariants", () => {
         shown.set(label, combo);
       }
     }
+    const comboArb = fc.constantFrom(...ALL_COMBOS.map((c) => c.combo));
+    fc.assert(
+      fc.property(
+        comboArb,
+        comboArb,
+        fc.constantFrom("mac" as const, "other" as const),
+        (a, b, platform) => {
+          const same =
+            formatKeyCombo(a, platform).join(" ") === formatKeyCombo(b, platform).join(" ");
+          expect(!same || a === b).toBe(true);
+        },
+      ),
+      { numRuns: 1000 },
+    );
   });
 
   it("INV-KEY-12: a formatted combo is its modifiers in Mod, Alt, Shift order followed by one non-empty key label", () => {
@@ -303,6 +369,21 @@ describe("keybind catalog invariants", () => {
         expect({ press, hits: hits.length <= 1 ? [] : hits }).toEqual({ press, hits: [] });
       }
     }
+    const pressArb = fc.oneof(
+      inputArb,
+      fc.constantFrom(
+        ...ALL_COMBOS.flatMap(({ combo }) => variants(canonicalInput(combo, "ctrl"))),
+      ),
+    );
+    fc.assert(
+      fc.property(pressArb, fc.constantFrom(...SCOPES), (press, scope) => {
+        const hits = keybindsForScope(scope).filter((e) =>
+          e.keys.some((c) => comboMatches(c, press)),
+        );
+        expect(hits.length).toBeLessThanOrEqual(1);
+      }),
+      { numRuns: 1000 },
+    );
   });
 
   it("INV-KEY-13: matching is total: any key event in any scope resolves without throwing", () => {

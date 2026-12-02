@@ -1514,6 +1514,28 @@ describe("video playback (playback.ts)", () => {
       }),
     );
     expect(results.every(Boolean)).toBe(true);
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom<ShuttleKey>("j", "k", "l"), { maxLength: 30 }),
+        (presses) => {
+          let state = SHUTTLE_PAUSED;
+          let direction = 0;
+          let speed = 0;
+          for (const key of presses) {
+            state = nextShuttle(state, key);
+            const sign = key === "k" ? 0 : key === "l" ? 1 : -1;
+            speed = sign === 0 ? 0 : sign === direction ? Math.min(8, speed * 2) : 1;
+            direction = sign;
+            expect({ presses, rate: shuttleRate(state) }).toEqual({
+              presses,
+              rate: direction * speed,
+            });
+            expect(state.kind === "paused" || SHUTTLE_SPEEDS.includes(state.speed)).toBe(true);
+          }
+        },
+      ),
+      RUNS,
+    );
   });
 
   it("INV-PLAY-02: normalizeFrameRate is total, lands in [1, 240], is idempotent and keeps valid rates", () => {
@@ -1762,6 +1784,14 @@ describe("video export plan and codecs", () => {
       }),
     );
     expect(results.every(Boolean)).toBe(true);
+    fc.assert(
+      fc.property(formatArb, fc.shuffledSubarray(codecs), (format, listed) => {
+        const choice = chooseVideoEncoder({ format, encodable: new Set(listed) });
+        const first = videoEncodeCandidates(format).find((c) => listed.includes(c));
+        expect(choice.kind === "encode" ? choice.codec : undefined).toBe(first);
+      }),
+      RUNS,
+    );
   });
 
   it("INV-EXP-06: chooseAudioExport has no audio exactly when nothing is heard, copies only untouched copyable audio, and encodes only the container's codec", () => {
@@ -1915,5 +1945,24 @@ describe("video export plan and codecs", () => {
       ),
     );
     expect(results.every(Boolean)).toBe(true);
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.shuffledSubarray(audioCodecs),
+        fc.shuffledSubarray(videoCodecs),
+        (hasAudio, audio, video) => {
+          const encodableAudio = new Set(audio);
+          const encodableVideo = new Set(video);
+          const chosen = defaultVideoExportFormat({ hasAudio, encodableAudio, encodableVideo });
+          const mp4 = canWriteFormat("mp4", hasAudio, encodableAudio, encodableVideo);
+          const webm = canWriteFormat("webm", hasAudio, encodableAudio, encodableVideo);
+          expect(chosen).toBe(mp4 || !webm ? "mp4" : "webm");
+          expect(
+            !(mp4 || webm) || canWriteFormat(chosen, hasAudio, encodableAudio, encodableVideo),
+          ).toBe(true);
+        },
+      ),
+      RUNS,
+    );
   });
 });
