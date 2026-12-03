@@ -1052,7 +1052,7 @@ function ImageWorkspace({
         <input
           ref={pickerRef}
           type="file"
-          accept="image/*"
+          accept="image/*,.heic,.heif"
           multiple
           className="hidden"
           tabIndex={-1}

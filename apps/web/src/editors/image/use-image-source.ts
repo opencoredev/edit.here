@@ -1,5 +1,6 @@
 import { scaleToFitEdge, type ImageSize } from "@edit-here/core";
 import { useEffect, useState } from "react";
+import { decodeImageFile } from "../../lib/decode-image-file";
 
 /** Longest preview edge. Big enough for a sharp stage on a 2× display, small enough to redraw per frame. */
 export const PREVIEW_EDGE = 2560;
@@ -20,7 +21,7 @@ export type ImageSourceState =
 /** Decodes an image file into a full-size bitmap and a preview-sized one. */
 export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<DecodedImage> {
   // Decoding happens off the main thread; EXIF orientation is applied ("from-image").
-  const full = await createImageBitmap(file);
+  const full = await decodeImageFile(file, signal);
   if (signal?.aborted === true) {
     full.close();
     throw new DOMException("Aborted", "AbortError");

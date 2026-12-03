@@ -1,0 +1,73 @@
+/**
+ * Decodes HEIC/HEIF photos with libheif (LGPL-3.0, a separate self-hosted .wasm) for browsers that
+ * can't read them. Each decode gets a fresh worker, terminated after, so libheif's memory goes with
+ * it. Only `decode-image-file.ts` talks to this worker.
+ */
+import createLibheif, { type HeifImage, type LibHeif } from "libheif-js/libheif-wasm/libheif.js";
+import wasmUrl from "libheif-js/libheif-wasm/libheif.wasm?url";
+
+export type HeifRequest = { readonly bytes: ArrayBuffer };
+
+export type HeifResponse =
+  | { readonly kind: "decoded"; readonly bitmap: ImageBitmap }
+  | { readonly kind: "failed"; readonly message: string };
+
+async function loadLibheif(): Promise<LibHeif> {
+  const response = await fetch(wasmUrl);
+  if (!response.ok) throw new Error(`The HEIF decoder didn't load (${response.status}).`);
+  const wasmBinary = await response.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    let lib: LibHeif | null = null;
+    let ready = false;
+    lib = createLibheif({
+      wasmBinary,
+      onRuntimeInitialized: () => {
+        ready = true;
+        if (lib !== null) resolve(lib);
+      },
+      onAbort: (reason) => reject(new Error(`The HEIF decoder stopped: ${String(reason)}`)),
+    });
+    if (ready) resolve(lib);
+  });
+}
+
+function display(image: HeifImage): Promise<ImageData> {
+  const target = new ImageData(image.get_width(), image.get_height());
+  return new Promise((resolve, reject) => {
+    image.display(target, (result) => {
+      if (result === null) reject(new Error("This HEIF image couldn't be decoded."));
+      else resolve(result);
+    });
+  });
+}
+
+async function decode(bytes: ArrayBuffer): Promise<ImageBitmap> {
+  const lib = await loadLibheif();
+  const images = new lib.HeifDecoder().decode(new Uint8Array(bytes));
+  try {
+    // The primary item is the photo; bursts and multi-image files list others first.
+    const image = images.find((candidate) => candidate.is_primary()) ?? images[0];
+    if (image === undefined) throw new Error("This HEIF file holds no image.");
+    return await createImageBitmap(await display(image));
+  } finally {
+    for (const image of images) image.free();
+  }
+}
+
+self.addEventListener("message", (event: MessageEvent<HeifRequest>) => {
+  void decode(event.data.bytes).then(
+    (bitmap) => {
+      const response: HeifResponse = { kind: "decoded", bitmap };
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker posts to its page; there is no origin to name
+      self.postMessage(response, { transfer: [bitmap] });
+    },
+    (cause: unknown) => {
+      const response: HeifResponse = {
+        kind: "failed",
+        message: cause instanceof Error ? cause.message : "This HEIF image couldn't be decoded.",
+      };
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker posts to its page; there is no origin to name
+      self.postMessage(response);
+    },
+  );
+});
