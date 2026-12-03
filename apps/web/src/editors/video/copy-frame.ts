@@ -3,7 +3,7 @@ import {
   cropToPixels,
   getActiveCrop,
   orientedFrameSize,
-  type ToastAction,
+  type ToastJobAction,
   type VideoDocumentState,
 } from "@edit-here/core";
 import { handOffUnlessAborted } from "../../lib/abortable";
@@ -64,8 +64,8 @@ export function writeFrameToClipboard<Item>(args: {
   readonly png: Promise<Blob>;
   readonly clipboard: { write(items: Item[]): Promise<void> };
   readonly toItem: (png: Promise<Blob>) => Item;
-  readonly fallback: ToastAction;
-  readonly onStatus: (message: string, tone: "success" | "error", action?: ToastAction) => void;
+  readonly fallback: ToastJobAction;
+  readonly onStatus: (message: string, tone: "success" | "error", action?: ToastJobAction) => void;
   readonly signal: AbortSignal;
   /** Called as the PNG goes to the clipboard, when the copy can no longer be cancelled. */
   readonly onHandOff: () => void;

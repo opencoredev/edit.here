@@ -145,7 +145,7 @@ describe("copy (settleCopy + video frame copy)", () => {
         },
       },
       toItem: () => "item",
-      fallback: { label: "Download PNG", run: () => {} },
+      fallback: { label: "Download PNG", run: async () => {} },
       signal: new AbortController().signal,
       onHandOff: () => {},
       onStatus: (message, tone) => statuses.push(`${tone}:${message}`),
@@ -163,7 +163,7 @@ describe("copy (settleCopy + video frame copy)", () => {
 
   it("video frame copy rejects after its error toast, which offers the download, when the clipboard refuses", async () => {
     const statuses: string[] = [];
-    const fallback = { label: "Download PNG", run: () => {} };
+    const fallback = { label: "Download PNG", run: async () => {} };
     const result = writeFrameToClipboard({
       png: Promise.resolve(new Blob(["png"])),
       clipboard: { write: () => Promise.reject(new Error("Write permission denied.")) },
@@ -205,7 +205,7 @@ describe("writeFrameToClipboard: cancel", () => {
           pending = png;
           return "item";
         },
-        fallback: { label: "Download PNG", run: () => {} },
+        fallback: { label: "Download PNG", run: async () => {} },
         signal: job.signal,
         onHandOff: () => statuses.push("handed off"),
         onStatus: (message, tone) => statuses.push(`${tone}:${message}`),

@@ -3,7 +3,7 @@ import {
   matchKeybind,
   type ColorMode,
   type MediaKind,
-  type ToastAction,
+  type ToastJobAction,
   type ToastTone,
 } from "@edit-here/core";
 import { domAnimation, LazyMotion } from "motion/react";
@@ -91,6 +91,8 @@ const UNSAVED_MESSAGES: Readonly<Record<UnsavedReason, { message: string; tone: 
 
 /** How long a Copy main button reads "Copied". */
 const COPIED_MS = 1500;
+/** How long a close or open waits for a copy already handed to the clipboard. */
+const HANDOFF_WAIT_MS = 2000;
 
 function readStoredColorMode(): ColorMode {
   try {
@@ -153,8 +155,25 @@ type Restore = {
  */
 type Boot = "checking" | "restoring" | "ready";
 
-/** A running export or copy. */
-type Job = { readonly controller: AbortController; handedOff: boolean };
+/**
+ * A running export or copy. `afterEnd` is a close or open of a file that waits for a copy whose
+ * PNG already went to the clipboard; `afterEndTimer` lets it go ahead if the copy never reports.
+ */
+type Job = {
+  readonly controller: AbortController;
+  handedOff: boolean;
+  afterEnd: (() => void) | null;
+  afterEndTimer: ReturnType<typeof setTimeout> | null;
+};
+
+/** Runs the close or open that waited for `job`, once. */
+function releaseAfterEnd(job: Job): void {
+  if (job.afterEndTimer !== null) clearTimeout(job.afterEndTimer);
+  job.afterEndTimer = null;
+  const change = job.afterEnd;
+  job.afterEnd = null;
+  change?.();
+}
 
 export function App() {
   const [colorMode, setColorMode] = useState<ColorMode>(readStoredColorMode);
@@ -275,7 +294,12 @@ export function App() {
   /** The running copy's PNG reached the clipboard, which can't take it back. */
   const [handedOff, setHandedOff] = useState(false);
   const startJob = useCallback((): Job => {
-    const job = { controller: new AbortController(), handedOff: false };
+    const job: Job = {
+      controller: new AbortController(),
+      handedOff: false,
+      afterEnd: null,
+      afterEndTimer: null,
+    };
     jobRef.current = job;
     setHandedOff(false);
     return job;
@@ -294,27 +318,51 @@ export function App() {
     dropJob();
     return true;
   }, [dropJob]);
+  /**
+   * Closes or replaces the open file once the running job lets go: at once, cancelling the job,
+   * unless it is a copy whose PNG already went to the clipboard. The clipboard can't give that
+   * back, so the change waits until the copy lands or fails, and the PNG never lands after its
+   * file is gone. A later change replaces one still waiting. A write the browser never settles
+   * holds the file for at most HANDOFF_WAIT_MS.
+   */
+  const afterJob = useCallback(
+    (change: () => void) => {
+      const job = jobRef.current;
+      if (job === null || !job.handedOff) {
+        dropJob();
+        change();
+        return;
+      }
+      job.afterEnd = change;
+      job.afterEndTimer ??= setTimeout(() => {
+        if (jobRef.current === job) dropJob();
+        releaseAfterEnd(job);
+      }, HANDOFF_WAIT_MS);
+    },
+    [dropJob],
+  );
 
   const openFile = useCallback(
     (file: File, id: string = randomId(), source: OpenSource = "file"): string => {
       // A file opened over a running export replaces it; the machine takes no open while exporting.
-      dropJob();
-      sampleTicket.current += 1;
-      setLoadingSample(null);
-      pendingOpens.current.begin({ id, source, openId: sessionIdRef.current });
-      // Keep the open file (it stays mounted while the new one is detected) and the new one.
-      setFiles((previous) => {
-        const next = new Map<string, File>();
-        const openId = sessionIdRef.current;
-        const openFileValue = openId === undefined ? undefined : previous.get(openId);
-        if (openId !== undefined && openFileValue !== undefined) next.set(openId, openFileValue);
-        next.set(id, file);
-        return next;
+      afterJob(() => {
+        sampleTicket.current += 1;
+        setLoadingSample(null);
+        pendingOpens.current.begin({ id, source, openId: sessionIdRef.current });
+        // Keep the open file (it stays mounted while the new one is detected) and the new one.
+        setFiles((previous) => {
+          const next = new Map<string, File>();
+          const openId = sessionIdRef.current;
+          const openFileValue = openId === undefined ? undefined : previous.get(openId);
+          if (openId !== undefined && openFileValue !== undefined) next.set(openId, openFileValue);
+          next.set(id, file);
+          return next;
+        });
+        send({ type: "file.open", id, file });
       });
-      send({ type: "file.open", id, file });
       return id;
     },
-    [dropJob, send],
+    [afterJob, send],
   );
 
   /** Opens the first file; the editor then adds the others it accepts (more pictures). */
@@ -348,13 +396,25 @@ export function App() {
                   message:
                     "The sample still couldn't load. Reload edit.here to get the latest version.",
                   tone: "error",
-                  action: { label: "Reload", run: () => window.location.reload() },
+                  action: {
+                    label: "Reload",
+                    run: () => {
+                      window.location.reload();
+                      return true;
+                    },
+                  },
                 }
               : {
                   type: "toast.show",
                   message: "The sample couldn't load. Check your connection and try again.",
                   tone: "error",
-                  action: { label: "Try again", run: () => void open(kind, true) },
+                  action: {
+                    label: "Try again",
+                    run: () => {
+                      void open(kind, true);
+                      return true;
+                    },
+                  },
                 },
           );
           return;
@@ -475,9 +535,10 @@ export function App() {
   // --- editor callbacks -------------------------------------------------------------------
   const sessionId = session?.id;
   // An editor speaks only for its own file: a late report from a closed one is dropped, and its
-  // action runs only while that file is still open.
+  // action runs only while that file is still open. It runs as a job, so Escape or closing the
+  // file cancels it; while another job runs it doesn't start and its toast stays.
   const onStatus = useCallback(
-    (message: string, tone: ToastTone = "info", action?: ToastAction) => {
+    (message: string, tone: ToastTone = "info", action?: ToastJobAction) => {
       if (session === null || sessionRef.current !== session) return;
       send({
         type: "toast.show",
@@ -489,13 +550,23 @@ export function App() {
               action: {
                 label: action.label,
                 run: () => {
-                  if (sessionRef.current === session) action.run();
+                  if (sessionRef.current !== session) return true;
+                  if (jobRef.current !== null) return false;
+                  const job = startJob();
+                  send({ type: "export.start", label: action.label });
+                  const end = () => {
+                    if (jobRef.current !== job) return;
+                    jobRef.current = null;
+                    send({ type: "export.end" });
+                  };
+                  action.run(job.controller.signal).then(end, end);
+                  return true;
                 },
               },
             }),
       });
     },
-    [send, session],
+    [send, session, startJob],
   );
 
   // A file that fails to decode is not an open; Home says why.
@@ -663,6 +734,7 @@ export function App() {
                   label: `Export ${other.label}`,
                   run: () => {
                     if (sessionRef.current === session) void runExportRef.current?.(other.id);
+                    return true;
                   },
                 },
               },
@@ -704,18 +776,22 @@ export function App() {
         end();
         return;
       }
+      // A close or open that waited for this copy goes ahead once it is reported.
       settleCopy(result, {
         onCopied: () => {
-          if (!end()) return;
-          setCopied(true);
-          if (announce) {
-            send({ type: "toast.show", message: "Copied to the clipboard.", tone: "success" });
+          if (end()) {
+            if (job.afterEnd === null) setCopied(true);
+            if (announce) {
+              send({ type: "toast.show", message: "Copied to the clipboard.", tone: "success" });
+            }
+            if (kind !== undefined) trackEvent("image_copied", { kind });
           }
-          if (kind !== undefined) trackEvent("image_copied", { kind });
+          releaseAfterEnd(job);
         },
         // The editor reports its own copy errors.
         onFailed: () => {
           if (end()) setCopied(false);
+          releaseAfterEnd(job);
         },
       });
     },
@@ -729,13 +805,14 @@ export function App() {
   }, [copied]);
 
   const closeFile = useCallback(() => {
-    dropJob();
-    pendingAppend.current = null;
-    setCopied(false);
-    send({ type: "session.close" });
-    // Home stays home after a reload; the project stays in the recent list.
-    void clearActivePointer();
-  }, [dropJob, send]);
+    afterJob(() => {
+      pendingAppend.current = null;
+      setCopied(false);
+      send({ type: "session.close" });
+      // Home stays home after a reload; the project stays in the recent list.
+      void clearActivePointer();
+    });
+  }, [afterJob, send]);
 
   // Escape cancels a running export or copy before the editor sees the key. An open dialog or
   // menu closes first.

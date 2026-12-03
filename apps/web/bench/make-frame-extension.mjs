@@ -5,9 +5,10 @@
  * what the frozen cases never reach: packet-copy MP4 trims next to B-frames and tightly clustered
  * variable-rate frames, and audio that plays where there is no picture. It also writes
  * frames-ext/frames.json in the corpus table format plus "pictureEnd", where the last picture
- * ends ("end" is the end of the longer track). Run it only to change the extension.
+ * ends ("end" is the end of the longer track). Run it only to change the extension. Name
+ * fixtures to build only those and keep the other entries of frames.json as they are.
  *
- *   node apps/web/bench/make-frame-extension.mjs   (needs ffmpeg with libx264)
+ *   node apps/web/bench/make-frame-extension.mjs [name...]   (needs ffmpeg with libx264)
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -137,6 +138,12 @@ const FIXTURES = [
       "copy",
     ],
   },
+  {
+    // The frozen corpus's picture without its sound: the picture runs to the end of the file.
+    name: "h264-picture.mp4",
+    rate: "30",
+    args: ["-i", source, "-map", "0:v", "-c", "copy"],
+  },
 ];
 
 const probe = (file, stream, entries) =>
@@ -148,8 +155,10 @@ const probe = (file, stream, entries) =>
     ),
   );
 
-const table = {};
-for (const f of FIXTURES) {
+const only = process.argv.slice(2);
+const table =
+  only.length === 0 ? {} : JSON.parse(readFileSync(path.join(out, "frames.json"), "utf8"));
+for (const f of FIXTURES.filter((x) => only.length === 0 || only.includes(x.name))) {
   const file = path.join(out, f.name);
   ffmpeg([...f.args, ...BITEXACT, file]);
   const frames = probe(
@@ -159,11 +168,12 @@ for (const f of FIXTURES) {
   ).frames;
   const times = frames.map((x) => Number(x.best_effort_timestamp_time));
   const pictureEnd = Number((times.at(-1) + Number(frames.at(-1).duration_time)).toFixed(6));
-  const audio = probe(file, "a:0", "frame=best_effort_timestamp_time,duration_time").frames;
+  const audio = probe(file, "a:0", "frame=best_effort_timestamp_time,duration_time").frames ?? [];
   const last = audio.at(-1);
-  const audioEnd = Number(
-    (Number(last.best_effort_timestamp_time) + Number(last.duration_time)).toFixed(6),
-  );
+  const audioEnd =
+    last === undefined
+      ? 0
+      : Number((Number(last.best_effort_timestamp_time) + Number(last.duration_time)).toFixed(6));
   table[f.name] = {
     sha256: createHash("sha256").update(readFileSync(file)).digest("hex"),
     rate: f.rate,

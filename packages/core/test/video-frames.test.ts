@@ -357,6 +357,11 @@ describe("audio-only spans", () => {
     expect(step(tail, frameMidpoint(tail, 0), -1)).toBe(frameMidpoint(tail, 0));
   });
 
+  it("steps back from the end of a picture that runs to the end", () => {
+    expect(frameAt(tail, step(tail, 1, -1, 1))).toBe(28);
+    expect(step(tail, 1, 1, 1)).toBe(frameMidpoint(tail, 29));
+  });
+
   it("parks a trim edge in sound where marking it again keeps the cut", () => {
     const cases = [
       { frames: tail, edge: "out", time: 4.5 },

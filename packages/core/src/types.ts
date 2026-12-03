@@ -237,10 +237,22 @@ export type VideoDocumentState = {
 
 export type ToastTone = "info" | "success" | "error";
 
-/** A button on a toast that offers the way out, such as downloading what couldn't be copied. */
+/**
+ * A button on a toast that offers the way out, such as downloading what couldn't be copied. `run`
+ * returns false when it can't start yet, so the toast stays for another try.
+ */
 export type ToastAction = {
   readonly label: string;
-  readonly run: () => void;
+  readonly run: () => boolean;
+};
+
+/**
+ * A toast button whose work the shell runs as a job, like an export: it shows as busy, and
+ * Escape or closing the file aborts `signal`, after which nothing it finishes may land.
+ */
+export type ToastJobAction = {
+  readonly label: string;
+  readonly run: (signal: AbortSignal) => Promise<void>;
 };
 
 export type ToastMessage = {

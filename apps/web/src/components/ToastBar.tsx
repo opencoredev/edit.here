@@ -66,8 +66,7 @@ function Toast({ toast, onDismiss }: { toast: ToastMessage; onDismiss: (id: numb
           variant="secondary"
           className="h-7! shrink-0"
           onClick={() => {
-            toast.action?.run();
-            onDismiss(toast.id);
+            if (toast.action?.run() !== false) onDismiss(toast.id);
           }}
         >
           {toast.action.label}
