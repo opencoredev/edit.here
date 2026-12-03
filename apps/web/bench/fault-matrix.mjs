@@ -1400,7 +1400,19 @@ async function main() {
     for (const out of row.outputs ?? []) {
       const frames = execFileSync(
         "ffmpeg",
-        ["-v", "error", "-i", out.file, "-map", "0", "-f", "framemd5", "-"],
+        [
+          "-v",
+          "error",
+          "-i",
+          out.file,
+          "-map",
+          "0",
+          // PNG is lossless: hash its pixels as RGBA, whichever color type the encoder wrote.
+          ...(/\.png$/i.test(out.name) ? ["-pix_fmt", "rgba"] : []),
+          "-f",
+          "framemd5",
+          "-",
+        ],
         { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
       );
       const body = frames
