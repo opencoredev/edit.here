@@ -247,6 +247,15 @@ describe("findCopyStart", () => {
       1.005,
     );
   });
+
+  it("refuses a keyframe 56 microseconds before the selected frame", () => {
+    // Keyframe 30 at 1.000000 s, selected frame 31 at 1.000056 s: distinct packet timestamps.
+    const frame = { start: 1.000056, end: 1.066667 };
+    expect(findCopyStart({ start: 1.000056, frameRate: fps, keyframes: [1, 2], frame })).toBeNull();
+    expect(
+      findCopyStart({ start: 1.000056, frameRate: fps, keyframes: [1, 1.000056], frame }),
+    ).toBe(1.000056);
+  });
 });
 
 describe("isCopyExact", () => {

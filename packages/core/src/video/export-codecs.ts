@@ -215,6 +215,8 @@ export function findCopyStart(args: {
   /**
    * The selected frame's span on the file's frame times. On a variable-rate file a keyframe within
    * half a nominal frame can still be another frame, so only a keyframe inside this span counts.
+   * The frame times are the packets' own timestamps, so the span is matched to the microsecond:
+   * packets ticks apart are different pictures.
    */
   readonly frame?: { readonly start: number; readonly end: number } | undefined;
 }): number | null {
@@ -224,7 +226,7 @@ export function findCopyStart(args: {
   for (const keyframe of args.keyframes) {
     const distance = Math.abs(keyframe - args.start);
     if (distance > tolerance) continue;
-    if (frame !== undefined && (keyframe < frame.start - 1e-4 || keyframe >= frame.end - 1e-4)) {
+    if (frame !== undefined && (keyframe < frame.start - 1e-6 || keyframe >= frame.end - 1e-6)) {
       continue;
     }
     if (best === null || distance < Math.abs(best - args.start)) best = keyframe;
