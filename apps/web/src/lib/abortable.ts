@@ -41,9 +41,12 @@ export function handOffUnlessAborted<T>(
   signal: AbortSignal,
   onHandOff: () => void,
 ): Promise<T> {
-  return untilAborted(work, signal).then((value) => {
+  const handed = untilAborted(work, signal).then((value) => {
     signal.throwIfAborted();
     onHandOff();
     return value;
   });
+  // The clipboard may refuse before it reads the PNG; its own rejection reports that.
+  handed.catch(() => undefined);
+  return handed;
 }

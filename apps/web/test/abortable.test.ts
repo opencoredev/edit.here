@@ -66,4 +66,20 @@ describe("handOffUnlessAborted", () => {
     await expect(pending).rejects.toBeInstanceOf(DOMException);
     expect(onHandOff).not.toHaveBeenCalled();
   });
+
+  it("leaves no unhandled rejection when nobody reads the result", async () => {
+    const unhandled = vi.fn<(reason: unknown) => void>();
+    process.on("unhandledRejection", unhandled);
+    try {
+      handOffUnlessAborted(
+        Promise.reject(new Error("encode")),
+        new AbortController().signal,
+        () => {},
+      );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
 });
