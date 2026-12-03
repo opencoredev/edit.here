@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cutAtPlayhead,
   frameAt,
   frameBefore,
   frameEnd,
@@ -7,6 +8,7 @@ import {
   frameStart,
   correctFrameSeek,
   frameTimesFromTimestamps,
+  hasPictureAt,
   nudgeTrimEdge,
   sharedFrameSpans,
   sharedTimestampAt,
@@ -272,5 +274,36 @@ describe("a long run of frames that share a timestamp", () => {
     expect(performance.now() - started).toBeLessThan(1000);
     expect(last).toBeCloseTo(frameStart(frames, count), 9);
     expect(spanOf(0)).toBeNull();
+  });
+});
+
+describe("audio-only spans", () => {
+  const fps = 30;
+  const grid = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => from + i / fps);
+  // One second of picture under six seconds of sound, and the same picture starting at 1 s.
+  const tail = times(grid(0, 30), 1);
+  const lead = times(grid(1, 30), 2);
+
+  it("finds no picture after the last frame or before the first", () => {
+    expect(hasPictureAt(tail, 0.5)).toBe(true);
+    expect(hasPictureAt(tail, 1)).toBe(false);
+    expect(hasPictureAt(tail, 4.5)).toBe(false);
+    expect(hasPictureAt(lead, 0.5)).toBe(false);
+    expect(hasPictureAt(lead, 1)).toBe(true);
+    expect(hasPictureAt(lead, 1.99)).toBe(true);
+  });
+
+  it("cuts at the playhead where no picture covers it", () => {
+    expect(cutAtPlayhead({ frames: tail, time: 4.5, edge: "end" })).toBe(4.5);
+    expect(cutAtPlayhead({ frames: tail, time: 4.5, edge: "start" })).toBe(4.5);
+    expect(cutAtPlayhead({ frames: lead, time: 0.5, edge: "start" })).toBe(0.5);
+    expect(cutAtPlayhead({ frames: lead, time: 0.25, edge: "end" })).toBe(0.25);
+  });
+
+  it("cuts at the frame's edges where a picture shows", () => {
+    expect(cutAtPlayhead({ frames: tail, time: 0.51, edge: "start" })).toBeCloseTo(0.5, 9);
+    expect(cutAtPlayhead({ frames: tail, time: 0.51, edge: "end" })).toBeCloseTo(16 / fps, 9);
+    expect(cutAtPlayhead({ frames: lead, time: 1.99, edge: "end" })).toBe(2);
   });
 });

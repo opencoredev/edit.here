@@ -97,6 +97,29 @@ export function frameMidpoint(frames: FrameTimes, index: number): number {
   return (frameStart(frames, index) + frameEnd(frames, index)) / 2;
 }
 
+/**
+ * Whether a picture shows at `time`. Sound can run before the first frame or after the last;
+ * there the editor works at the playhead's own time instead of a frame's.
+ */
+export function hasPictureAt(frames: FrameTimes, time: number): boolean {
+  return time >= frames.starts[0] - EPSILON && time < frames.end - EPSILON;
+}
+
+/**
+ * Where an edit at the playhead cuts: the start or end of the frame shown at `time`, or `time`
+ * itself where no picture shows.
+ */
+export function cutAtPlayhead(args: {
+  readonly frames: FrameTimes;
+  readonly time: number;
+  readonly edge: "start" | "end";
+}): number {
+  const { frames, time } = args;
+  if (!hasPictureAt(frames, time)) return time;
+  const index = frameAt(frames, time);
+  return args.edge === "start" ? frameStart(frames, index) : frameEnd(frames, index);
+}
+
 /** The middle of the frame one before or after the one shown at `time`, kept inside the video. */
 export function stepFrameTime(args: {
   readonly frames: FrameTimes;

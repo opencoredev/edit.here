@@ -18,11 +18,12 @@ import {
   formatDurationLabel,
   formatTimecode,
   correctFrameSeek,
+  cutAtPlayhead,
   frameAt,
-  frameEnd,
   frameStart,
   FULL_RECT,
   getActiveCrop,
+  hasPictureAt,
   getExportRanges,
   getKeptVideoDuration,
   getOutputDuration,
@@ -449,8 +450,8 @@ function VideoWorkspace({
    */
   const seek = useCallback(
     (time: number, within?: { readonly start: number; readonly end: number }) => {
-      // Past the last picture (audio that runs longer) there is no frame to aim at.
-      if (time >= frames.end) {
+      // Before the first picture or past the last (audio that runs longer) there is no frame to aim at.
+      if (!hasPictureAt(frames, time)) {
         seekExact(time);
         return;
       }
@@ -645,7 +646,7 @@ function VideoWorkspace({
       split: () =>
         editAt(
           splitVideoAtTime,
-          frameStart(frames, frameAt(frames, playhead.get())),
+          cutAtPlayhead({ frames, time: playhead.get(), edge: "start" }),
           "Move playhead inside a clip to split",
         ),
       cut: () => {
@@ -656,7 +657,7 @@ function VideoWorkspace({
       toggleSegment: (id: string) =>
         setSegments(toggleDeleteVideoSegment(docRef.current.segments, id)),
       inPoint: () => {
-        const time = frameStart(frames, frameAt(frames, playhead.get()));
+        const time = cutAtPlayhead({ frames, time: playhead.get(), edge: "start" });
         editAt(
           setVideoInPoint,
           time,
@@ -666,8 +667,11 @@ function VideoWorkspace({
         );
       },
       outPoint: () => {
-        // The out point keeps the frame under the playhead.
-        const time = Math.min(duration, frameEnd(frames, frameAt(frames, playhead.get())));
+        // The out point keeps the frame under the playhead, or cuts at it where no picture shows.
+        const time = Math.min(
+          duration,
+          cutAtPlayhead({ frames, time: playhead.get(), edge: "end" }),
+        );
         editAt(
           setVideoOutPoint,
           time,
