@@ -99,10 +99,12 @@ export function frameMidpoint(frames: FrameTimes, index: number): number {
 
 /**
  * Whether a picture shows at `time`. Sound can run before the first frame or after the last;
- * there the editor works at the playhead's own time instead of a frame's.
+ * there the editor works at the playhead's own time instead of a frame's. Any time before the
+ * first frame's start is sound, however close: a trim edge on that start parks the playhead a
+ * fraction of a microsecond before it, and marking there must not take in the first frame.
  */
 export function hasPictureAt(frames: FrameTimes, time: number): boolean {
-  return time >= frames.starts[0] - EPSILON && time < frames.end - EPSILON;
+  return time >= frames.starts[0] && time < frames.end - EPSILON;
 }
 
 /**
