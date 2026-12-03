@@ -23,7 +23,7 @@
  *     beep where none should be, costs 10 (100 ms).
  * A case that fails to run (timeout, no download, a barcode the page can't read) costs 1000.
  *
- * Scorer extension. Eleven more cases cover what the frozen 29 never reach; the frozen cases,
+ * Scorer extension. Twelve more cases cover what the frozen 29 never reach; the frozen cases,
  * their expected outputs and every threshold are unchanged. The "copy" script runs trim-key with
  * MP4 picked in the Export menu, so an H.264 trim takes the packet-copy path next to B-frames.
  * Fixtures in fixtures/frames-ext/ (make-frame-extension.mjs, its own frames.json) add a fixed
@@ -34,6 +34,8 @@
  * frame costs the frames between them. "dense-step" steps onto that frame with the arrows.
  * Where no picture covers s, the truth is s itself: I, O and S cut there, the kept audio is scored
  * by its beeps, and a playhead that doesn't stay within half a frame of s costs the frames it moved.
+ * ["trimEnd", s, "ArrowRight"] drags the Trim end grip to s seconds, presses the arrow on it and
+ * moves focus off it; a mark after it in sound is at the grip's time, scored the same way.
  *
  * Before any browser starts, the bench scores two ffmpeg-made exports of a known edit: an exact
  * one must score 0 and one that is a frame late with audio 20 ms early must not. The fixtures
@@ -207,6 +209,12 @@ const EXTENSION_SCRIPTS = {
     ["seek", 0.5],
     ["key", "i"],
   ],
+  // Out dragged into the sound before the first picture and nudged onto that picture's start,
+  // then marked again with O: the out stays there and the export keeps no picture.
+  "audio-out-edge": [
+    ["trimEnd", 0.99, "ArrowRight"],
+    ["key", "o"],
+  ],
 };
 
 const EXTENSION_CASES = [
@@ -220,14 +228,15 @@ const EXTENSION_CASES = [
     ["h264-tail.mp4", "audio-out"],
     ["h264-tail.mp4", "audio-split"],
     ["h264-lead.mp4", "audio-in"],
+    ["h264-lead.mp4", "audio-out-edge"],
   ].map(([name, script]) => ({ id: name + " " + script, name, script, dir: extensionDir })),
 ];
 const EXTENSION_IDS =
   "h264-30.mp4 copy|h264-2997.mp4 copy|h264-23976.mp4 copy|h264-5994.mp4 copy|h264-vfr.mp4 copy|" +
   "h264-bframes.mp4 copy-out|h264-dense.mp4 copy-in|h264-dense.mp4 dense-step|" +
   "h264-tail.mp4 audio-out|" +
-  "h264-tail.mp4 audio-split|h264-lead.mp4 audio-in";
-const EXPECTED_EXTENSION_CASES = 11;
+  "h264-tail.mp4 audio-split|h264-lead.mp4 audio-in|h264-lead.mp4 audio-out-edge";
+const EXPECTED_EXTENSION_CASES = 12;
 
 // ---------------------------------------------------------------------------------------------
 // The edit as the user saw it, in frames
@@ -325,8 +334,16 @@ function run(cmd, args, encoding) {
   });
 }
 
-/** Every video frame of a file in presentation order: its barcode and its time. */
+/** Every video frame of a file in presentation order: its barcode and its time. None without video. */
 function decodeFrames(file) {
+  const streams = JSON.parse(
+    run(
+      "ffprobe",
+      ["-v", "error", "-select_streams", "v", "-show_entries", "stream=index", "-of", "json", file],
+      "utf8",
+    ),
+  ).streams;
+  if (streams.length === 0) return [];
   const probe = JSON.parse(
     run(
       "ffprobe",
@@ -478,6 +495,12 @@ function scoreExport({ table, clips, frames, beeps }) {
   // Clips from expectedSpans carry their edges in seconds; the frozen cases' clips don't.
   const from = (clip) => clip.from ?? end(clip.start);
   const to = (clip) => clip.to ?? end(clip.end);
+  // A kept clip with no picture (sound before the first frame or after the last) places its beeps
+  // by the output time of its sound, the kept clips before it laid end to end.
+  const soundAt = (clip, k) =>
+    clips
+      .slice(0, clips.indexOf(clip))
+      .reduce((t, c) => t + (to(c) - from(c)) / c.speed, (k - from(clip)) / clip.speed);
   for (let k = 0; k < Math.ceil(table.end); k++) {
     const clip = clips.find((c) => k + BEEP_SECONDS > from(c) && k < to(c));
     if (clip === undefined) continue;
@@ -487,11 +510,14 @@ function scoreExport({ table, clips, frames, beeps }) {
       k >= from(clip) - 1e-9 && k + BEEP_SECONDS <= to(clip) + 1e-9 && frame >= clip.start;
     const anchor = frame >= clip.start ? frame : clip.start;
     const out = frames.find((f) => f.code === anchor);
-    if (out === undefined) {
+    if (out === undefined && clip.end > clip.start) {
       if (whole) offsets.push(k + "s: frame " + anchor + " missing");
       continue;
     }
-    const at = out.time + (k - table.times[anchor]) / clip.speed;
+    const at =
+      out === undefined || clip.end === clip.start
+        ? soundAt(clip, k)
+        : out.time + (k - table.times[anchor]) / clip.speed;
     if (!whole) {
       optional.push(at);
       continue;
@@ -870,9 +896,29 @@ async function openCase(env, c) {
         clickCount: type === "mouseMoved" ? 0 : 1,
       });
   };
+  /** A left-button drag from one point to another in CSS pixels, in a few moves. */
+  const drag = async (from, to) => {
+    const at = (type, x, buttons) =>
+      send("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y: from.y,
+        button: type === "mouseMoved" && buttons === 0 ? "none" : "left",
+        buttons,
+        clickCount: type === "mouseMoved" ? 0 : 1,
+      });
+    await at("mouseMoved", from.x, 0);
+    await at("mousePressed", from.x, 1);
+    for (let i = 1; i <= 8; i++) {
+      await at("mouseMoved", from.x + ((to.x - from.x) * i) / 8, 1);
+      await sleep(16);
+    }
+    await at("mouseReleased", to.x, 0);
+  };
   return {
     press,
     click,
+    drag,
     fa,
     evaluate,
     downloads,
@@ -963,6 +1009,38 @@ async function runCase(env, c) {
             stepError += moved;
             stepNotes.push("seek " + a + "→" + now);
           }
+        }
+      } else if (kind === "trimEnd") {
+        const box = await s.evaluate(
+          "(() => { const t = document.querySelector('[role=slider][aria-label=Timeline]');" +
+            " const g = document.querySelector('[role=slider][aria-label=\"Trim end\"]');" +
+            " if (!t || !g) return null; const r = t.getBoundingClientRect();" +
+            " const h = g.getBoundingClientRect();" +
+            " return { left: r.left, width: r.width, duration: Number(t.getAttribute('aria-valuemax'))," +
+            " x: h.left + h.width / 2, y: h.top + h.height / 2," +
+            " out: Number(g.getAttribute('aria-valuenow')) }; })()",
+        );
+        if (box === null) throw new Error("no Trim end grip to drag");
+        const dx = ((a - box.out) / box.duration) * box.width;
+        await s.drag({ x: box.x, y: box.y }, { x: box.x + dx, y: box.y });
+        await sleep(150);
+        await s.press(b);
+        await sleep(150);
+        await s.fa("blur()");
+        shown = await s.fa("shown()");
+        const read = await s.evaluate(
+          "(() => ({ grip: Number(document.querySelector('[role=slider][aria-label=\"Trim end\"]')" +
+            ".getAttribute('aria-valuenow')), now: Number(document.querySelector(" +
+            "'[role=slider][aria-label=Timeline]').getAttribute('aria-valuenow')) }))()",
+        );
+        if (read.grip !== table.times[0])
+          throw new Error("Trim end landed at " + read.grip + " s, not on the first picture");
+        audioOnlyAt = read.grip;
+        seekFrame = null;
+        const moved = Math.round(Math.abs(read.now - read.grip) * fps);
+        if (moved > 0) {
+          stepError += moved;
+          stepNotes.push("trim end " + read.grip + "→" + read.now);
         }
       } else if (kind === "format") {
         const center = (selector, text) =>

@@ -376,6 +376,16 @@ describe("audio-only spans", () => {
     }
   });
 
+  it("parks an out point on the first picture's start in the sound before it", () => {
+    const segments = setVideoOutPoint({ segments: whole, time: 1, newId: "b" });
+    const shown = trimPreviewTime({ edge: "out", segments, fps, duration: 6, frames: lead });
+    expect(shown).toBeLessThan(1);
+    expect(hasPictureAt(lead, shown)).toBe(false);
+    const cut = cutAtPlayhead({ frames: lead, time: shown, edge: "end" });
+    const marked = setVideoOutPoint({ segments, time: cut, newId: "c" });
+    expect(videoSegmentsEqual(marked, segments)).toBe(true);
+  });
+
   it("nudges a trim edge one frame through sound, stopping at the picture's edge", () => {
     expect(nudge(lead, "in", 0.75, 1)).toBeCloseTo(0.75 + 1 / fps, 9);
     expect(nudge(lead, "in", 0.75, -1)).toBeCloseTo(0.75 - 1 / fps, 9);
