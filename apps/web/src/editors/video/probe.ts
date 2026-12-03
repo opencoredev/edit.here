@@ -128,6 +128,9 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
       videoDuration > lastTimestamp ? videoDuration : lastTimestamp + 1 / frameRate;
     const videoEnd =
       Number.isFinite(pictureEnd) && pictureEnd > 0 ? Math.min(duration, pictureEnd) : duration;
+    if (timestamps.length === 0 && videoEnd * frameRate > MAX_FRAMES) {
+      return unsupported(`${name} is too long to edit here. Try a clip under a few hours.`);
+    }
     return {
       kind: "ready",
       probe: {
@@ -151,11 +154,21 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
   }
 }
 
-/** Every video packet's timestamp, read from the container's index without loading frame data. */
+/**
+ * The most frames the editor indexes: about 9 hours at 60 fps. A file's index can claim any
+ * number of packets, so a crafted file must not make the tab hold one entry per claimed frame.
+ */
+const MAX_FRAMES = 2_000_000;
+
+/**
+ * Every video packet's timestamp, read from the container's index without loading frame data.
+ * Empty past `MAX_FRAMES`, which leaves the editor on the constant-rate grid.
+ */
 async function packetTimestamps(track: InputVideoTrack): Promise<number[]> {
   const timestamps: number[] = [];
   const sink = new EncodedPacketSink(track);
   for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+    if (timestamps.length >= MAX_FRAMES) return [];
     timestamps.push(packet.timestamp);
   }
   return timestamps;

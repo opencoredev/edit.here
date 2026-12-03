@@ -236,3 +236,27 @@ describe("frames that share a timestamp", () => {
     expect(frameBefore(frames, nudged)).toBe(2);
   });
 });
+
+describe("trim edges on real frame times", () => {
+  it("lands the start handle on a frame boundary past the shortest clip", () => {
+    const frames = times(
+      Array.from({ length: 10 }, (_, i) => i * 0.04),
+      0.4,
+    );
+    const at = (time: number) =>
+      snapTrimEdge({ edge: "in", time, trim: { in: 0, out: 0.4 }, duration: 0.4, fps: 30, frames });
+    expect(at(0.05)).toBeCloseTo(0.08, 9);
+    expect(at(0.01)).toBe(0);
+  });
+
+  it("previews a clip that starts after the last picture inside that clip", () => {
+    const frames = times([0, 0.5, 1, 1.5], 2);
+    const segments = [
+      { id: "a", start: 0, end: 5, deleted: true },
+      { id: "b", start: 5, end: 10, deleted: false },
+    ];
+    const t = trimPreviewTime({ edge: "in", segments, fps: 2, duration: 10, frames });
+    expect(t).toBeGreaterThan(5);
+    expect(t).toBeLessThan(10);
+  });
+});

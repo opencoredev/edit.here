@@ -448,10 +448,12 @@ export function snapTrimEdge(args: {
     if (trim.out - gap < -FRAME_EPSILON) return trim.in;
     const hi = snap(trim.out - gap, -1);
     const t = clamp(toFrame(args.time), 0, hi);
-    // Between the start and `gap` the split would be ignored: land on one side of that zone.
+    // Between the start and `gap` the split would be ignored: land on one side of that zone,
+    // on the first frame boundary past it.
     if (t > FRAME_EPSILON && t < gap - FRAME_EPSILON) {
       const up = toward > 0 || (toward === 0 && t >= gap / 2);
-      return up && gap <= hi + FRAME_EPSILON ? gap : 0;
+      const pastGap = snap(gap, 1);
+      return up && pastGap <= hi + FRAME_EPSILON ? pastGap : 0;
     }
     return t;
   }
@@ -634,5 +636,7 @@ export function trimPreviewTime(args: {
   if (mid >= kept.start && mid < kept.end) return clamp(mid, 0, duration);
   const lo = Math.max(kept.start, frameStart(frames, frame));
   const hi = Math.min(kept.end, frameEnd(frames, frame));
+  // A segment that starts past the last picture (audio that runs longer) has no frame of its own.
+  if (hi <= lo) return clamp((kept.start + kept.end) / 2, 0, duration);
   return clamp((lo + hi) / 2, 0, duration);
 }

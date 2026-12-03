@@ -542,11 +542,12 @@ function VideoWorkspace({
     };
 
     if (shuttle.direction === "forward") {
-      // From the last picture, or the end of audio that runs past it, play from the start.
+      // From the last picture, or the end of audio that runs past it, play from the start. A last
+      // frame that lasts longer than one frame period plays out first.
       const end =
         frames.end < duration - 1e-3
           ? duration - 1e-3
-          : frameStart(frames, frames.starts.length - 1);
+          : Math.max(frameStart(frames, frames.starts.length - 1), frames.end - 1 / fps);
       const from = current >= end ? 0 : current;
       const start = nextKeptTime(segments(), from) ?? firstKeptTime(segments());
       if (start === null) {
@@ -605,7 +606,7 @@ function VideoWorkspace({
       cancelAnimationFrame(raf);
       seeker.stop();
     };
-  }, [shuttle, frames, duration, playhead, onStatus]);
+  }, [shuttle, frames, fps, duration, playhead, onStatus]);
 
   // --- commands -------------------------------------------------------------------------------
   const commands = useMemo(() => {
@@ -736,10 +737,12 @@ function VideoWorkspace({
       // A trim that ends inside a cut lands past it, so show the kept frame at the edge it landed
       // on. `seek` would re-center onto a frame that can sit in a neighbouring cut.
       const preview = trimPreviewTime({ edge, segments: next, fps, duration, frames });
-      seek(preview, findSegmentAt(next, preview));
+      // Past the last picture there is no frame to find, only audio.
+      if (preview >= frames.end) seekExact(preview);
+      else seek(preview, findSegmentAt(next, preview));
       commit((s) => (videoSegmentsEqual(s.segments, next) ? s : { ...s, segments: next }));
     },
-    [commit, seek, fps, duration, frames],
+    [commit, seek, seekExact, fps, duration, frames],
   );
 
   const onCropChange = useCallback(
