@@ -236,20 +236,25 @@ export function findCopyStart(args: {
 
 /**
  * Whether a packet-copy result matches the selection: the video starts at zero (within half a
- * frame) and ends within one frame of the selected duration. B-frames past the out point can
- * stretch a copy; a result that fails this check is re-encoded instead.
+ * frame), ends within one frame of the selected duration, and shows no picture at or past the
+ * out point. With B-frames the picture at the out point decodes before the last kept ones, so a
+ * copy can keep it; a result that fails this check is re-encoded instead.
  */
 export function isCopyExact(args: {
   readonly expectedDuration: number;
   readonly frameRate: number;
-  /** First and end timestamps of the output's video track, in seconds. */
-  readonly output: { readonly start: number; readonly end: number };
+  /**
+   * First and end timestamps of the output's video track, and the latest picture's timestamp, in
+   * seconds.
+   */
+  readonly output: { readonly start: number; readonly end: number; readonly lastStart: number };
 }): boolean {
   const frame = 1 / args.frameRate;
   const epsilon = 1e-6;
   return (
     Math.abs(args.output.start) <= frame / 2 + epsilon &&
-    Math.abs(args.output.end - args.expectedDuration) <= frame + epsilon
+    Math.abs(args.output.end - args.expectedDuration) <= frame + epsilon &&
+    args.output.lastStart < args.expectedDuration - epsilon
   );
 }
 

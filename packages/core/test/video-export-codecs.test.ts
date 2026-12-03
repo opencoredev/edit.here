@@ -262,28 +262,62 @@ describe("isCopyExact", () => {
   const fps = 30;
 
   it("accepts output that starts at zero and ends within a frame of the selection", () => {
-    expect(isCopyExact({ expectedDuration: 2, frameRate: fps, output: { start: 0, end: 2 } })).toBe(
-      true,
-    );
     expect(
-      isCopyExact({ expectedDuration: 2, frameRate: fps, output: { start: 0, end: 2 + 1 / fps } }),
+      isCopyExact({
+        expectedDuration: 2,
+        frameRate: fps,
+        output: { start: 0, end: 2, lastStart: 2 - 1 / fps },
+      }),
+    ).toBe(true);
+    expect(
+      isCopyExact({
+        expectedDuration: 2,
+        frameRate: fps,
+        output: { start: 0, end: 2 + 1 / fps, lastStart: 2 - 1 / fps },
+      }),
     ).toBe(true);
   });
 
   it("rejects frames kept before the in point", () => {
     // The reviewed bug: a GOP from before the in point hidden behind negative timestamps.
     expect(
-      isCopyExact({ expectedDuration: 1, frameRate: fps, output: { start: -1, end: 1 } }),
+      isCopyExact({
+        expectedDuration: 1,
+        frameRate: fps,
+        output: { start: -1, end: 1, lastStart: 1 - 1 / fps },
+      }),
     ).toBe(false);
   });
 
   it("rejects output that runs past the out point by more than a frame", () => {
     expect(
-      isCopyExact({ expectedDuration: 1, frameRate: fps, output: { start: 0, end: 1.1 } }),
+      isCopyExact({
+        expectedDuration: 1,
+        frameRate: fps,
+        output: { start: 0, end: 1.1, lastStart: 1 - 1 / fps },
+      }),
     ).toBe(false);
     expect(
-      isCopyExact({ expectedDuration: 1, frameRate: fps, output: { start: 0, end: 0.9 } }),
+      isCopyExact({
+        expectedDuration: 1,
+        frameRate: fps,
+        output: { start: 0, end: 0.9, lastStart: 0.9 - 1 / fps },
+      }),
     ).toBe(false);
+  });
+
+  it("rejects a copy that keeps a picture at the out point", () => {
+    // B-frames: the P frame at the out point decodes before the kept B frames, so the copy keeps it.
+    const out = 62 / fps;
+    const output = { start: 0, end: out + 1 / fps, lastStart: out };
+    expect(isCopyExact({ expectedDuration: out, frameRate: fps, output })).toBe(false);
+    expect(
+      isCopyExact({
+        expectedDuration: out,
+        frameRate: fps,
+        output: { start: 0, end: out, lastStart: out - 1 / fps },
+      }),
+    ).toBe(true);
   });
 });
 

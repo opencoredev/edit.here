@@ -140,14 +140,24 @@ async function keyframesAround(track: InputVideoTrack, time: number): Promise<nu
     .map((packet) => packet.timestamp);
 }
 
-/** First and end timestamps of the video track in an exported file. */
-async function videoSpan(buffer: ArrayBuffer): Promise<{ start: number; end: number } | null> {
+/**
+ * First and end timestamps of the video track in an exported file, and the latest picture's
+ * timestamp, which decode order can hide behind earlier pictures.
+ */
+async function videoSpan(
+  buffer: ArrayBuffer,
+): Promise<{ start: number; end: number; lastStart: number } | null> {
   const input = new Input({ source: new BlobSource(new Blob([buffer])), formats: ALL_FORMATS });
   try {
     const track = await input.getPrimaryVideoTrack();
     if (track === null) return null;
     const [start, end] = await Promise.all([track.getFirstTimestamp(), track.computeDuration()]);
-    return { start, end };
+    let lastStart = -Infinity;
+    const sink = new EncodedPacketSink(track);
+    for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+      lastStart = Math.max(lastStart, packet.timestamp);
+    }
+    return { start, end, lastStart };
   } finally {
     input.dispose();
   }
