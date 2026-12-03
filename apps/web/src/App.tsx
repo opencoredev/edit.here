@@ -571,12 +571,13 @@ export function App() {
   // action runs only while that file is still open. It runs as a job, so Escape or closing the
   // file cancels it; while another job runs it doesn't start and its toast stays.
   const onStatus = useCallback(
-    (message: string, tone: ToastTone = "info", action?: ToastJobAction) => {
+    (message: string, tone: ToastTone = "info", action?: ToastJobAction, hold?: boolean) => {
       if (session === null || sessionRef.current !== session) return;
       send({
         type: "toast.show",
         message,
         tone,
+        ...(hold === true ? { hold } : {}),
         ...(action === undefined
           ? {}
           : {

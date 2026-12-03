@@ -395,11 +395,13 @@ export function parseVideoDocumentState(
 /**
  * A stored document read back as far as it goes, how many edits it left out, and how many of
  * those were redactions (a lost redaction leaves the export showing what it covered).
+ * `lostRedactions` is "unknown" when the redaction list itself didn't read; `lost` counts that
+ * list as one edit.
  */
 export type RestoredDocument<S> = {
   readonly state: S;
   readonly lost: number;
-  readonly lostRedactions: number;
+  readonly lostRedactions: number | "unknown";
 };
 
 const isImageAnnotationKind = oneOf(["pen", "highlighter", "arrow", "rectangle", "text", "image"]);
@@ -496,7 +498,7 @@ export function restoreImageDocumentState(
   return {
     state: restored,
     lost: counter.lost + redactionLoss.lost + missingLayers,
-    lostRedactions: redactionLoss.lost,
+    lostRedactions: Array.isArray(input.redactions) ? redactionLoss.lost : "unknown",
   };
 }
 

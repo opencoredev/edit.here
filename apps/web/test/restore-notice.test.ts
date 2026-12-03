@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { restoreNotice } from "../src/editors/restore-notice";
 
-const restored = (lost: number, lostRedactions: number) => ({ state: null, lost, lostRedactions });
+const restored = (lost: number, lostRedactions: number | "unknown") => ({
+  state: null,
+  lost,
+  lostRedactions,
+});
 
 describe("restoreNotice", () => {
   it("says nothing when every edit came back", () => {
@@ -36,6 +40,16 @@ describe("restoreNotice", () => {
     );
     expect(restoreNotice(restored(5, 2))?.message).toBe(
       "2 redactions and 3 other edits in this project couldn't be restored. Check the image before exporting.",
+    );
+  });
+
+  it("says redactions are missing without a count when their list didn't read", () => {
+    expect(restoreNotice(restored(1, "unknown"))).toEqual({
+      message: "Redactions in this project couldn't be restored. Check the image before exporting.",
+      redactionsLost: true,
+    });
+    expect(restoreNotice(restored(3, "unknown"))?.message).toBe(
+      "Redactions and 2 other edits in this project couldn't be restored. Check the image before exporting.",
     );
   });
 

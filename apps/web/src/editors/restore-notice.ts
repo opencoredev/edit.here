@@ -28,9 +28,11 @@ export function restoreNotice(
       redactionsLost: false,
     };
   }
-  const others = restored.lost - restored.lostRedactions;
+  const { lostRedactions } = restored;
+  const unknown = lostRedactions === "unknown";
+  const others = restored.lost - (unknown ? 1 : lostRedactions);
   const lost =
-    count(restored.lostRedactions, "One redaction", "redactions") +
+    (unknown ? "Redactions" : count(lostRedactions, "One redaction", "redactions")) +
     (others === 0 ? "" : ` and ${count(others, "one other edit", "other edits")}`);
   return {
     message: `${lost} in this project couldn't be restored. Check the image before exporting.`,
@@ -39,8 +41,9 @@ export function restoreNotice(
 }
 
 /**
- * Shows `notice` once, when the editor first mounts with it. When redactions were lost and
- * `review` is given, the toast offers it and stays until the person acts on it or dismisses it.
+ * Shows `notice` once, when the editor first mounts with it. When redactions were lost, the toast
+ * is held: it offers `review` and comes back after any toast that replaces it, until the person
+ * acts on it or dismisses it.
  */
 export function useRestoreNotice(
   notice: RestoreNotice | null,
@@ -51,7 +54,7 @@ export function useRestoreNotice(
   useEffect(() => {
     if (notice === null || shown.current) return;
     shown.current = true;
-    if (notice.redactionsLost && review !== undefined) onStatus(notice.message, "error", review);
+    if (notice.redactionsLost) onStatus(notice.message, "error", review, true);
     else onStatus(notice.message, "error");
   }, [notice, onStatus, review]);
 }

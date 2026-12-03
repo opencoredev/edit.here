@@ -125,12 +125,12 @@ describe("restoreImageDocumentState", () => {
     expect(restored?.state.redactions.map((r) => r.id)).toEqual(["r1"]);
   });
 
-  it("counts a redaction list that doesn't read as a lost redaction", () => {
+  it("marks redactions lost without a count when the list doesn't read", () => {
     const input = stored(edited());
     input["redactions"] = "r1";
     const restored = restoreImageDocumentState(input, ASSETS, fresh());
     expect(restored?.lost).toBe(1);
-    expect(restored?.lostRedactions).toBe(1);
+    expect(restored?.lostRedactions).toBe("unknown");
     expect(restored?.state.redactions).toEqual([]);
   });
 

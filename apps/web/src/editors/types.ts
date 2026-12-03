@@ -87,8 +87,11 @@ export type ExportFormatChoice = {
 export type EditorCommonProps = {
   file: File;
   meta: LoadedMediaMeta;
-  /** Show a toast in the shell. One with `action` shows it as a button and stays until closed. */
-  onStatus: (msg: string, tone?: ToastTone, action?: ToastJobAction) => void;
+  /**
+   * Show a toast in the shell. One with `action` shows it as a button and stays until closed; a
+   * `hold` one also comes back after any toast that replaces it, until it is dismissed.
+   */
+  onStatus: (msg: string, tone?: ToastTone, action?: ToastJobAction, hold?: boolean) => void;
   onRegisterActions: (actions: EditorToolbarActions) => void;
   /** Open a different file in place of the current one (it goes through detection again). */
   onReplaceFile: (file: File) => void;
