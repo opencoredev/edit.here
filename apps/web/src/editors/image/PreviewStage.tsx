@@ -150,18 +150,20 @@ function FrameShadowShapes({ layout, k }: { layout: ImageLayout; k: number }) {
 }
 
 /**
- * The frame background painted the way the export paints it, on an offscreen canvas copied 1:1,
- * for the stage at one export pixel per device pixel. CSS gradients band differently.
- */
-/**
  * The frame behind the image (background and shadow) painted by the export's own `paintFrame`,
  * for 1:1 where CSS gradients and blurred box shadows land a step off the canvas's pixels.
  */
 function FrameCanvas({ layout, background }: { layout: ImageLayout; background: ExportBackground }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  // A drawing moves the layout on every pointer event but rarely the frame, which takes a full
+  // repaint with blurred shadows, so paint only when what the frame is drawn from changes.
+  const painted = useRef<{ key: string; background: ExportBackground } | null>(null);
   useLayoutEffect(() => {
     const canvas = ref.current;
     if (canvas === null) return;
+    const key = JSON.stringify([layout.output, layout.shadow, layout.shadowShapes]);
+    if (painted.current?.key === key && painted.current.background === background) return;
+    painted.current = { key, background };
     canvas.width = layout.output.width;
     canvas.height = layout.output.height;
     paintFrame(context2d(canvas), layout, background);
@@ -547,10 +549,9 @@ export function PreviewStage({
   // to 1:1 once the stage switches to the full-resolution pixels.
   const devicePixelsPerOutputPixel = viewport.zoom * k * scale * window.devicePixelRatio;
   const pixelExact = Math.abs(devicePixelsPerOutputPixel - 1) < 1e-3;
+  // Switching the source changes `scale`, so React renders again at once with the new pixels.
   const wantFullDetail = pixelExact && image.full !== image.preview;
-  useLayoutEffect(() => {
-    if (wantFullDetail !== fullDetail) setFullDetail(wantFullDetail);
-  }, [wantFullDetail, fullDetail]);
+  if (wantFullDetail !== fullDetail) setFullDetail(wantFullDetail);
 
   // The display canvas keeps what it last painted, so a drag repaints only where it moved. At
   // 1:1 it also draws the rounded edge and hairline the way the export does, where CSS would
