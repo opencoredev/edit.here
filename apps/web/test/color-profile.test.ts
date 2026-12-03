@@ -60,6 +60,16 @@ describe("withoutColorProfile", () => {
     expect(await withoutColorProfile(truncated)).toBe(truncated);
   });
 
+  it("leaves a JPEG without a start marker and a WebP with a short VP8X unchanged", async () => {
+    const icc = [0xff, 0xe2, 0, 16, ...ascii("ICC_PROFILE\0"), 1, 1];
+    const noSoi = new Blob([new Uint8Array([0xff, 0xd9, ...icc, 0xff, 0xda, 0, 2])], {
+      type: "image/jpeg",
+    });
+    expect(await withoutColorProfile(noSoi)).toBe(noSoi);
+    const shortHeader = webp(riffChunk("VP8X", []), iccp, vp8);
+    expect(await withoutColorProfile(shortHeader)).toBe(shortHeader);
+  });
+
   it("turns an opaque WebP into the simple format once its profile is gone", async () => {
     const out = await withoutColorProfile(webp(vp8x(0x20), iccp, vp8));
     expect(await bytesOf(out)).toEqual(await bytesOf(webp(vp8)));

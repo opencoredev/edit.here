@@ -15,6 +15,7 @@ function ascii(bytes: Bytes, at: number, length: number): string {
 
 /** The JPEG without its APP2 ICC profile segments, or null when it has none or is malformed. */
 function jpegWithoutProfile(bytes: Bytes): Bytes | null {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   const kept: Bytes[] = [bytes.subarray(0, 2)];
   let dropped = false;
   let at = 2;
@@ -63,7 +64,7 @@ function webpWithoutProfile(bytes: Bytes): Bytes | null {
   if (!chunks.some((chunk) => chunk.type === "ICCP")) return null;
   const rest = chunks.filter((chunk) => chunk.type !== "ICCP");
   const header = rest[0];
-  if (header?.type !== "VP8X") return null;
+  if (header?.type !== "VP8X" || header.bytes.length < 18) return null;
   const flags = header.bytes[8]! & ~VP8X_ICC;
   const simple = (flags & VP8X_OTHER_FEATURES) === 0 && rest.length === 2;
   const parts: Bytes[] = [];

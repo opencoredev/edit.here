@@ -7,8 +7,9 @@
  *     [--only <regex>] [--json out.json]
  *
  * MAIN_WEB is the apps/web folder of a separate checkout of main with its dependencies installed:
- * another folder at another commit, with no local changes under src. The gate copies this
- * checkout's frozen size harness into its bench folder and serves both sides the same fixtures from
+ * another folder with different code, and no local changes under apps/web/src or packages. The gate
+ * copies this checkout's frozen size harness into its bench folder (and stops if a different one is
+ * already there) and serves both sides the same fixtures from
  * this checkout, so only the editor code differs between them. Each round
  * starts a fresh browser per checkout, alternating which goes first; a case's time is the median of
  * every export of it across rounds. Fails (exit 2) when a case passes its limit:
@@ -27,6 +28,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
@@ -294,19 +296,24 @@ async function main() {
   const mainHead = git(mainWeb, "rev-parse", "HEAD").trim();
   if (
     realpathSync(mainWeb) === realpathSync(webRoot) ||
-    mainHead === git(webRoot, "rev-parse", "HEAD").trim()
+    git(mainWeb, "rev-parse", "HEAD^{tree}") === git(webRoot, "rev-parse", "HEAD^{tree}")
   ) {
-    throw new Error("MAIN_WEB must be a different checkout, at a different commit, from this one");
+    throw new Error("MAIN_WEB must be a different checkout, with different code, from this one");
   }
-  if (git(mainWeb, "status", "--porcelain", "--", "src").trim() !== "") {
-    throw new Error("MAIN_WEB has local changes under src");
+  if (git(mainWeb, "status", "--porcelain", "--", "src", "../../packages").trim() !== "") {
+    throw new Error("MAIN_WEB has local changes under apps/web/src or packages");
   }
-  for (const file of ["size-harness.html", "size-harness.ts"]) {
-    copyFileSync(path.join(here, file), path.join(mainWeb, "bench", file));
-  }
-  print("main " + mainHead.slice(0, 12) + " at " + realpathSync(mainWeb));
   const chromePath = findChrome();
   if (chromePath === null) throw new Error("No Chromium found; set CHROME_PATH");
+  for (const file of ["size-harness.html", "size-harness.ts"]) {
+    const target = path.join(mainWeb, "bench", file);
+    if (!existsSync(target)) {
+      copyFileSync(path.join(here, file), target);
+    } else if (!readFileSync(target).equals(readFileSync(path.join(here, file)))) {
+      throw new Error(target + " differs from this checkout's frozen harness; remove it");
+    }
+  }
+  print("main " + mainHead.slice(0, 12) + " at " + realpathSync(mainWeb));
 
   mkdirSync(generated, { recursive: true });
   for (const [name, args] of GENERATED) {
