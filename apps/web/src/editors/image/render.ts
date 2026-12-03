@@ -51,6 +51,7 @@ import {
   type RedactionRepaintPlan,
 } from "@edit-here/core";
 import { paintCanvasBackground } from "./paint-background";
+import { encodePng } from "./png-encode";
 
 export type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -870,6 +871,9 @@ async function canvasToBlob(
   type: ImageExportFormat,
   quality: number | undefined,
 ): Promise<Blob> {
+  if (type === "image/png") {
+    return encodePng(context2d(canvas).getImageData(0, 0, canvas.width, canvas.height));
+  }
   if (isPageCanvas(canvas)) {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
     if (blob === null) throw new Error("The browser could not encode the image.");
