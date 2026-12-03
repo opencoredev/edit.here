@@ -392,8 +392,15 @@ export function parseVideoDocumentState(
   return { ...state, crop: clampNormalizedRect(state.crop) };
 }
 
-/** A stored document read back as far as it goes, and how many edits it left out. */
-export type RestoredDocument<S> = { readonly state: S; readonly lost: number };
+/**
+ * A stored document read back as far as it goes, how many edits it left out, and how many of
+ * those were redactions (a lost redaction leaves the export showing what it covered).
+ */
+export type RestoredDocument<S> = {
+  readonly state: S;
+  readonly lost: number;
+  readonly lostRedactions: number;
+};
 
 const isImageAnnotationKind = oneOf(["pen", "highlighter", "arrow", "rectangle", "text", "image"]);
 
@@ -457,7 +464,8 @@ export function restoreImageDocumentState(
     (a) => a.kind === "image" && !assetIds.has(a.assetId),
   ).length;
   const strict = parseImageDocumentState(input, assetIds);
-  if (strict !== null) return { state: strict, lost: missingLayers };
+  if (strict !== null) return { state: strict, lost: missingLayers, lostRedactions: 0 };
+  const redactionLoss = createLossCounter();
   const crop = decodeRect(input.crop);
   const annotationStyle = decodeAnnotationStyle(input.annotationStyle);
   const state: ImageDocumentState = {
@@ -468,7 +476,7 @@ export function restoreImageDocumentState(
     ),
     rotation: counter.keep(checked(input.rotation, isRotation), fresh.rotation),
     flipX: counter.keep(checked(input.flipX, isBoolean), fresh.flipX),
-    redactions: counter.items(input.redactions, decodeRedaction, () => true),
+    redactions: redactionLoss.items(input.redactions, decodeRedaction, () => true),
     selectedRedactionId: null,
     redactionStyle: isRedactionStyle(input.redactionStyle)
       ? input.redactionStyle
@@ -484,7 +492,12 @@ export function restoreImageDocumentState(
     ),
   };
   const restored = parseImageDocumentState(state, assetIds);
-  return restored === null ? null : { state: restored, lost: counter.lost + missingLayers };
+  if (restored === null) return null;
+  return {
+    state: restored,
+    lost: counter.lost + redactionLoss.lost + missingLayers,
+    lostRedactions: redactionLoss.lost,
+  };
 }
 
 const CLIP_SETTINGS: readonly (readonly [string, (value: unknown) => boolean])[] = [
@@ -529,7 +542,7 @@ export function restoreVideoDocumentState(
   fresh: VideoDocumentState,
 ): RestoredDocument<VideoDocumentState> | null {
   const strict = parseVideoDocumentState(input, fresh.duration);
-  if (strict !== null) return { state: strict, lost: 0 };
+  if (strict !== null) return { state: strict, lost: 0, lostRedactions: 0 };
   if (!isFields(input)) return null;
   const counter = createLossCounter();
   const optional = <T>(key: string, check: (value: unknown) => value is T, fallback: T): T =>
@@ -561,7 +574,7 @@ export function restoreVideoDocumentState(
   const segments = decodeArray(clips, decodeSegment);
   const cut =
     segments === INVALID ? null : parseVideoDocumentState({ ...state, segments }, fresh.duration);
-  if (cut !== null) return { state: cut, lost: counter.lost + dropped };
+  if (cut !== null) return { state: cut, lost: counter.lost + dropped, lostRedactions: 0 };
   const uncut = parseVideoDocumentState(state, fresh.duration);
-  return uncut === null ? null : { state: uncut, lost: counter.lost + 1 };
+  return uncut === null ? null : { state: uncut, lost: counter.lost + 1, lostRedactions: 0 };
 }

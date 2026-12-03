@@ -53,6 +53,7 @@ import {
   type ImageTool,
   type KeybindAction,
   type RedactionStyle,
+  type ToastAction,
 } from "@edit-here/core";
 import {
   useCallback,
@@ -280,7 +281,6 @@ function ImageWorkspace({
     return { state: restored?.state ?? fresh, notice: restoreNotice(restored) };
   });
   const [history, setHistory] = useState<ImageHistory>(() => createHistory(restore.state));
-  useRestoreNotice(restore.notice, onStatus);
   const [draft, setDraft] = useState<ImageDocumentState | null>(null);
   // Gestures on the canvas draft outside React state; the editor and its controls follow only
   // the changes the controls show.
@@ -348,6 +348,11 @@ function ImageWorkspace({
     },
     [update, chooseCropTarget, canvasDraft],
   );
+  const reviewRedactions = useMemo<ToastAction>(
+    () => ({ label: "Review", run: () => setTool("redact") }),
+    [setTool],
+  );
+  useRestoreNotice(restore.notice, onStatus, reviewRedactions);
 
   const rotate = useCallback(() => {
     update(rotateGeometryCw);
