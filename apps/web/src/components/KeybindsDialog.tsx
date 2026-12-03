@@ -45,7 +45,11 @@ export function KeybindsDialog({ open, activeKind, platform, onOpenChange }: Key
               <Icon icon={Cancel01Icon} className="size-4" />
             </Dialog.Close>
           </div>
-          <div className="-mx-1 grid min-h-0 grid-cols-1 gap-x-8 gap-y-6 overflow-y-auto px-1 pb-1 sm:grid-cols-2">
+          <div
+            // Scrolls on short screens; focusable so the keyboard can scroll it too.
+            tabIndex={0}
+            className="-mx-1 grid min-h-0 grid-cols-1 gap-x-8 gap-y-6 overflow-y-auto px-1 pb-1 focus-visible:outline-2 focus-visible:outline-brand sm:grid-cols-2"
+          >
             {scopes.map((scope) => (
               <section
                 key={scope}

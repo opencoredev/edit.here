@@ -38,17 +38,6 @@ const HANDLES = ["nw", "ne", "sw", "se", "n", "s", "w", "e"] as const;
 const anchor = (handle: string, start: string, end: string) =>
   handle.includes(start) ? 0 : handle.includes(end) ? "100%" : "50%";
 
-const HANDLE_LABELS: Readonly<Record<Exclude<CropHandle, "move">, string>> = {
-  nw: "top-left corner",
-  ne: "top-right corner",
-  sw: "bottom-left corner",
-  se: "bottom-right corner",
-  n: "top edge",
-  s: "bottom edge",
-  w: "left edge",
-  e: "right edge",
-};
-
 const ARROW_STEPS: Readonly<Record<string, readonly [number, number]>> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
@@ -170,7 +159,6 @@ export function CropOverlay({ rect, aspect, frame, onChange }: CropOverlayProps)
           return (
             <div
               key={handle}
-              aria-label={`Resize from ${HANDLE_LABELS[handle]}`}
               // 32px touch target around a smaller visible grip.
               className="absolute z-10 flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center"
               style={{ left: anchor(handle, "w", "e"), top: anchor(handle, "n", "s"), cursor }}
