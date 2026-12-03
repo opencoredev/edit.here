@@ -1,4 +1,4 @@
-import type { RestoredDocument, ToastAction } from "@edit-here/core";
+import type { RestoredDocument, ToastJobAction } from "@edit-here/core";
 import { useEffect, useRef } from "react";
 import type { EditorCommonProps } from "./types";
 
@@ -45,7 +45,7 @@ export function restoreNotice(
 export function useRestoreNotice(
   notice: RestoreNotice | null,
   onStatus: EditorCommonProps["onStatus"],
-  review?: ToastAction,
+  review?: ToastJobAction,
 ): void {
   const shown = useRef(false);
   useEffect(() => {

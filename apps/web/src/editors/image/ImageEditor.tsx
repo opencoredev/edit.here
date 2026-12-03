@@ -53,7 +53,7 @@ import {
   type ImageTool,
   type KeybindAction,
   type RedactionStyle,
-  type ToastAction,
+  type ToastJobAction,
 } from "@edit-here/core";
 import {
   useCallback,
@@ -348,8 +348,8 @@ function ImageWorkspace({
     },
     [update, chooseCropTarget, canvasDraft],
   );
-  const reviewRedactions = useMemo<ToastAction>(
-    () => ({ label: "Review", run: () => setTool("redact") }),
+  const reviewRedactions = useMemo<ToastJobAction>(
+    () => ({ label: "Review", run: async () => setTool("redact") }),
     [setTool],
   );
   useRestoreNotice(restore.notice, onStatus, reviewRedactions);
