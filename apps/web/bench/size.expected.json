@@ -1,0 +1,133 @@
+{
+  "browser": "HeadlessChrome/159.0.8154.6",
+  "fixtures": {
+    "chat-ui.png": "a2efadee05eb3609cf28dac8f4e3eb2d8d1ae864c7a2ec71332367e523901f35",
+    "doc-light.png": "a9c5b83b1c5a861073cd8e17126a5bf03665ca088e0810eee08c846c9ded3cb6",
+    "holdout/dashboard.png": "3b6c3935b9a543e74cf3add55276b94fe572e2bcbb8211052912688d0231c2c5",
+    "holdout/photo-street.jpg": "6618ca5474236ae981ed32087caf8f396ec57b914f4b9c77294cd4472796c074",
+    "holdout/settings-form.png": "26f82844e7450fe74a3e4a0b6ae3cd68244072da396638d7ad6d4b145c41991e",
+    "logo-alpha.png": "7cb08aac8557520239380c21767838938065503127f22bf5c8ab183b6342c11d",
+    "photo-cafe.jpg": "45787c1faf7a3e5d98af2bdf5a48211b11adc898dafbf36e1d7e303d1ba6c8c4",
+    "photo-lake.jpg": "51e10e4716d34e90c5af7090fdbca44bca32c1de940bb9d888fde9c3ce11e361",
+    "ui-home.png": "ee217dde98b4b05211660a7b2d594587eb16c140f7d3e266c12a3f2893c7e773",
+    "ui-retina-code.png": "6c529f4b059ae181f09130de63ea62c22f33e1edfbc5a69149eac72b44734fe2"
+  },
+  "cases": {
+    "main": {
+      "ui-home.png png plain": {
+        "pixels": "e277aa69ed6351023b61c9e7b4da992631630556d30d43628036321aac326f03",
+        "bytes": 122528
+      },
+      "ui-retina-code.png png plain": {
+        "pixels": "b736978f3e54782c5716ad06a4dc0a9bae462f3a2df6fe48a552b48340ea135c",
+        "bytes": 535490
+      },
+      "doc-light.png png redacted": {
+        "pixels": "1476e08fa2e5671f3c011ceee683d2750f40ccf88988ff9f31a4b55e93360693",
+        "bytes": 241767
+      },
+      "chat-ui.png png framed": {
+        "pixels": "a724c0069bbcecee0883393ae96af99087f391e74244de3859c8297a7af32f69",
+        "bytes": 543937
+      },
+      "logo-alpha.png png transparent": {
+        "pixels": "ddb295979dcfbd971593875182850e283ac88dcaf385ec2dfc309f854bac19d4",
+        "bytes": 194776
+      },
+      "photo-lake.jpg png plain": {
+        "pixels": "7c1b79de4f2ec94d9d276a94f1e3e080e1b7c2793cd52fe105b70425d7b6eb5a",
+        "bytes": 2155145
+      },
+      "ui-home.png png cropped-redacted": {
+        "pixels": "131e75ad2761d70b19772aeeab49eeb0d62ca6a4fad02d365ffeab58ba1e5793",
+        "bytes": 105320
+      },
+      "photo-lake.jpg jpeg plain": {
+        "reference": "7c1b79de4f2ec94d9d276a94f1e3e080e1b7c2793cd52fe105b70425d7b6eb5a",
+        "ssimFloor": 0.995,
+        "ssimMain": 0.9974771560578151,
+        "bytes": 319369
+      },
+      "photo-cafe.jpg jpeg framed": {
+        "reference": "25406da79107a98337b99c92f5605d55d672d56366d0b0118fe1637c3a534034",
+        "ssimFloor": 0.9922,
+        "ssimMain": 0.9922475507508812,
+        "bytes": 274686
+      },
+      "ui-home.png jpeg plain": {
+        "reference": "e277aa69ed6351023b61c9e7b4da992631630556d30d43628036321aac326f03",
+        "ssimFloor": 0.9921,
+        "ssimMain": 0.9921474881389954,
+        "bytes": 99551
+      },
+      "doc-light.png jpeg redacted": {
+        "reference": "1476e08fa2e5671f3c011ceee683d2750f40ccf88988ff9f31a4b55e93360693",
+        "ssimFloor": 0.995,
+        "ssimMain": 0.9989913978829055,
+        "bytes": 165762
+      },
+      "photo-cafe.jpg webp plain": {
+        "reference": "92905a83980384db56a7938b03052eb43337390bf482587cfef0084ea9bd5d4d",
+        "ssimFloor": 0.991,
+        "ssimMain": 0.9910196023899269,
+        "bytes": 190286
+      },
+      "chat-ui.png webp framed": {
+        "reference": "a724c0069bbcecee0883393ae96af99087f391e74244de3859c8297a7af32f69",
+        "ssimFloor": 0.995,
+        "ssimMain": 0.9981517566489629,
+        "bytes": 72368
+      },
+      "logo-alpha.png webp transparent": {
+        "reference": "ddb295979dcfbd971593875182850e283ac88dcaf385ec2dfc309f854bac19d4",
+        "ssimFloor": 0.995,
+        "ssimMain": 0.9974305560969468,
+        "bytes": 18412
+      },
+      "ui-retina-code.png webp plain": {
+        "reference": "b736978f3e54782c5716ad06a4dc0a9bae462f3a2df6fe48a552b48340ea135c",
+        "ssimFloor": 0.995,
+        "ssimMain": 0.9995759831397855,
+        "bytes": 224976
+      }
+    },
+    "holdout": {
+      "holdout/dashboard.png png plain": {
+        "pixels": "311cefb916a07152d7ebbfe169e8d3cea8deb7217bbcf19a98c4f084fb3ccbed",
+        "bytes": 126044
+      },
+      "holdout/settings-form.png png framed": {
+        "pixels": "b5916cec1696e6d3091d1d301edff8eb3ccd161c0bfaf53a24a0a1febd01728d",
+        "bytes": 1450601
+      },
+      "holdout/photo-street.jpg png redacted": {
+        "pixels": "da59a4ec435e66895346d07c8a340702768e891679a9776ca6f12410a9ccd02e",
+        "bytes": 2140256
+      },
+      "holdout/photo-street.jpg jpeg plain": {
+        "reference": "18b877ab25425b8b8766e8c0930eeaa6bb5c2c9915f6c3da51bf596bdf8f3c9d",
+        "ssimFloor": 0.995,
+        "ssimMain": 0.9974365086341205,
+        "bytes": 339405
+      },
+      "holdout/settings-form.png jpeg redacted": {
+        "reference": "a3724400e2cd9d6066e2ddd22c3d4b28bdd4df56e25b386ad2d6131ffa9da0c7",
+        "ssimFloor": 0.995,
+        "ssimMain": 0.9997115740245971,
+        "bytes": 96677
+      },
+      "holdout/dashboard.png webp framed": {
+        "reference": "f4bc71fc94a239ce699910755b41e8efd1a46fcb8114b959d964802469c2b99a",
+        "ssimFloor": 0.995,
+        "ssimMain": 0.9978891533575012,
+        "bytes": 39546
+      },
+      "holdout/photo-street.jpg webp plain": {
+        "reference": "18b877ab25425b8b8766e8c0930eeaa6bb5c2c9915f6c3da51bf596bdf8f3c9d",
+        "ssimFloor": 0.9904,
+        "ssimMain": 0.9904113090729189,
+        "bytes": 332740
+      }
+    }
+  }
+}
