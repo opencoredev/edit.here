@@ -619,7 +619,7 @@ function ImageWorkspace({
       const png = exportImage(encode, signal);
       const fallback = capturedPngAction({
         png,
-        encodeAgain: () => exportImage(encode),
+        encodeAgain: (retry) => exportImage(encode, retry),
         save: (blob) =>
           downloadBlob(
             blob,

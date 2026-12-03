@@ -37,6 +37,15 @@
  * ["trimEnd", s, "ArrowRight"] drags the Trim end grip to s seconds, presses the arrow on it and
  * moves focus off it; a mark after it in sound is at the grip's time, scored the same way.
  *
+ * Follow-up cases. Two more cases, in their own list, cover bugs found after the extension; the
+ * cases above and every threshold are unchanged. "last-step" steps past the last frame of
+ * frames-ext/h264-picture.mp4 (the corpus picture without sound, so it runs to the file's end) and
+ * back, so Right on the last frame must stay on it and Left must
+ * leave it. "hold-out-cut" splits twice, cuts the middle clip and holds the Trim end grip inside
+ * that cut: ["holdTrimEnd", s] drags the grip to s seconds without letting go, and the frame
+ * shown while held must be the last kept frame before the grip (each frame off costs one), then
+ * lets go; the out point is where the grip lands.
+ *
  * Before any browser starts, the bench scores two ffmpeg-made exports of a known edit: an exact
  * one must score 0 and one that is a frame late with audio 20 ms early must not. The fixtures
  * must match the SHA-256 in fixtures/frames/frames.json and the case list must match the frozen
@@ -219,7 +228,12 @@ const EXTENSION_SCRIPTS = {
 
 const EXTENSION_CASES = [
   ...["h264-30.mp4", "h264-2997.mp4", "h264-23976.mp4", "h264-5994.mp4", "h264-vfr.mp4"].map(
-    (name) => ({ id: name + " copy", name, script: "copy", dir: corpusDir }),
+    (name) => ({
+      id: name + " copy",
+      name,
+      script: "copy",
+      dir: corpusDir,
+    }),
   ),
   ...[
     ["h264-bframes.mp4", "copy-out"],
@@ -229,7 +243,12 @@ const EXTENSION_CASES = [
     ["h264-tail.mp4", "audio-split"],
     ["h264-lead.mp4", "audio-in"],
     ["h264-lead.mp4", "audio-out-edge"],
-  ].map(([name, script]) => ({ id: name + " " + script, name, script, dir: extensionDir })),
+  ].map(([name, script]) => ({
+    id: name + " " + script,
+    name,
+    script,
+    dir: extensionDir,
+  })),
 ];
 const EXTENSION_IDS =
   "h264-30.mp4 copy|h264-2997.mp4 copy|h264-23976.mp4 copy|h264-5994.mp4 copy|h264-vfr.mp4 copy|" +
@@ -237,6 +256,50 @@ const EXTENSION_IDS =
   "h264-tail.mp4 audio-out|" +
   "h264-tail.mp4 audio-split|h264-lead.mp4 audio-in|h264-lead.mp4 audio-out-edge";
 const EXPECTED_EXTENSION_CASES = 12;
+
+// ---------------------------------------------------------------------------------------------
+// Follow-up cases: the last frame of a picture that runs to the end, and a held trim over a cut
+
+const FOLLOWUP_FIXTURES = {
+  "h264-picture.mp4": 30,
+};
+
+const FOLLOWUP_SCRIPTS = {
+  // From frame 178: Right onto the last frame, Right again stays there, then Left twice.
+  "last-step": [
+    ["seek", 5.95],
+    ["step", 2 / 30],
+    ["step", -2 / 30],
+    ["key", "i"],
+  ],
+  // Splits at 2 s and 4 s, cuts the middle clip, then holds Trim end at 3.5 s inside that cut.
+  "hold-out-cut": [
+    ["seek", 2],
+    ["key", "s"],
+    ["seek", 4],
+    ["key", "s"],
+    ["seek", 3],
+    ["key", "x"],
+    ["holdTrimEnd", 3.5],
+  ],
+};
+
+const FOLLOWUP_CASES = [
+  {
+    id: "h264-picture.mp4 last-step",
+    name: "h264-picture.mp4",
+    script: "last-step",
+    dir: extensionDir,
+  },
+  {
+    id: "h264-30.mp4 hold-out-cut",
+    name: "h264-30.mp4",
+    script: "hold-out-cut",
+    dir: corpusDir,
+  },
+];
+const FOLLOWUP_IDS = "h264-picture.mp4 last-step|h264-30.mp4 hold-out-cut";
+const EXPECTED_FOLLOWUP_CASES = 2;
 
 // ---------------------------------------------------------------------------------------------
 // The edit as the user saw it, in frames
@@ -320,7 +383,11 @@ function expectedSpans(table, marks) {
   };
   return clips
     .filter((c) => !c.deleted)
-    .map((c) => ({ ...c, start: firstFrameFrom(c.from), end: firstFrameFrom(c.to) }));
+    .map((c) => ({
+      ...c,
+      start: firstFrameFrom(c.from),
+      end: firstFrameFrom(c.to),
+    }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -607,7 +674,12 @@ function selfTest(table, scratch) {
       "aac",
       file,
     ]);
-    return scoreExport({ table: t, clips, frames: decodeFrames(file), beeps: decodeBeeps(file) });
+    return scoreExport({
+      table: t,
+      clips,
+      frames: decodeFrames(file),
+      beeps: decodeBeeps(file),
+    });
   };
   const exact = make(path.join(scratch, "exact.mp4"), 37, 0);
   const slipped = make(path.join(scratch, "slipped.mp4"), 38, 0.02);
@@ -665,7 +737,14 @@ function cdp(url) {
     opened,
     send(method, params = {}, sessionId) {
       const id = nextId++;
-      socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      socket.send(
+        JSON.stringify({
+          id,
+          method,
+          params,
+          ...(sessionId ? { sessionId } : {}),
+        }),
+      );
       return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
     },
     on(fn) {
@@ -733,7 +812,11 @@ function serveDist(dist) {
 }
 
 const KEYS = {
-  ArrowRight: { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 },
+  ArrowRight: {
+    key: "ArrowRight",
+    code: "ArrowRight",
+    windowsVirtualKeyCode: 39,
+  },
   ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 },
   Tab: { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
   Enter: { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
@@ -748,7 +831,12 @@ const keyEvent = (name) =>
         windowsVirtualKeyCode: name.toUpperCase().charCodeAt(0),
         text: name,
       }
-    : { key: name, code: "Digit" + name, windowsVirtualKeyCode: name.charCodeAt(0), text: name });
+    : {
+        key: name,
+        code: "Digit" + name,
+        windowsVirtualKeyCode: name.charCodeAt(0),
+        text: name,
+      });
 
 /**
  * In-page reads. `shown()` is the barcode of the frame the editor's video shows once it has
@@ -824,11 +912,18 @@ async function openCase(env, c) {
     url: "about:blank",
     browserContextId,
   });
-  const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
+  const { sessionId } = await browser.send("Target.attachToTarget", {
+    targetId,
+    flatten: true,
+  });
   cleanup.push(
     browser.on((method, params) => {
       if (method === "Browser.downloadWillBegin" && params.frameId === targetId)
-        downloads.push({ guid: params.guid, name: params.suggestedFilename, done: false });
+        downloads.push({
+          guid: params.guid,
+          name: params.suggestedFilename,
+          done: false,
+        });
       else if (method === "Browser.downloadProgress" && params.state === "completed") {
         const d = downloads.find((x) => x.guid === params.guid);
         if (d) d.done = true;
@@ -882,7 +977,11 @@ async function openCase(env, c) {
       type: event.text === undefined ? "rawKeyDown" : "keyDown",
       ...event,
     });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", ...event, text: undefined });
+    await send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      ...event,
+      text: undefined,
+    });
   };
   /** A left click at a point in CSS pixels, as a mouse sends it. */
   const click = async (x, y) => {
@@ -896,8 +995,11 @@ async function openCase(env, c) {
         clickCount: type === "mouseMoved" ? 0 : 1,
       });
   };
-  /** A left-button drag from one point to another in CSS pixels, in a few moves. */
-  const drag = async (from, to) => {
+  /**
+   * A left-button press at one point and a few moves to another in CSS pixels. Returns the
+   * release.
+   */
+  const hold = async (from, to) => {
     const at = (type, x, buttons) =>
       send("Input.dispatchMouseEvent", {
         type,
@@ -913,11 +1015,17 @@ async function openCase(env, c) {
       await at("mouseMoved", from.x + ((to.x - from.x) * i) / 8, 1);
       await sleep(16);
     }
-    await at("mouseReleased", to.x, 0);
+    return () => at("mouseReleased", to.x, 0);
+  };
+  /** A left-button drag from one point to another in CSS pixels, in a few moves. */
+  const drag = async (from, to) => {
+    const release = await hold(from, to);
+    await release();
   };
   return {
     press,
     click,
+    hold,
     drag,
     fa,
     evaluate,
@@ -932,7 +1040,11 @@ async function openCase(env, c) {
 async function runCase(env, c) {
   const table = env.table[c.name];
   const [num, den = "1"] = table.rate.split("/");
-  const fps = FIXTURES[c.name] ?? EXTENSION_FIXTURES[c.name] ?? Number(num) / Number(den);
+  const fps =
+    FIXTURES[c.name] ??
+    EXTENSION_FIXTURES[c.name] ??
+    FOLLOWUP_FIXTURES[c.name] ??
+    Number(num) / Number(den);
   const s = await openCase(env, c);
   try {
     let shown = await s.fa("shown()");
@@ -959,7 +1071,9 @@ async function runCase(env, c) {
       }
       shown = now;
     };
-    for (const move of SCRIPTS[c.script] ?? EXTENSION_SCRIPTS[c.script]) {
+    for (const move of SCRIPTS[c.script] ??
+      EXTENSION_SCRIPTS[c.script] ??
+      FOLLOWUP_SCRIPTS[c.script]) {
       const [kind, a, b] = move;
       if (kind === "step") {
         const n = Math.round(Math.abs(a) * fps);
@@ -1042,6 +1156,44 @@ async function runCase(env, c) {
           stepError += moved;
           stepNotes.push("trim end " + read.grip + "→" + read.now);
         }
+      } else if (kind === "holdTrimEnd") {
+        const grip = () =>
+          s.evaluate(
+            "Number(document.querySelector('[role=slider][aria-label=\"Trim end\"]')" +
+              ".getAttribute('aria-valuenow'))",
+          );
+        const box = await s.evaluate(
+          "(() => { const t = document.querySelector('[role=slider][aria-label=Timeline]');" +
+            " const g = document.querySelector('[role=slider][aria-label=\"Trim end\"]');" +
+            " if (!t || !g) return null; const r = t.getBoundingClientRect();" +
+            " const h = g.getBoundingClientRect();" +
+            " return { width: r.width, duration: Number(t.getAttribute('aria-valuemax'))," +
+            " x: h.left + h.width / 2, y: h.top + h.height / 2," +
+            " out: Number(g.getAttribute('aria-valuenow')) }; })()",
+        );
+        if (box === null) throw new Error("no Trim end grip to hold");
+        const dx = ((a - box.out) / box.duration) * box.width;
+        const release = await s.hold({ x: box.x, y: box.y }, { x: box.x + dx, y: box.y });
+        await sleep(150);
+        const held = await s.fa("shown()");
+        const heldAt = await grip();
+        await release();
+        await sleep(150);
+        await s.fa("blur()");
+        shown = await s.fa("shown()");
+        // The grip reads in milliseconds; a frame start within one is that frame's start.
+        const exact = (t) => table.times.find((x) => Math.abs(x - t) < 5e-4) ?? t;
+        const before = table.times.findLastIndex((t) => t < exact(heldAt) - 1e-9);
+        const kept = expectedSpans(table, marks).filter((span) => span.start <= before);
+        const want = Math.max(-1, ...kept.map((span) => Math.min(span.end - 1, before)));
+        if (held !== want) {
+          stepError += Math.abs(held - want);
+          if (stepNotes.length < 4)
+            stepNotes.push("held trim end " + heldAt + "→" + held + "≠" + want);
+        }
+        marks.push({ key: "o", frame: shown, time: exact(await grip()) });
+        audioOnlyAt = null;
+        seekFrame = null;
       } else if (kind === "format") {
         const center = (selector, text) =>
           s.evaluate(
@@ -1134,11 +1286,13 @@ async function main() {
     CASES.map((c) => c.id).join("|") !== FROZEN_IDS ||
     CASES.length !== EXPECTED_CASES ||
     EXTENSION_CASES.map((c) => c.id).join("|") !== EXTENSION_IDS ||
-    EXTENSION_CASES.length !== EXPECTED_EXTENSION_CASES
+    EXTENSION_CASES.length !== EXPECTED_EXTENSION_CASES ||
+    FOLLOWUP_CASES.map((c) => c.id).join("|") !== FOLLOWUP_IDS ||
+    FOLLOWUP_CASES.length !== EXPECTED_FOLLOWUP_CASES
   ) {
     process.stdout.write(
       "SCORE " +
-        (EXPECTED_CASES + EXPECTED_EXTENSION_CASES) * FAILED_CASE +
+        (EXPECTED_CASES + EXPECTED_EXTENSION_CASES + EXPECTED_FOLLOWUP_CASES) * FAILED_CASE +
         " (CASE LIST CHANGED)\n",
     );
     return 2;
@@ -1148,13 +1302,16 @@ async function main() {
   const table = holdout
     ? JSON.parse(readFileSync(path.join(fixtureDir, "frames.json"), "utf8"))
     : { ...corpus, ...extension };
-  const cases = holdout ? casesFor(Object.keys(table)) : [...CASES, ...EXTENSION_CASES];
+  const cases = holdout
+    ? casesFor(Object.keys(table))
+    : [...CASES, ...EXTENSION_CASES, ...FOLLOWUP_CASES];
   if (cases.length === 0) throw new Error("No fixtures in " + fixtureDir);
   const fixtureFiles = holdout
     ? Object.keys(table).map((name) => [fixtureDir, name])
     : [
         ...Object.keys(FIXTURES).map((name) => [corpusDir, name]),
         ...Object.keys(EXTENSION_FIXTURES).map((name) => [extensionDir, name]),
+        ...Object.keys(FOLLOWUP_FIXTURES).map((name) => [extensionDir, name]),
       ];
   for (const [dir, name] of fixtureFiles) {
     const sha = createHash("sha256")

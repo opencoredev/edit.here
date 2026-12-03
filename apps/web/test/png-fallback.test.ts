@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { capturedPngAction } from "../src/lib/png-fallback";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const running = () => new AbortController().signal;
+const notYet = (): void => undefined;
 
 describe("Download PNG after a copy the clipboard did not take", () => {
   it("saves the PNG the copy captured, not a fresh read of what is on screen now", async () => {
@@ -15,8 +17,8 @@ describe("Download PNG after a copy the clipboard did not take", () => {
       onFailed: () => saved.push(new Blob(["failed"])),
     });
     expect(action.label).toBe("Download PNG");
-    action.run();
-    action.run();
+    void action.run(running());
+    void action.run(running());
     await settle();
     expect(saved).toEqual([captured, captured]);
   });
@@ -31,7 +33,7 @@ describe("Download PNG after a copy the clipboard did not take", () => {
       save: (blob) => saved.push(blob),
       onFailed: () => failures.push("failed"),
     });
-    action.run();
+    void action.run(running());
     await settle();
     expect(saved).toEqual([again]);
     expect(failures).toEqual([]);
@@ -46,7 +48,7 @@ describe("Download PNG after a copy the clipboard did not take", () => {
       save: (blob) => saved.push(blob),
       onFailed: () => failures.push("failed"),
     });
-    action.run();
+    void action.run(running());
     await settle();
     expect(saved).toEqual([]);
     expect(failures).toEqual(["failed"]);
@@ -65,7 +67,7 @@ describe("Download PNG after a copy the clipboard did not take", () => {
           throw new Error("Downloads are blocked.");
         },
         onFailed: () => failures.push("failed"),
-      }).run();
+      }).run(running());
       await settle();
       await settle();
     } finally {
@@ -92,5 +94,55 @@ describe("Download PNG after a copy the clipboard did not take", () => {
       process.off("unhandledRejection", record);
     }
     expect(unhandled).toEqual([]);
+  });
+
+  it("runs as a job: once cancelled, the PNG it was waiting for is neither saved nor reported", async () => {
+    let finish: (png: Blob) => void = notYet;
+    const saved: Blob[] = [];
+    const failures: string[] = [];
+    const action = capturedPngAction({
+      png: new Promise<Blob>((resolve) => {
+        finish = resolve;
+      }),
+      encodeAgain: null,
+      save: (blob) => saved.push(blob),
+      onFailed: () => failures.push("failed"),
+    });
+    const job = new AbortController();
+    const done = action.run(job.signal);
+    job.abort(new DOMException("The export was cancelled.", "AbortError"));
+    await expect(done).resolves.toBeUndefined();
+    finish(new Blob(["frame"]));
+    await settle();
+    expect(saved).toEqual([]);
+    expect(failures).toEqual([]);
+  });
+
+  it("encodes again under the job's signal, and drops that encode once cancelled", async () => {
+    const signals: AbortSignal[] = [];
+    let finish: (png: Blob) => void = notYet;
+    const saved: Blob[] = [];
+    const failures: string[] = [];
+    const action = capturedPngAction({
+      png: Promise.reject(new Error("The export worker stopped.")),
+      encodeAgain: (signal) => {
+        signals.push(signal);
+        return new Promise<Blob>((resolve) => {
+          finish = resolve;
+        });
+      },
+      save: (blob) => saved.push(blob),
+      onFailed: () => failures.push("failed"),
+    });
+    const job = new AbortController();
+    const done = action.run(job.signal);
+    await settle();
+    expect(signals).toEqual([job.signal]);
+    job.abort(new DOMException("The export was cancelled.", "AbortError"));
+    await done;
+    finish(new Blob(["same edits, encoded again"]));
+    await settle();
+    expect(saved).toEqual([]);
+    expect(failures).toEqual([]);
   });
 });

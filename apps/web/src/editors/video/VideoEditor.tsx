@@ -19,7 +19,6 @@ import {
   formatTimecode,
   correctFrameSeek,
   cutAtPlayhead,
-  edgePreviewTime,
   frameAt,
   frameStart,
   FULL_RECT,
@@ -731,24 +730,22 @@ function VideoWorkspace({
       if (phase === "start") setShuttle(SHUTTLE_PAUSED);
       // The timeline hands over frame-snapped times that keep the shortest span (`snapTrimEdge`).
       const time = clamp(raw, 0, duration);
-      // Show the first kept frame for the in point and the last kept frame for the out point.
+      const next = (edge === "in" ? setVideoInPoint : setVideoOutPoint)({
+        segments: docRef.current.segments,
+        time,
+        newId: phase === "end" ? randomId() : "draft-trim",
+      });
+      // Show the first kept frame for the in point and the last kept frame for the out point,
+      // while held as on release. A trim that ends inside a cut lands past it, so this is the kept
+      // frame at the edge it lands on; `seek` would re-center onto a frame that can sit in a
+      // neighbouring cut.
+      const preview = trimPreviewTime({ edge, segments: next, fps, duration, frames });
+      seek(preview, findSegmentAt(next, preview));
       if (phase !== "end") {
-        const kept = edge === "in" ? { start: time, end: duration } : { start: 0, end: time };
-        seek(edgePreviewTime({ frames, edge, kept }), kept);
         setDraftTrim({ edge, time });
         return;
       }
       setDraftTrim(null);
-      const { segments } = docRef.current;
-      const next = (edge === "in" ? setVideoInPoint : setVideoOutPoint)({
-        segments,
-        time,
-        newId: randomId(),
-      });
-      // A trim that ends inside a cut lands past it, so show the kept frame at the edge it landed
-      // on. `seek` would re-center onto a frame that can sit in a neighbouring cut.
-      const preview = trimPreviewTime({ edge, segments: next, fps, duration, frames });
-      seek(preview, findSegmentAt(next, preview));
       commit((s) => (videoSegmentsEqual(s.segments, next) ? s : { ...s, segments: next }));
     },
     [commit, seek, fps, duration, frames],

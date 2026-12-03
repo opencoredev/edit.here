@@ -126,7 +126,8 @@ export function cutAtPlayhead(args: {
  * The middle of the frame one before or after the one shown at `time`, kept inside the video.
  * Where only sound plays, before the first picture or after the last, a step moves by the nearest
  * frame's length: it leaves the edge picture into that sound while `duration` runs on past it,
- * and lands on the edge picture once it reaches it again.
+ * and lands on the edge picture once it reaches it again. With no sound past the last picture, the
+ * end of the media shows that picture, so a step from there counts from it.
  */
 export function stepFrameTime(args: {
   readonly frames: FrameTimes;
@@ -138,7 +139,8 @@ export function stepFrameTime(args: {
   const { frames, direction, duration } = args;
   const last = frames.starts.length - 1;
   const length = (index: number): number => frameEnd(frames, index) - frameStart(frames, index);
-  if (!hasPictureAt(frames, args.time)) {
+  const pictureToEnd = args.time >= frames.end - EPSILON && duration <= frames.end + EPSILON;
+  if (!hasPictureAt(frames, args.time) && !pictureToEnd) {
     const before = args.time < frames.starts[0];
     const edge = before ? 0 : last;
     const next = Math.max(0, args.time + direction * length(edge));

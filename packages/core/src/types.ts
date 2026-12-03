@@ -243,6 +243,15 @@ export type ToastAction = {
   readonly run: () => void;
 };
 
+/**
+ * A toast button whose work the shell runs as a job, like an export: it shows as busy, and
+ * Escape or closing the file aborts `signal`, after which nothing it finishes may land.
+ */
+export type ToastJobAction = {
+  readonly label: string;
+  readonly run: (signal: AbortSignal) => Promise<void>;
+};
+
 export type ToastMessage = {
   readonly id: number;
   readonly message: string;
