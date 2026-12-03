@@ -431,11 +431,16 @@ function tokenOf(blob: Blob): string {
   return token;
 }
 
+/** The clear epoch and a project's delete marker, as one tab read them. */
+type SeenAt = { readonly epoch: number; readonly marker: number };
+
 /**
- * Projects this tab saw stored, by id, with the clear epoch it read then. A save of one of them
- * that finds its header gone, or a newer epoch, was deleted meanwhile and must not bring it back.
+ * Projects this tab saw stored, by id, with the clear epoch and delete marker it read then. A
+ * save of one of them that finds a newer epoch, or its header gone and its marker moved on, was
+ * deleted meanwhile and must not bring it back. One dropped for space or pruned left its marker
+ * alone, so a tab still editing it saves it again.
  */
-const seen = new Map<string, number>();
+const seen = new Map<string, SeenAt>();
 
 /** The `writeId` of each project this tab last wrote or loaded. */
 const revisions = new Map<string, string>();
@@ -446,6 +451,13 @@ const deleteMarkerKey = (id: string): string => `deleted:${id}`;
 async function readCounter(pointers: IDBObjectStore, key: string): Promise<number> {
   const value = await requestValue(pointers.get(key));
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+async function readSeenAt(pointers: IDBObjectStore, id: string): Promise<SeenAt> {
+  return {
+    epoch: await readCounter(pointers, CLEAR_EPOCH),
+    marker: await readCounter(pointers, deleteMarkerKey(id)),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -513,7 +525,7 @@ type ReadProjectResult =
   | {
       readonly kind: "read";
       readonly restored: RestoredWorkspace;
-      readonly epoch: number;
+      readonly seenAt: SeenAt;
       readonly writeId: string | undefined;
     };
 
@@ -540,7 +552,7 @@ async function readProjectInTx(
   const header = decodeHeader(raw);
   if (header === null) return unreadableHeader(raw);
   const pointers = tx.objectStore(POINTERS);
-  const epoch = await readCounter(pointers, CLEAR_EPOCH);
+  const seenAt = await readSeenAt(pointers, id);
   const blobs = tx.objectStore(BLOBS);
   const stored = await requestValue(blobs.get(fileKey(id)));
   if (!isBlob(stored)) {
@@ -575,7 +587,7 @@ async function readProjectInTx(
   return {
     kind: "read",
     restored: { id, meta, file, fileName, fileType, state, extraFiles, updatedAt, thumbnail },
-    epoch,
+    seenAt,
     writeId,
   };
 }
@@ -600,7 +612,7 @@ async function readProject(db: IDBDatabase, id: string): Promise<ProjectRead> {
     result = await readProjectInTx(tx, id, false);
   }
   if (result.kind !== "read") return result;
-  seen.set(id, result.epoch);
+  seen.set(id, result.seenAt);
   if (result.writeId !== undefined) revisions.set(id, result.writeId);
   else revisions.delete(id);
   return { kind: "restored", workspace: result.restored };
@@ -741,7 +753,7 @@ async function forgetOwnProject(db: IDBDatabase, id: string): Promise<void> {
     const epoch = await readCounter(pointers, CLEAR_EPOCH);
     const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
     const revision = revisions.get(id);
-    const seenEpoch = seen.get(id);
+    const seenEpoch = seen.get(id)?.epoch;
     const own =
       existing !== null &&
       revision !== undefined &&
@@ -775,12 +787,15 @@ function unstoredBytes(stored: Header | null, record: WorkspaceRecord): number {
 
 /**
  * Whether project `id` was deleted from Home or cleared, here or in another tab, since this tab
- * saw it stored, given its stored header and the clear epoch read now: writing would bring it
- * back.
+ * saw it stored, given its stored header and the epoch and marker read now: writing would bring
+ * it back.
  */
-function deletedSinceSeen(id: string, raw: unknown, epoch: number): boolean {
-  const seenEpoch = seen.get(id);
-  return seenEpoch !== undefined && (raw === undefined || epoch !== seenEpoch);
+function deletedSinceSeen(id: string, raw: unknown, now: SeenAt): boolean {
+  const then = seen.get(id);
+  return (
+    then !== undefined &&
+    (now.epoch !== then.epoch || (raw === undefined && now.marker !== then.marker))
+  );
 }
 
 /** Room for a header and Chromium's per-record overhead, beyond the bytes of the files. */
@@ -833,9 +848,9 @@ async function freeSpaceFor(
     const keys = await requestValue(projects.getAllKeys());
     const values = await requestValue(projects.getAll());
     const raw = await requestValue(projects.get(record.id));
-    const epoch = await readCounter(pointers, CLEAR_EPOCH);
+    const now = await readSeenAt(pointers, record.id);
     const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
-    if (deletedSinceSeen(record.id, raw, epoch)) {
+    if (deletedSinceSeen(record.id, raw, now)) {
       await done;
       return "deleted";
     }
@@ -867,8 +882,8 @@ async function freeSpaceFor(
     await done;
     if (evict !== null) return "freed";
     // Another tab may have freed space since the estimate, so the save may fit after all.
-    const now = await estimateStorage();
-    return estimate !== null && now !== null && now.usage < estimate.usage ? "fits" : "full";
+    const later = await estimateStorage();
+    return estimate !== null && later !== null && later.usage < estimate.usage ? "fits" : "full";
   } catch {
     return "full";
   }
@@ -893,8 +908,8 @@ async function writeProject(
   // transaction, so nothing can slip in between the check and the write.
   const raw = await requestValue(projects.get(id));
   const stored = decodeHeader(raw);
-  const epoch = await readCounter(pointers, CLEAR_EPOCH);
-  if (deletedSinceSeen(id, raw, epoch)) {
+  const now = await readSeenAt(pointers, id);
+  if (deletedSinceSeen(id, raw, now)) {
     await done;
     return "deleted";
   }
@@ -932,7 +947,7 @@ async function writeProject(
     projects.put(header, id);
     if (activate) pointers.put(id, ACTIVE_POINTER);
     await done;
-    seen.set(id, epoch);
+    seen.set(id, now);
     revisions.set(id, writeId);
     return "saved";
   } catch (cause) {
