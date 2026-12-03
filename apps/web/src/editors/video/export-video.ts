@@ -89,6 +89,11 @@ type ExportArgs = {
   /** Name keyboard shortcuts in error messages; off on touch and phone layouts. */
   readonly keyHints: boolean;
   readonly onProgress: (fraction: number) => void;
+  /**
+   * Cancels the export: the running conversion stops, the source stops being read, and the
+   * export rejects with the signal's reason instead of producing a file.
+   */
+  readonly signal: AbortSignal;
 };
 
 type Trim = { readonly start: number; readonly end: number };
@@ -318,6 +323,7 @@ async function convert(args: {
   readonly audio: ConversionAudioOptions;
   readonly keyHints: boolean;
   readonly onProgress: (fraction: number) => void;
+  readonly signal: AbortSignal;
 }): Promise<Converted> {
   const output = new Output({
     format:
@@ -357,7 +363,15 @@ async function convert(args: {
     );
   }
   conversion.onProgress = (progress) => args.onProgress(Math.min(1, Math.max(0, progress)));
-  await conversion.execute();
+  args.signal.throwIfAborted();
+  const cancel = () => void conversion.cancel().catch(() => undefined);
+  args.signal.addEventListener("abort", cancel, { once: true });
+  try {
+    await conversion.execute();
+  } finally {
+    args.signal.removeEventListener("abort", cancel);
+  }
+  args.signal.throwIfAborted();
   const buffer = output.target.buffer;
   if (buffer === null) throw new Error("The encoder produced no data.");
   return {
@@ -395,6 +409,7 @@ async function tryCopyTrim(args: {
     keyframes: await keyframesAround(track, range.start),
     frame: { start: frameStart(frames, selected), end: frameEnd(frames, selected) },
   });
+  exportArgs.signal.throwIfAborted();
   if (start === null) return null;
   const copied = await convert({
     input: args.input,
@@ -405,12 +420,14 @@ async function tryCopyTrim(args: {
     audio: args.audio,
     keyHints: exportArgs.keyHints,
     onProgress: exportArgs.onProgress,
+    signal: exportArgs.signal,
   });
   if (copied.encodedMetadata.kind === "unscrubbable") {
     if (copied.encodedMetadata.track === "audio") throw new AudioNotCopyable();
     return null;
   }
   const span = await videoSpan(copied.buffer);
+  exportArgs.signal.throwIfAborted();
   const exact =
     span !== null &&
     isCopyExact({
@@ -439,6 +456,7 @@ async function reencode(args: {
     format: plan.format,
     encodable: await encodableVideoCodecs(args.exportArgs),
   });
+  args.exportArgs.signal.throwIfAborted();
   if (encoder.kind === "unsupported") throw otherFormatError(encoder.message, plan.format);
   const { retime } = args;
   const converted = await convert({
@@ -459,6 +477,7 @@ async function reencode(args: {
     audio: args.audio,
     keyHints: args.exportArgs.keyHints,
     onProgress: args.exportArgs.onProgress,
+    signal: args.exportArgs.signal,
   });
   const scrub = converted.encodedMetadata;
   if (scrub.kind === "unscrubbable") {
@@ -473,10 +492,16 @@ async function reencode(args: {
  * the scrub can't remove (an AAC program config element) is exported again, encoded.
  */
 export async function exportVideo(selected: ExportArgs): Promise<ExportResult> {
+  selected.signal.throwIfAborted();
   try {
     return await exportWith(selected);
   } catch (cause) {
-    if (!(cause instanceof AudioNotCopyable) || selected.sourceAudio === null) throw cause;
+    if (
+      !(cause instanceof AudioNotCopyable) ||
+      selected.sourceAudio === null ||
+      selected.signal.aborted
+    )
+      throw cause;
     return exportWith({
       ...selected,
       sourceAudio: { codec: null, decodable: selected.sourceAudio.decodable },
@@ -503,7 +528,9 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
     fadeOut: selected.plan.fadeOut,
     cutsSharedFrames: cutsShared,
   };
+  const { signal } = selected;
   const encodableAudio = await encodableAudioCodecs();
+  signal.throwIfAborted();
   const target = await resolveVideoExportFormat({
     ...audioRanges,
     selected: selected.plan.format,
@@ -513,6 +540,7 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
       (await encodableVideoCodecs({ ...selected, plan: { ...selected.plan, format: "webm" } }))
         .size > 0,
   });
+  signal.throwIfAborted();
   const args: ExportArgs =
     target.kind === "fallback"
       ? { ...selected, plan: { ...selected.plan, format: target.format } }
@@ -539,6 +567,9 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
   const audioWarnings = audioChoice.kind === "drop" ? [audioChoice.warning] : [];
 
   const input = new Input({ source: new BlobSource(args.file), formats: ALL_FORMATS });
+  // Stops reading the source the moment the export is cancelled, wherever it is.
+  const dispose = () => input.dispose();
+  signal.addEventListener("abort", dispose, { once: true });
   try {
     const copied =
       plan.kind === "trim" && !cutsShared
@@ -560,6 +591,7 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
       warnings: [...audioWarnings, ...result.warnings],
     };
   } finally {
+    signal.removeEventListener("abort", dispose);
     input.dispose();
   }
 }

@@ -6,6 +6,7 @@ import {
   type ToastAction,
   type VideoDocumentState,
 } from "@edit-here/core";
+import { untilAborted } from "../../lib/abortable";
 
 const HAVE_CURRENT_DATA = 2;
 
@@ -56,7 +57,8 @@ export function encodeFramePng(
 /**
  * Puts an encoded frame on the clipboard and says how it went. Settles the way the shell's `copy`
  * contract asks: resolves once the clipboard took the PNG, rejects (after the error toast, which
- * offers `fallback`) when it did not, so the shell counts only copies that landed.
+ * offers `fallback`) when it did not, so the shell counts only copies that landed. A copy
+ * cancelled through `signal` rejects without a word.
  */
 export function writeFrameToClipboard<Item>(args: {
   readonly png: Promise<Blob>;
@@ -64,10 +66,16 @@ export function writeFrameToClipboard<Item>(args: {
   readonly toItem: (png: Promise<Blob>) => Item;
   readonly fallback: ToastAction;
   readonly onStatus: (message: string, tone: "success" | "error", action?: ToastAction) => void;
+  readonly signal: AbortSignal;
 }): Promise<void> {
-  return args.clipboard.write([args.toItem(args.png)]).then(
-    () => args.onStatus("Frame copied as PNG.", "success"),
+  const { signal } = args;
+  return args.clipboard.write([args.toItem(untilAborted(args.png, signal))]).then(
+    () => {
+      signal.throwIfAborted();
+      args.onStatus("Frame copied as PNG.", "success");
+    },
     (cause: unknown) => {
+      signal.throwIfAborted();
       args.onStatus(CLIPBOARD_REFUSED, "error", args.fallback);
       throw cause;
     },

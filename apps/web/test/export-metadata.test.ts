@@ -74,6 +74,7 @@ describe("video export metadata", () => {
         frames: uniformFrameTimes({ fps: frameRate, duration }),
         keyHints: false,
         onProgress: () => undefined,
+        signal: new AbortController().signal,
       });
       expect(result.format).toBe(format);
       expect(findLeaks(new Uint8Array(await result.blob.arrayBuffer()))).toEqual([]);

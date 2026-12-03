@@ -299,9 +299,9 @@ describe("fix 1b0494f: image exports offer and name only what the browser really
           if (run.via === "selection") {
             await settled(() => actions().exportFormats?.onSelect(run.format));
             selected = actions().exportFormats?.selected ?? null;
-            await settled(() => actions().exportFile?.());
+            await settled(() => actions().exportFile?.(undefined, new AbortController().signal));
           } else {
-            await settled(() => actions().exportFile?.(run.format));
+            await settled(() => actions().exportFile?.(run.format, new AbortController().signal));
           }
           expect(selected).toBe(run.via === "selection" ? exported : null);
           expect(downloads.slice(before)).toEqual([{ name: DOWNLOAD_NAME[bytes], type: bytes }]);

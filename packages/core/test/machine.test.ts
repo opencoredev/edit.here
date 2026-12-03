@@ -137,6 +137,59 @@ describe("editorMachine", () => {
     actor.stop();
   });
 
+  it("cancels an export back to editing without a toast, and ignores its late result", async () => {
+    const { actor } = start();
+    actor.send({ type: "file.open", id: "a", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    actor.send({ type: "export.start", label: "Export PNG" });
+    expect(actor.getSnapshot().context.exportKind).toBe("export");
+    actor.send({ type: "export.cancel" });
+    let snap = actor.getSnapshot();
+    expect(snap.value).toBe("editing");
+    expect(snap.context.exportLabel).toBeNull();
+    expect(snap.context.exportKind).toBeNull();
+    expect(snap.context.session?.id).toBe("a");
+    expect(snap.context.toast).toBeNull();
+
+    actor.send({ type: "export.done", message: "Saved shot.png" });
+    actor.send({ type: "export.failed", message: "Encoder crashed" });
+    snap = actor.getSnapshot();
+    expect(snap.value).toBe("editing");
+    expect(snap.context.toast).toBeNull();
+
+    actor.send({ type: "export.start" });
+    expect(actor.getSnapshot().value).toBe("exporting");
+    actor.send({ type: "export.done", message: "Saved shot.png" });
+    expect(actor.getSnapshot().context.toast).toMatchObject({ message: "Saved shot.png" });
+    actor.stop();
+  });
+
+  it("runs a copy as a job that ends quietly or cancels", async () => {
+    const { actor } = start();
+    actor.send({ type: "file.open", id: "a", file: png });
+    await waitFor(actor, (s) => s.matches("editing"));
+    actor.send({ type: "export.start", label: "Copying…", kind: "copy" });
+    expect(actor.getSnapshot().value).toBe("exporting");
+    expect(actor.getSnapshot().context.exportKind).toBe("copy");
+    actor.send({ type: "export.start", label: "Export PNG" });
+    expect(actor.getSnapshot().context.exportKind).toBe("copy");
+    actor.send({ type: "export.end" });
+    let snap = actor.getSnapshot();
+    expect(snap.value).toBe("editing");
+    expect(snap.context.exportKind).toBeNull();
+    expect(snap.context.toast).toBeNull();
+
+    actor.send({ type: "export.start", kind: "copy" });
+    actor.send({ type: "export.cancel" });
+    snap = actor.getSnapshot();
+    expect(snap.value).toBe("editing");
+    expect(snap.context.toast).toBeNull();
+    actor.send({ type: "export.cancel" });
+    actor.send({ type: "export.end" });
+    expect(actor.getSnapshot().value).toBe("editing");
+    actor.stop();
+  });
+
   it("ignores export events outside their states", () => {
     const { actor } = start();
     actor.send({ type: "export.start" });

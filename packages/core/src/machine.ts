@@ -41,6 +41,9 @@ export const detectFileLogic = createAsyncLogic<DetectFileResult, FileLike>({
 
 export type PendingFile = { readonly id: string; readonly file: FileLike };
 
+/** What the running job writes: a downloaded file, or a copy on the clipboard. */
+export type ExportKind = "export" | "copy";
+
 export type EditorContext = {
   /** The open document. Kept while detecting or exporting so the editor stays mounted. */
   readonly session: LoadedMediaMeta | null;
@@ -52,6 +55,8 @@ export type EditorContext = {
   /** The open whose file failed to decode, while `error` is about it; else null. */
   readonly failedId: string | null;
   readonly exportLabel: string | null;
+  /** The running job's kind while exporting; else null. */
+  readonly exportKind: ExportKind | null;
 };
 
 export const initialEditorContext: EditorContext = {
@@ -63,11 +68,16 @@ export const initialEditorContext: EditorContext = {
   error: null,
   failedId: null,
   exportLabel: null,
+  exportKind: null,
 };
 
 /** A toast's action acts on the file that was open, so it goes when that file does. */
 function plainToast(toast: ToastMessage | null): ToastMessage | null {
   return toast?.action === undefined ? toast : null;
+}
+
+function endJob(context: EditorContext): EditorContext {
+  return { ...context, exportLabel: null, exportKind: null };
 }
 
 function toMeta(pending: PendingFile, kind: MediaKind): LoadedMediaMeta {
@@ -87,8 +97,12 @@ export const editorMachine = setup({
       "file.open": types<{ id: string; file: FileLike }>(),
       "session.close": types<{}>(),
       "session.fail": types<{ id: string; message: string }>(),
-      "export.start": types<{ label?: string }>(),
+      "export.start": types<{ label?: string; kind?: ExportKind }>(),
       "export.done": types<{ message: string }>(),
+      /** The job finished and the editor already said how (a copy toasts its own result). */
+      "export.end": types<{}>(),
+      /** The person stopped the job: back to editing with nothing written and nothing said. */
+      "export.cancel": types<{}>(),
       /** `action` puts a way out on the error toast, such as exporting in another format. */
       "export.failed": types<{ message: string; action?: ToastAction }>(),
       /** A sticky toast, or one with an action, stays until dismissed or replaced. */
@@ -244,7 +258,11 @@ export const editorMachine = setup({
         },
         "export.start": ({ context, event }) => ({
           target: "exporting",
-          context: { ...context, exportLabel: event.label ?? "Exporting…" },
+          context: {
+            ...context,
+            exportLabel: event.label ?? "Exporting…",
+            exportKind: event.kind ?? "export",
+          },
         }),
       },
     },
@@ -252,8 +270,10 @@ export const editorMachine = setup({
       on: {
         "export.done": ({ context, event }, enq) => {
           enq.raise({ type: "toast.show", message: event.message, tone: "success" });
-          return { target: "editing", context: { ...context, exportLabel: null } };
+          return { target: "editing", context: endJob(context) };
         },
+        "export.end": ({ context }) => ({ target: "editing", context: endJob(context) }),
+        "export.cancel": ({ context }) => ({ target: "editing", context: endJob(context) }),
         "export.failed": ({ context, event }, enq) => {
           const { message, action } = event;
           enq.raise({
@@ -262,7 +282,7 @@ export const editorMachine = setup({
             tone: "error",
             ...(action === undefined ? {} : { action }),
           });
-          return { target: "editing", context: { ...context, exportLabel: null } };
+          return { target: "editing", context: endJob(context) };
         },
       },
     },

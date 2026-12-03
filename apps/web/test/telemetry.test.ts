@@ -146,6 +146,7 @@ describe("copy (settleCopy + video frame copy)", () => {
       },
       toItem: () => "item",
       fallback: { label: "Download PNG", run: () => {} },
+      signal: new AbortController().signal,
       onStatus: (message, tone) => statuses.push(`${tone}:${message}`),
     });
     const events: string[] = [];
@@ -167,6 +168,7 @@ describe("copy (settleCopy + video frame copy)", () => {
       clipboard: { write: () => Promise.reject(new Error("Write permission denied.")) },
       toItem: () => "item",
       fallback,
+      signal: new AbortController().signal,
       onStatus: (message, tone, action) =>
         statuses.push(`${tone}:${message}:${action === fallback ? "fallback" : "none"}`),
     });
@@ -185,5 +187,30 @@ describe("AppearanceLatch (star_prompt_shown)", () => {
     expect(latch.update(true)).toBe(false);
     expect(latch.update(false)).toBe(false);
     expect(latch.update(true)).toBe(true);
+  });
+});
+
+describe("writeFrameToClipboard: cancel", () => {
+  it("a cancelled frame copy rejects without a toast, whether the clipboard took it or not", async () => {
+    for (const write of [() => Promise.resolve(), () => Promise.reject(new Error("Denied."))]) {
+      const statuses: string[] = [];
+      const job = new AbortController();
+      let pending: Promise<Blob> | null = null;
+      const result = writeFrameToClipboard({
+        png: new Promise<Blob>(() => {}),
+        clipboard: { write },
+        toItem: (png) => {
+          pending = png;
+          return "item";
+        },
+        fallback: { label: "Download PNG", run: () => {} },
+        signal: job.signal,
+        onStatus: (message, tone) => statuses.push(`${tone}:${message}`),
+      });
+      job.abort(new DOMException("Cancelled.", "AbortError"));
+      await expect(result).rejects.toThrow("Cancelled.");
+      await expect(pending).rejects.toThrow("Cancelled.");
+      expect(statuses).toEqual([]);
+    }
   });
 });

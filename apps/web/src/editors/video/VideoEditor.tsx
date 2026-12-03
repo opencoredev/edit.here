@@ -152,6 +152,7 @@ import { attachPreviewAudio, releasePreviewAudio, setPreviewGain } from "./previ
 import { probeVideo, type ProbeResult, type VideoProbe } from "./probe";
 import { createSeeker, type Seeker } from "./seeker";
 import { Timeline, type ScrubPhase, type TrimBounds, type TrimEdge } from "./Timeline";
+import { untilAborted } from "../../lib/abortable";
 import { randomId } from "../../lib/new-id";
 import { trackEvent } from "../../lib/analytics";
 
@@ -763,7 +764,7 @@ function VideoWorkspace({
 
   // --- copy and export --------------------------------------------------------------------------
   /** Resolves once the frame is on the clipboard; rejects (after its toast) when it isn't. */
-  const copyFrame = (): Promise<void> | undefined => {
+  const copyFrame = (signal: AbortSignal): Promise<void> | undefined => {
     const video = videoRef.current;
     if (video === null || !frameReadyToCopy(video)) {
       onStatus("The video isn't ready to copy yet.", "error");
@@ -791,10 +792,14 @@ function VideoWorkspace({
       toItem: (data) => new ClipboardItem({ "image/png": data }),
       fallback,
       onStatus,
+      signal,
     });
   };
 
-  const exportFile = async (requested?: string): Promise<ExportedFile> => {
+  const exportFile = async (
+    requested: string | undefined,
+    signal: AbortSignal,
+  ): Promise<ExportedFile> => {
     const state = docRef.current;
     const exportFormat = VIDEO_FORMATS.find((f) => f === requested) ?? state.exportFormat;
     const plan = planVideoExport({ state: { ...state, exportFormat }, frame });
@@ -802,18 +807,25 @@ function VideoWorkspace({
     setShuttle(SHUTTLE_PAUSED);
     setExportProgress(0);
     try {
-      const result = await exportVideo({
-        file,
-        plan,
-        sourceCodec: probe.videoCodec,
-        sourceAudio: probe.sourceAudio,
-        width: probe.width,
-        height: probe.height,
-        frameRate: probe.frameRate,
-        frames,
-        keyHints: !narrow && !isTouchPrimary(),
-        onProgress: setExportProgress,
-      });
+      const result = await untilAborted(
+        exportVideo({
+          file,
+          plan,
+          sourceCodec: probe.videoCodec,
+          sourceAudio: probe.sourceAudio,
+          width: probe.width,
+          height: probe.height,
+          frameRate: probe.frameRate,
+          frames,
+          keyHints: !narrow && !isTouchPrimary(),
+          // A cancelled export's last progress would bring the overlay back.
+          onProgress: (fraction) => {
+            if (!signal.aborted) setExportProgress(fraction);
+          },
+          signal,
+        }),
+        signal,
+      );
       const fileName = videoExportFileName(meta.name, result.format);
       downloadBlob(result.blob, fileName);
       // The format written (WebM in place of MP4, or one asked for by name) becomes the selection,
@@ -841,8 +853,9 @@ function VideoWorkspace({
   });
   const stableActions = useMemo(
     () => ({
-      copy: () => latest.current.copyFrame(),
-      exportFile: (format?: string) => latest.current.exportFile(format),
+      copy: (signal: AbortSignal) => latest.current.copyFrame(signal),
+      exportFile: (format: string | undefined, signal: AbortSignal) =>
+        latest.current.exportFile(format, signal),
       undo: () => setHistory((h) => keepVideoTool(h, undoHistory(h))),
       redo: () => setHistory((h) => keepVideoTool(h, redoHistory(h))),
     }),
