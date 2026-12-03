@@ -65,15 +65,10 @@ function Toast({ toast, onDismiss }: { toast: ToastMessage; onDismiss: (id: numb
         const glyph = TONE_ICON[toast.tone];
         return <Icon icon={glyph} className={`size-4 shrink-0 ${TONE_CLASS[toast.tone]}`} />;
       })()}
-      {/* On phones a toast with an action gives the message the whole width and puts its buttons
-          on a row of their own, so the message doesn't wrap a word per line beside them. */}
-      <span
-        className={
-          toast.action === undefined
-            ? "min-w-0 flex-1"
-            : "min-w-0 flex-1 max-sm:basis-[calc(100%-1.75rem)]"
-        }
-      >
+      {/* A toast with an action keeps its message at least 14rem wide: when the buttons don't fit
+          beside that (a narrow phone), they wrap onto a row of their own instead of squeezing the
+          message to a word per line. Wider toasts, landscape phones included, stay one row. */}
+      <span className={toast.action === undefined ? "min-w-0 flex-1" : "min-w-0 flex-[1_1_14rem]"}>
         {toast.message}
       </span>
       <div className="ml-auto flex shrink-0 items-center gap-3">
