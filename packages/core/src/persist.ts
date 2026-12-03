@@ -487,6 +487,36 @@ export function restoreImageDocumentState(
   return restored === null ? null : { state: restored, lost: counter.lost + missingLayers };
 }
 
+const CLIP_SETTINGS: readonly (readonly [string, (value: unknown) => boolean])[] = [
+  ["volume", isFinite],
+  ["muted", isBoolean],
+  ["speed", isFinite],
+];
+
+/**
+ * Stored clips with each per-clip setting that doesn't read removed, so the clip inherits the
+ * document's value and the cuts stay as they were, and how many settings that removed.
+ */
+function withoutBadClipSettings(input: unknown): {
+  readonly clips: unknown;
+  readonly dropped: number;
+} {
+  if (!Array.isArray(input)) return { clips: input, dropped: 0 };
+  let dropped = 0;
+  const clips = input.map((clip: unknown) => {
+    if (!isFields(clip)) return clip;
+    const kept: Record<string, unknown> = { ...clip };
+    for (const [key, check] of CLIP_SETTINGS) {
+      if (key in kept && !check(kept[key])) {
+        delete kept[key];
+        dropped += 1;
+      }
+    }
+    return kept;
+  });
+  return { clips, dropped };
+}
+
 /**
  * A stored video document for a video of `fresh.duration` seconds, read back as far as it goes,
  * with `fresh` standing in for the parts that don't read, or null when the stored value isn't a
@@ -527,10 +557,11 @@ export function restoreVideoDocumentState(
       fresh.exportFormat,
     ),
   };
-  const segments = decodeArray(input.segments, decodeSegment);
+  const { clips, dropped } = withoutBadClipSettings(input.segments);
+  const segments = decodeArray(clips, decodeSegment);
   const cut =
     segments === INVALID ? null : parseVideoDocumentState({ ...state, segments }, fresh.duration);
-  if (cut !== null) return { state: cut, lost: counter.lost };
+  if (cut !== null) return { state: cut, lost: counter.lost + dropped };
   const uncut = parseVideoDocumentState(state, fresh.duration);
   return uncut === null ? null : { state: uncut, lost: counter.lost + 1 };
 }

@@ -168,6 +168,24 @@ describe("restoreVideoDocumentState", () => {
     expect(restored?.state.segments).toEqual(editedVideo().segments);
   });
 
+  // Greptile P1 on PR #31: one damaged clip setting used to reject every clip, so the video
+  // reopened uncut and the export brought back footage the user had cut.
+  it("keeps the cuts when one clip setting is damaged, and counts only that setting", () => {
+    const cut = editedVideo().segments.map((s, i) => (i === 1 ? { ...s, deleted: true } : s));
+    const input = stored({ ...editedVideo(), segments: cut });
+    const segments = input["segments"] as Record<string, unknown>[];
+    segments[0] = { ...segments[0], volume: "bad", speed: 1.5 };
+    segments[1] = { ...segments[1], muted: "no" };
+    const restored = restoreVideoDocumentState(input, freshVideo());
+    expect(restored?.lost).toBe(2);
+    expect(restored?.state.segments).toEqual([{ ...cut[0], speed: 1.5 }, cut[1]]);
+    expect(restored?.state.rotation).toBe(90);
+    segments[1] = { ...segments[1], start: 1.2 };
+    const uncut = restoreVideoDocumentState(input, freshVideo());
+    expect(uncut?.lost).toBe(1);
+    expect(uncut?.state.segments).toEqual(freshVideo().segments);
+  });
+
   it("gives up only on a value that is not a document", () => {
     expect(restoreVideoDocumentState("{", freshVideo())).toBeNull();
     expect(restoreVideoDocumentState(undefined, freshVideo())).toBeNull();
