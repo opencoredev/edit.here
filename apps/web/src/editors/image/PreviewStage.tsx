@@ -40,6 +40,7 @@ import {
   drawAnnotations,
   layoutForState,
   NO_DRAFTS,
+  paintFrame,
   redactionFootprints,
   type AnyCanvas,
   type LayerSources,
@@ -146,6 +147,26 @@ function FrameShadowShapes({ layout, k }: { layout: ImageLayout; k: number }) {
       }}
     />
   ));
+}
+
+/**
+ * The frame background painted the way the export paints it, on an offscreen canvas copied 1:1,
+ * for the stage at one export pixel per device pixel. CSS gradients band differently.
+ */
+/**
+ * The frame behind the image (background and shadow) painted by the export's own `paintFrame`,
+ * for 1:1 where CSS gradients and blurred box shadows land a step off the canvas's pixels.
+ */
+function FrameCanvas({ layout, background }: { layout: ImageLayout; background: ExportBackground }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const canvas = ref.current;
+    if (canvas === null) return;
+    canvas.width = layout.output.width;
+    canvas.height = layout.output.height;
+    paintFrame(context2d(canvas), layout, background);
+  }, [layout, background]);
+  return <canvas ref={ref} aria-hidden="true" className="absolute inset-0 size-full" />;
 }
 
 const NO_ANNOTATIONS: readonly ImageAnnotation[] = [];
@@ -607,9 +628,13 @@ export function PreviewStage({
               the overlay stays outside it so handles on the image edge are not cut off. */}
           <div
             className={`absolute inset-0 overflow-hidden ${background.kind === "transparent" ? "checkerboard" : ""}`}
-            style={backgroundStyle(background)}
+            style={pixelExact ? undefined : backgroundStyle(background)}
           >
-            <FrameShadowShapes layout={layout} k={ek} />
+            {pixelExact ? (
+              <FrameCanvas layout={layout} background={background} />
+            ) : (
+              <FrameShadowShapes layout={layout} k={ek} />
+            )}
             <div className="absolute overflow-hidden" style={contentBox}>
               <canvas ref={canvasRef} role="img" aria-label={label} className="block size-full" />
             </div>

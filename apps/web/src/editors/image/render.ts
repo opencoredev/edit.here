@@ -827,29 +827,9 @@ export function compositeOutput(args: {
   layout: ImageLayout;
   background: ExportBackground;
 }): void {
-  const { target, image, layout, background } = args;
+  const { target, image, layout } = args;
   const ctx = context2d(target);
-  ctx.clearRect(0, 0, target.width, target.height);
-  paintBackground(ctx, background, layout.output);
-
-  if (layout.shadow !== null) {
-    for (const layer of [layout.shadow.ambient, layout.shadow.contact]) {
-      // Draw the casting shapes far off-canvas and offset only their shadow back into place, so
-      // no fill color fringes the antialiased corners.
-      const away = target.width + layer.blur * 4 + 10;
-      ctx.save();
-      ctx.shadowColor = `rgba(0, 0, 0, ${layer.opacity})`;
-      ctx.shadowBlur = layer.blur;
-      ctx.shadowOffsetX = away;
-      ctx.shadowOffsetY = layer.offsetY;
-      ctx.fillStyle = BLACKOUT;
-      for (const shape of layout.shadowShapes) {
-        roundedPath(ctx, { ...shape.rect, x: shape.rect.x - away }, shape.radius);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-  }
+  paintFrame(ctx, layout, args.background);
 
   ctx.save();
   roundedPath(ctx, layout.content, layout.radius);
@@ -863,6 +843,32 @@ export function compositeOutput(args: {
     ctx.stroke();
   }
   ctx.restore();
+}
+
+/** Paints the frame behind the image: background and shadow, filling the canvas `ctx` draws to. */
+export function paintFrame(ctx: Ctx, layout: ImageLayout, background: ExportBackground): void {
+  const { width } = ctx.canvas;
+  ctx.clearRect(0, 0, width, ctx.canvas.height);
+  paintBackground(ctx, background, layout.output);
+
+  if (layout.shadow !== null) {
+    for (const layer of [layout.shadow.ambient, layout.shadow.contact]) {
+      // Draw the casting shapes far off-canvas and offset only their shadow back into place, so
+      // no fill color fringes the antialiased corners.
+      const away = width + layer.blur * 4 + 10;
+      ctx.save();
+      ctx.shadowColor = `rgba(0, 0, 0, ${layer.opacity})`;
+      ctx.shadowBlur = layer.blur;
+      ctx.shadowOffsetX = away;
+      ctx.shadowOffsetY = layer.offsetY;
+      ctx.fillStyle = BLACKOUT;
+      for (const shape of layout.shadowShapes) {
+        roundedPath(ctx, { ...shape.rect, x: shape.rect.x - away }, shape.radius);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
