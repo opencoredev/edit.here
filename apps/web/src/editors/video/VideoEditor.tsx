@@ -19,6 +19,7 @@ import {
   formatTimecode,
   correctFrameSeek,
   cutAtPlayhead,
+  edgePreviewTime,
   frameAt,
   frameStart,
   FULL_RECT,
@@ -731,8 +732,8 @@ function VideoWorkspace({
       const time = clamp(raw, 0, duration);
       // Show the first kept frame for the in point and the last kept frame for the out point.
       if (phase !== "end") {
-        // Just before the out point is the last frame it keeps, even when `time` is mid-frame.
-        seek(edge === "in" ? time : Math.max(0, time - 1e-4));
+        const kept = edge === "in" ? { start: time, end: duration } : { start: 0, end: time };
+        seek(edgePreviewTime({ frames, edge, kept }), kept);
         setDraftTrim({ edge, time });
         return;
       }

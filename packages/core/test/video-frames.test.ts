@@ -7,6 +7,7 @@ import {
   frameMidpoint,
   frameStart,
   correctFrameSeek,
+  edgePreviewTime,
   findSegmentAt,
   frameTimesFromTimestamps,
   hasPictureAt,
@@ -406,6 +407,13 @@ describe("frames microseconds apart", () => {
     const seek = startFrameSeek({ frames: dense, index: 31 });
     expect(correctFrameSeek({ frames: dense, seek, presented: 1 })).not.toBeNull();
     expect(correctFrameSeek({ frames: dense, seek, presented: 1.000056 })).toBeNull();
+  });
+
+  it("previews the last frame an out point on the next one keeps", () => {
+    const time = frameStart(dense, 31);
+    const shown = edgePreviewTime({ frames: dense, edge: "out", kept: { start: 0, end: time } });
+    expect(frameAt(dense, shown)).toBe(30);
+    expect(shown).toBeLessThan(time);
   });
 
   it("does not treat them as a shared timestamp", () => {
