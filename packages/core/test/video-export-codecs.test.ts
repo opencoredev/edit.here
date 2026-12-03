@@ -67,7 +67,7 @@ describe("chooseAudioExport", () => {
     ).toEqual({ kind: "copy" });
   });
 
-  it("encodes the audio of a single range when the export reads from before it", () => {
+  it("encodes the audio of a single range when it cuts between frames that share a timestamp", () => {
     const args = {
       keyHints: true,
       format: "mp4",
@@ -77,8 +77,8 @@ describe("chooseAudioExport", () => {
       fadeIn: 0,
       fadeOut: 0,
     } as const;
-    expect(chooseAudioExport({ ...args, readsEarly: false })).toEqual({ kind: "copy" });
-    expect(chooseAudioExport({ ...args, readsEarly: true })).toEqual({
+    expect(chooseAudioExport({ ...args, cutsSharedFrames: false })).toEqual({ kind: "copy" });
+    expect(chooseAudioExport({ ...args, cutsSharedFrames: true })).toEqual({
       kind: "encode",
       codec: "aac",
     });
@@ -237,6 +237,15 @@ describe("findCopyStart", () => {
     expect(findCopyStart({ start: 1, frameRate: fps, keyframes: [0, 2] })).toBeNull();
     expect(findCopyStart({ start: 2 + 1 / fps, frameRate: fps, keyframes: [2, 4] })).toBeNull();
     expect(findCopyStart({ start: 1, frameRate: fps, keyframes: [] })).toBeNull();
+  });
+
+  it("refuses a keyframe that is the frame before the selected one on a variable-rate file", () => {
+    // Keyframe 30 at 1.000 s, selected frame 31 at 1.005 s: within half a nominal frame, but another picture.
+    const frame = { start: 1.005, end: 1.0667 };
+    expect(findCopyStart({ start: 1.005, frameRate: fps, keyframes: [1], frame })).toBeNull();
+    expect(findCopyStart({ start: 1.005, frameRate: fps, keyframes: [1, 1.005], frame })).toBe(
+      1.005,
+    );
   });
 });
 

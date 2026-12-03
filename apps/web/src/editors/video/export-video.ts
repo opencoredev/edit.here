@@ -14,12 +14,16 @@ import {
   computeAudioGainAt,
   findCopyStart,
   firstSupported,
+  frameAt,
+  frameEnd,
+  frameStart,
   isCopyExact,
   mapIntervalToRanges,
   resolveVideoExportFormat,
   scrubMp4EncodedMetadata,
   sharedFrameSpans,
   sharedTimestampAt,
+  snapToCut,
   softClipSample,
   timeScaleChannel,
   videoEncodeCandidates,
@@ -373,10 +377,13 @@ async function tryCopyTrim(args: {
   if (sourceCodec === null || !canCopyVideoCodec({ format, sourceCodec })) return null;
   const track = await args.input.getPrimaryVideoTrack();
   if (track === null) return null;
+  const { frames } = exportArgs;
+  const selected = frameAt(frames, snapToCut({ frames, time: range.start, toward: 0 }));
   const start = findCopyStart({
     start: range.start,
     frameRate: exportArgs.frameRate,
     keyframes: await keyframesAround(track, range.start),
+    frame: { start: frameStart(frames, selected), end: frameEnd(frames, selected) },
   });
   if (start === null) return null;
   const copied = await convert({
@@ -484,7 +491,7 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
     ranges,
     fadeIn: selected.plan.fadeIn,
     fadeOut: selected.plan.fadeOut,
-    readsEarly: readFrom < first.start,
+    cutsSharedFrames: cutsShared,
   };
   const encodableAudio = await encodableAudioCodecs();
   const target = await resolveVideoExportFormat({

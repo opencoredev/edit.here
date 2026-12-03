@@ -128,7 +128,8 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
       videoDuration > lastTimestamp ? videoDuration : lastTimestamp + 1 / frameRate;
     const videoEnd =
       Number.isFinite(pictureEnd) && pictureEnd > 0 ? Math.min(duration, pictureEnd) : duration;
-    if (timestamps.length === 0 && videoEnd * frameRate > MAX_FRAMES) {
+    const indexed = frameTimesFromTimestamps({ timestamps, end: videoEnd });
+    if (indexed === null && videoEnd * frameRate > MAX_FRAMES) {
       return unsupported(`${name} is too long to edit here. Try a clip under a few hours.`);
     }
     return {
@@ -140,9 +141,7 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
         sourceAudio,
         duration,
         frameRate,
-        frames:
-          frameTimesFromTimestamps({ timestamps, end: videoEnd }) ??
-          uniformFrameTimes({ fps: frameRate, duration: videoEnd }),
+        frames: indexed ?? uniformFrameTimes({ fps: frameRate, duration: videoEnd }),
         width,
         height,
         videoCodec,

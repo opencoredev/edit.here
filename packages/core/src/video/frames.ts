@@ -196,19 +196,23 @@ export function sharedTimestampAt(frames: FrameTimes, time: number): number | nu
 export function sharedFrameSpans(
   frames: FrameTimes,
 ): (timestamp: number) => { readonly start: number; readonly end: number } | null {
-  const seen = new Map<number, number>();
+  // Keyed by the run's last frame, which every timestamp in the run finds; each run is walked once.
+  const runs = new Map<number, { readonly index: number; readonly count: number; seen: number }>();
   return (timestamp) => {
-    const first = lastAtOrBefore(frames.timestamps, timestamp + SAME_FRAME - EPSILON);
-    if (first < 0) return null;
-    const at = frames.timestamps[first] ?? Infinity;
+    const last = lastAtOrBefore(frames.timestamps, timestamp + SAME_FRAME - EPSILON);
+    if (last < 0) return null;
+    const at = frames.timestamps[last] ?? Infinity;
     if (Math.abs(at - timestamp) > SAME_FRAME) return null;
-    let index = first;
-    while (Math.abs((frames.timestamps[index - 1] ?? Infinity) - at) <= SAME_FRAME) index--;
-    const count = sharedRun(frames, index);
-    if (count < 2) return null;
-    const nth = seen.get(index) ?? 0;
-    seen.set(index, nth + 1);
-    const frame = index + Math.min(nth, count - 1);
+    let run = runs.get(last);
+    if (run === undefined) {
+      let index = last;
+      while (Math.abs((frames.timestamps[index - 1] ?? Infinity) - at) <= SAME_FRAME) index--;
+      run = { index, count: last - index + 1, seen: 0 };
+      runs.set(last, run);
+    }
+    if (run.count < 2) return null;
+    const frame = run.index + Math.min(run.seen, run.count - 1);
+    run.seen += 1;
     return { start: frameStart(frames, frame), end: frameEnd(frames, frame) };
   };
 }

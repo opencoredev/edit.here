@@ -260,3 +260,17 @@ describe("trim edges on real frame times", () => {
     expect(t).toBeLessThan(10);
   });
 });
+
+describe("a long run of frames that share a timestamp", () => {
+  it("tells each decoded frame apart in one pass", () => {
+    const count = 50_000;
+    const frames = times([0, ...Array.from({ length: count }, () => 1)], 2);
+    const spanOf = sharedFrameSpans(frames);
+    const started = performance.now();
+    let last = 0;
+    for (let i = 0; i < count; i++) last = spanOf(1)?.start ?? -1;
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(last).toBeCloseTo(frameStart(frames, count), 9);
+    expect(spanOf(0)).toBeNull();
+  });
+});

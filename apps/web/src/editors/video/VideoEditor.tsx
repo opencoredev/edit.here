@@ -449,6 +449,11 @@ function VideoWorkspace({
    */
   const seek = useCallback(
     (time: number, within?: { readonly start: number; readonly end: number }) => {
+      // Past the last picture (audio that runs longer) there is no frame to aim at.
+      if (time >= frames.end) {
+        seekExact(time);
+        return;
+      }
       const target = startFrameSeek({ frames, index: frameAt(frames, time), within });
       seekExact(target.time);
       frameSeekRef.current = {
@@ -737,12 +742,10 @@ function VideoWorkspace({
       // A trim that ends inside a cut lands past it, so show the kept frame at the edge it landed
       // on. `seek` would re-center onto a frame that can sit in a neighbouring cut.
       const preview = trimPreviewTime({ edge, segments: next, fps, duration, frames });
-      // Past the last picture there is no frame to find, only audio.
-      if (preview >= frames.end) seekExact(preview);
-      else seek(preview, findSegmentAt(next, preview));
+      seek(preview, findSegmentAt(next, preview));
       commit((s) => (videoSegmentsEqual(s.segments, next) ? s : { ...s, segments: next }));
     },
-    [commit, seek, seekExact, fps, duration, frames],
+    [commit, seek, fps, duration, frames],
   );
 
   const onCropChange = useCallback(
