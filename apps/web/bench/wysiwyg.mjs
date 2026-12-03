@@ -23,7 +23,11 @@
  * input) adds one. A gesture whose export equals the previous one did nothing, which fails.
  *
  * Tolerance, fixed before any fix was tried: a pixel differs when any RGB channel of the
- * screenshot is more than 2/255 away from the export composited over the same background. That
+ * screenshot is more than 2/255 away from the export composited over the same background.
+ * So DIFF 0 means aligned, toleranced screenshot parity over the export-sized area found in
+ * step 3, not byte equality, and it says nothing about pixels outside that area. Gestures are
+ * placed on the editable image's canvas; their result is checked against the stage and against
+ * the previous checkpoint, not against a frozen expectation. That
  * absorbs one 8-bit rounding in premultiplied-alpha compositing and nothing else. Text gets no
  * extra allowance: stage and export rasterize it with the same canvas code, font file and
  * pixel size, so a text difference is a real mismatch (another scale, a subpixel offset, a
@@ -261,7 +265,7 @@ const VIEWPORTS = {
   photo: { width: 1600, height: 1300 },
   odd: { width: 1700, height: 1400 },
   alpha: { width: 1600, height: 1300 },
-  big: { width: 3600, height: 2700 },
+  big: { width: 3600, height: 3700 },
 };
 
 // ---------------------------------------------------------------------------
@@ -739,7 +743,11 @@ function pageHelpers() {
     [...document.querySelectorAll("button")].find(
       (b) => visible(b) && /^Export\b/.test(label(b)) && label(b) !== "Export format",
     );
+  // The editable image's canvas, which gestures are placed on. Other canvases (a frame painted
+  // behind it) can be larger, so size alone would move a stroke relative to the image.
   const stage = () => {
+    const image = [...document.querySelectorAll("canvas[role=img]")].find(visible);
+    if (image) return image;
     let best = null;
     let area = 0;
     for (const el of document.querySelectorAll("canvas")) {
