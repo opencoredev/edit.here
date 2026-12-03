@@ -306,4 +306,24 @@ describe("audio-only spans", () => {
     expect(cutAtPlayhead({ frames: tail, time: 0.51, edge: "end" })).toBeCloseTo(16 / fps, 9);
     expect(cutAtPlayhead({ frames: lead, time: 1.99, edge: "end" })).toBe(2);
   });
+
+});
+
+describe("frames microseconds apart", () => {
+  // Keyframe 30 at 1.000000 s and frame 31 at 1.000056 s: two pictures, not one shared timestamp.
+  const dense = times(
+    Array.from({ length: 60 }, (_, i) => (i === 31 ? 1.000056 : i / 30)),
+    2,
+  );
+
+  it("keeps seeking when the browser shows the frame 56 microseconds earlier", () => {
+    const seek = startFrameSeek({ frames: dense, index: 31 });
+    expect(correctFrameSeek({ frames: dense, seek, presented: 1 })).not.toBeNull();
+    expect(correctFrameSeek({ frames: dense, seek, presented: 1.000056 })).toBeNull();
+  });
+
+  it("does not treat them as a shared timestamp", () => {
+    expect(sharedTimestampAt(dense, 1.03)).toBeNull();
+    expect(sharedFrameSpans(dense)(1.000056)).toBeNull();
+  });
 });

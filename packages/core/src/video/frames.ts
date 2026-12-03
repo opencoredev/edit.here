@@ -182,8 +182,14 @@ export function frameBefore(frames: FrameTimes, time: number): number {
   return index > 0 && (frames.starts[index] ?? 0) >= time - EPSILON ? index - 1 : index;
 }
 
-/** Close enough to call two reported frame times the same (browsers round them to microseconds). */
-const SAME_FRAME = 1e-4;
+/**
+ * Close enough to call two reported frame times the same. Browsers round them to microseconds,
+ * and distinct packets are at least a tick of the container's clock apart (11 us at 90 kHz).
+ */
+const SAME_FRAME = 5e-6;
+
+/** How far inside a frame's span a corrective seek aims, clear of the browser's rounding. */
+const SEEK_MARGIN = 1e-4;
 
 /** How many frames from `index` on carry the timestamp of frame `index`. */
 function sharedRun(frames: FrameTimes, index: number): number {
@@ -291,9 +297,9 @@ export function correctFrameSeek(args: {
   }
   const next =
     presented < wanted ? { low: seek.time, high: seek.high } : { low: seek.low, high: seek.time };
-  if (next.high - next.low < SAME_FRAME) return null;
-  const nearEnd = next.high - 2 * SAME_FRAME;
+  if (next.high - next.low < SEEK_MARGIN) return null;
+  const nearEnd = next.high - 2 * SEEK_MARGIN;
   const time =
-    presented < wanted && nearEnd - seek.time > SAME_FRAME ? nearEnd : (next.low + next.high) / 2;
+    presented < wanted && nearEnd - seek.time > SEEK_MARGIN ? nearEnd : (next.low + next.high) / 2;
   return { index: seek.index, time, ...next };
 }
