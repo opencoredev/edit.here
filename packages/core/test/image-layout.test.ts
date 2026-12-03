@@ -21,6 +21,7 @@ import {
   redoImageState,
   resolveExportBackground,
   rotationFromQuarterTurns,
+  SAFE_CANVAS_EDGE,
   SAFE_CANVAS_PIXELS,
   scaleToFitArea,
   scaleToFitEdge,
@@ -232,6 +233,22 @@ describe("layoutsFitCanvas", () => {
     expect(layoutsFitCanvas([{ output: { width: edge, height: edge } }])).toBe(true);
     expect(layoutsFitCanvas([{ output: { width: edge + 1, height: edge } }])).toBe(false);
   });
+
+  it("refuses an edge past SAFE_CANVAS_EDGE even when the area fits", () => {
+    // Three 16,200×200 layers side by side past a strip, frame off: 13.3M px, under the area cap,
+    // but Chromium refuses an edge over 65,535 px and Firefox one over 32,767 px.
+    const strip = { width: 66_744, height: 200 };
+    expect(strip.width * strip.height).toBeLessThanOrEqual(SAFE_CANVAS_PIXELS);
+    expect(layoutsFitCanvas([{ output: strip }])).toBe(false);
+    expect(layoutsFitCanvas([{ output: { width: 200, height: 66_744 } }])).toBe(false);
+  });
+
+  it("allows exactly SAFE_CANVAS_EDGE on either edge and nothing past it", () => {
+    expect(layoutsFitCanvas([{ output: { width: SAFE_CANVAS_EDGE, height: 1024 } }])).toBe(true);
+    expect(layoutsFitCanvas([{ output: { width: 1024, height: SAFE_CANVAS_EDGE } }])).toBe(true);
+    expect(layoutsFitCanvas([{ output: { width: SAFE_CANVAS_EDGE + 1, height: 1 } }])).toBe(false);
+    expect(layoutsFitCanvas([{ output: { width: 1, height: SAFE_CANVAS_EDGE + 1 } }])).toBe(false);
+  });
 });
 
 describe("grownCanvasSize", () => {
@@ -250,6 +267,15 @@ describe("grownCanvasSize", () => {
     const tall = { width: 3200, height: 4200 };
     expect(layoutsFitCanvas([{ output: wide }, { output: tall }])).toBe(true);
     expect(grownCanvasSize(wide, tall)).toEqual(tall);
+  });
+
+  it("drops the retained size when keeping it would pass SAFE_CANVAS_EDGE", () => {
+    // The work canvas last held a strip wider than SAFE_CANVAS_EDGE; the next composition is
+    // small, and holding on to the strip's width would keep an edge no browser can rely on.
+    const strip = { width: 20_000, height: 100 };
+    const small = { width: 200, height: 200 };
+    expect(20_000 * 200).toBeLessThanOrEqual(SAFE_CANVAS_PIXELS);
+    expect(grownCanvasSize(strip, small)).toEqual(small);
   });
 });
 

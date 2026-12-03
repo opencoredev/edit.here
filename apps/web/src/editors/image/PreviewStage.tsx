@@ -237,8 +237,9 @@ export function PreviewStage({
         : layoutForState({ sourceSize: image.size, state: fitState, scale: fullScale }),
     [fitState, exportLayout, image.size, fullScale],
   );
-  // Full-resolution canvases only up to the area every browser allocates (iOS caps it), checked
-  // before this render sizes any canvas: the live layout and the committed one a drag caches in.
+  // Full-resolution canvases only up to the size every browser allocates (iOS caps the area, every
+  // engine an edge), checked before this render sizes any canvas: the live layout and the
+  // committed one a drag caches in.
   const fitsCanvas = layoutsFitCanvas([exportLayout, exportFitLayout]);
   const full = fullDetail && fitsCanvas;
   const source = full ? image.full : image.preview;

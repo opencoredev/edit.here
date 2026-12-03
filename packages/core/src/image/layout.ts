@@ -286,22 +286,41 @@ export function scaleLayoutToFitArea(args: {
 export const SAFE_CANVAS_PIXELS = 16_777_216;
 
 /**
- * Whether every layout fits a canvas of `SAFE_CANVAS_PIXELS`. Pass every layout a render sizes
- * canvases from: during a drag the stage caches canvases in the layout the drag started from.
+ * Longest canvas edge the stage relies on. Browsers refuse longer edges whatever the area
+ * (Chromium past 65,535 px, Firefox past 32,767 px), and the stage's edge pass draws on a canvas
+ * a few pixels larger than the composition. 16,384 leaves that margin under Firefox's limit and
+ * matches the usual GPU texture limit, so 2D canvases stay accelerated.
+ */
+export const SAFE_CANVAS_EDGE = 16_384;
+
+/** Whether a canvas of `size` stays within `SAFE_CANVAS_EDGE` and `SAFE_CANVAS_PIXELS`. */
+function fitsCanvas({ width, height }: ImageSize): boolean {
+  return (
+    width <= SAFE_CANVAS_EDGE && height <= SAFE_CANVAS_EDGE && width * height <= SAFE_CANVAS_PIXELS
+  );
+}
+
+/**
+ * Whether every layout fits a canvas every browser allocates (`SAFE_CANVAS_EDGE` per edge,
+ * `SAFE_CANVAS_PIXELS` in area). Pass every layout a render sizes canvases from: during a drag
+ * the stage caches canvases in the layout the drag started from.
  */
 export function layoutsFitCanvas(layouts: readonly Pick<ImageLayout, "output">[]): boolean {
-  return layouts.every(({ output }) => output.width * output.height <= SAFE_CANVAS_PIXELS);
+  return layouts.every(({ output }) => fitsCanvas(output));
 }
 
 /**
  * The size of a canvas that a gesture only grows, so it holds `needed`: large enough for what it
- * already holds too, unless that would pass `SAFE_CANVAS_PIXELS`, and then exactly `needed`.
+ * already holds too, unless that would pass `SAFE_CANVAS_EDGE` or `SAFE_CANVAS_PIXELS`, and
+ * then exactly `needed`.
  */
 export function grownCanvasSize(retained: ImageSize | null, needed: ImageSize): ImageSize {
   if (retained === null) return needed;
-  const width = Math.max(retained.width, needed.width);
-  const height = Math.max(retained.height, needed.height);
-  return width * height <= SAFE_CANVAS_PIXELS ? { width, height } : needed;
+  const grown = {
+    width: Math.max(retained.width, needed.width),
+    height: Math.max(retained.height, needed.height),
+  };
+  return fitsCanvas(grown) ? grown : needed;
 }
 
 /** Frame defaults sized to the image, so a 4K screenshot and a small crop both look framed. */

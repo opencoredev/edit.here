@@ -370,7 +370,7 @@ export function createStagePainter(): StagePainter {
       // A picture is redacted again by sampling the work canvas, and a downsample's result depends
       // on the whole canvas it reads (its mipmaps), not only on the pixels it covers. So with
       // that to do, the work canvas is exactly the composition, like the export's; otherwise it
-      // only grows, within the canvas area every browser allocates.
+      // only grows, within the canvas size every browser allocates.
       const exact = next.redactions.length > 0 && next.extras.some(isImageLayer);
       if (
         work === null ||
