@@ -535,7 +535,9 @@ export function PreviewStage({
   // 1:1 it also draws the rounded edge and hairline the way the export does, where CSS would
   // antialias the corners its own way.
   const [painter] = useState(createStagePainter);
-  const edge = pixelExact ? { radius: layout.radius, hairline: layout.hairline } : null;
+  const edge = pixelExact
+    ? { radius: layout.radius, hairline: layout.hairline, at: layout.content }
+    : null;
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (canvas !== null) painter.paint(canvas, paint, edge);

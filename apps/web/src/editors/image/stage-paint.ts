@@ -69,6 +69,7 @@ export type StagePaint = {
 };
 
 const FULL: PixelRepaint = { kind: "full" };
+const ORIGIN: PixelOffset = { x: 0, y: 0 };
 const NONE: PixelRepaint = { kind: "none" };
 
 /** Whether two paints lay out the same image and drawings, so at most their redactions differ. */
@@ -214,10 +215,26 @@ function closeOver(rect: PixelRect, paint: StagePaint): PixelRepaint {
  * The image's rounded edge and hairline, drawn into the display canvas as `compositeOutput`
  * draws them, so the corners antialias exactly as the export's. Null leaves the edge to CSS.
  */
-export type StageEdge = { readonly radius: number; readonly hairline: number };
+export type StageEdge = {
+  readonly radius: number;
+  readonly hairline: number;
+  /**
+   * Where the image sits on the export canvas. The edge is drawn at the same place: a rounded
+   * corner's antialiasing depends on where on the canvas it falls.
+   */
+  readonly at: PixelOffset;
+};
 
 function sameEdge(a: StageEdge | null, b: StageEdge | null): boolean {
-  return a === b || (a !== null && b !== null && a.radius === b.radius && a.hairline === b.hairline);
+  return (
+    a === b ||
+    (a !== null &&
+      b !== null &&
+      a.radius === b.radius &&
+      a.hairline === b.hairline &&
+      a.at.x === b.at.x &&
+      a.at.y === b.at.y)
+  );
 }
 
 function regionRect(target: HTMLCanvasElement, repaint: PixelRepaint): PixelRect | null {
@@ -235,10 +252,11 @@ function regionRect(target: HTMLCanvasElement, repaint: PixelRepaint): PixelRect
   }
 }
 
-function copyRect(target: AnyCanvas, source: AnyCanvas, r: PixelRect): void {
+/** Copies `r` onto `target` from where it sits on `source`, which is offset by `from`. */
+function copyRect(target: AnyCanvas, source: AnyCanvas, r: PixelRect, from: PixelOffset): void {
   const ctx = context2d(target);
   ctx.clearRect(r.x, r.y, r.width, r.height);
-  ctx.drawImage(source, r.x, r.y, r.width, r.height, r.x, r.y, r.width, r.height);
+  ctx.drawImage(source, r.x + from.x, r.y + from.y, r.width, r.height, r.x, r.y, r.width, r.height);
 }
 
 /**
@@ -247,15 +265,17 @@ function copyRect(target: AnyCanvas, source: AnyCanvas, r: PixelRect): void {
  * stroke, so the hairline is stroked only inside it.
  */
 function drawEdged(edged: AnyCanvas, source: AnyCanvas, r: PixelRect, edge: StageEdge): void {
+  const { at } = edge;
+  const size = { width: edged.width - at.x, height: edged.height - at.y };
   const ctx = context2d(edged);
-  ctx.clearRect(r.x, r.y, r.width, r.height);
+  ctx.clearRect(r.x + at.x, r.y + at.y, r.width, r.height);
   ctx.save();
   ctx.beginPath();
-  ctx.rect(r.x, r.y, r.width, r.height);
+  ctx.rect(r.x + at.x, r.y + at.y, r.width, r.height);
   ctx.clip();
-  roundedPath(ctx, { x: 0, y: 0, width: edged.width, height: edged.height }, edge.radius);
+  roundedPath(ctx, { ...at, ...size }, edge.radius);
   ctx.clip();
-  ctx.drawImage(source, r.x, r.y, r.width, r.height, r.x, r.y, r.width, r.height);
+  ctx.drawImage(source, r.x, r.y, r.width, r.height, r.x + at.x, r.y + at.y, r.width, r.height);
   if (edge.hairline > 0) {
     ctx.lineWidth = edge.hairline * 2;
     ctx.strokeStyle = HAIRLINE_STROKE;
@@ -296,18 +316,20 @@ export function createStagePainter(): StagePainter {
     if (rect === null) return;
     if (edge === null) {
       edged = null;
-      copyRect(display, source, rect);
+      copyRect(display, source, rect, ORIGIN);
       return;
     }
+    const width = display.width + edge.at.x;
+    const height = display.height + edge.at.y;
     let target = edged;
     let r = rect;
-    if (target === null || target.width !== display.width || target.height !== display.height) {
-      target = createCanvas(display.width, display.height);
+    if (target === null || target.width !== width || target.height !== height) {
+      target = createCanvas(width, height);
       edged = target;
       r = { x: 0, y: 0, width: display.width, height: display.height };
     }
     drawEdged(target, source, r, edge);
-    copyRect(display, target, r);
+    copyRect(display, target, r, edge.at);
   };
 
   return {
