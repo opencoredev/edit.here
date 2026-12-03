@@ -876,7 +876,8 @@ async function canvasToBlob(
   // up the page; the page's own export, on whatever canvas, keeps the browser's encoder. A canvas
   // too large for the browser loses its context and reads back as zeroes, so it goes to the
   // browser's encoder, which reports the failure instead of writing a blank image. Browsers that
-  // can't report a lost context (Safari) keep the browser's encoder too.
+  // can't report a lost context (Safari) keep the browser's encoder too, and so does any image
+  // the compact encoder fails on.
   if (
     type === "image/png" &&
     typeof document === "undefined" &&
@@ -884,8 +885,10 @@ async function canvasToBlob(
   ) {
     const ctx = context2d(canvas);
     if (typeof ctx.isContextLost === "function" && !ctx.isContextLost()) {
-      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const blob = ctx.isContextLost() ? null : await encodePngCompact(pixels);
+      const blob = await (async () => {
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        return ctx.isContextLost() ? null : await encodePngCompact(pixels);
+      })().catch(() => null);
       if (blob !== null) return blob;
     }
   }

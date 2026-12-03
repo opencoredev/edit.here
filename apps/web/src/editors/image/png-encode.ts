@@ -21,7 +21,10 @@ const COLOR_RGBA = 6;
 const FILTER_NONE = 0;
 const FILTER_SUB = 1;
 const FILTER_PAETH = 4;
-/** Rows in each strip the coding trial compresses, and at most how many bytes it compresses. */
+/**
+ * Rows in each strip the coding trial compresses, and at most how many bytes it compresses. Rows
+ * so wide that a strip would pass that limit are sampled in thinner strips.
+ */
 const SAMPLE_ROWS = 8;
 const SAMPLE_BYTES = 1 << 18;
 /** Small images sample at most this fraction of their rows, so the trial adds little to the export. */
@@ -48,7 +51,7 @@ const ZLIB_COST_BASE = 12;
 const ZLIB_COST_PER_RATIO = 110;
 const ZLIB_BUDGET = 300_000_000;
 /** Filtered rows handed to the compressor at a time. */
-const BATCH_BYTES = 1 << 18;
+export const PNG_BATCH_BYTES = 1 << 18;
 
 const CRC_TABLE = (() => {
   const table = new Int32Array(256);
@@ -199,7 +202,7 @@ function* filteredBatches(
   filter: Filter,
 ): Generator<Bytes> {
   const stride = width * channels + 1;
-  const rowsPerBatch = Math.max(1, Math.floor(BATCH_BYTES / stride));
+  const rowsPerBatch = Math.max(1, Math.floor(PNG_BATCH_BYTES / stride));
   for (let top = 0; top < height; top += rowsPerBatch) {
     const rows = Math.min(rowsPerBatch, height - top);
     const batch = new Uint8Array(rows * stride);
@@ -211,7 +214,8 @@ function* filteredBatches(
 
 /**
  * How the image should be compressed, judged by compressing strips sampled from it, or null when
- * every way would make the export too slow and the browser's encoder should write it. Photos
+ * every way would make the export too slow, or a single row is too wide to sample, and the browser's
+ * encoder should write it. The strips hold at most `SAMPLE_BYTES`. Photos
  * barely compress with zlib, which is several times slower on them than the browser's encoder, so
  * they get the run coder. Everything else gets zlib with the filter that samples smaller, while
  * its estimated time fits the budget.
@@ -224,11 +228,15 @@ async function chooseCoding(
 ): Promise<Coding | null> {
   const pixels = width * height;
   const stride = width * channels + 1;
+  if (stride > SAMPLE_BYTES) return null;
+  const stripRows = Math.min(SAMPLE_ROWS, Math.floor(SAMPLE_BYTES / stride));
   const sampleBytes = Math.min(SAMPLE_BYTES, (stride * height) / SAMPLE_SHARE);
-  const strips = Math.max(1, Math.floor(sampleBytes / (stride * SAMPLE_ROWS)));
-  const every = Math.max(SAMPLE_ROWS, Math.floor(height / strips));
+  const strips = Math.max(1, Math.floor(sampleBytes / (stride * stripRows)));
+  const every = Math.max(stripRows, Math.floor(height / strips));
   const rows: number[] = [];
-  for (let y = 0; y < height; y++) if (y % every < SAMPLE_ROWS) rows.push(y);
+  for (let y = 0; y < height && rows.length < strips * stripRows; y++) {
+    if (y % every < stripRows) rows.push(y);
+  }
   const sampleSize = rows.length * stride;
   const compressedRatio = async (filter: typeof FILTER_NONE | typeof FILTER_SUB) => {
     const bytes = new Uint8Array(sampleSize);

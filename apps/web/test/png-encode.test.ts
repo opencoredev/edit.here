@@ -1,9 +1,16 @@
 import { inflateSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
-import { encodePngCompact, PNG_COMPACT_MAX_PIXELS } from "../src/editors/image/png-encode";
+import { describe, expect, it, vi } from "vitest";
+import {
+  encodePngCompact,
+  PNG_BATCH_BYTES,
+  PNG_COMPACT_MAX_PIXELS,
+} from "../src/editors/image/png-encode";
 
-/** Decodes an 8-bit RGB or RGBA PNG back to RGBA, undoing every filter the encoder may write. */
-function decodePng(bytes: Uint8Array): { width: number; height: number; rgba: Uint8Array } {
+/**
+ * Decodes an 8-bit RGB or RGBA PNG back to RGBA, undoing every filter the encoder may write. `raw`
+ * is the inflated image data, the filtered rows exactly as the encoder compressed them.
+ */
+function decodePng(bytes: Uint8Array) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let width = 0;
   let height = 0;
@@ -21,7 +28,8 @@ function decodePng(bytes: Uint8Array): { width: number; height: number; rgba: Ui
     if (type === "IDAT") idat.push(data);
     at += 12 + length;
   }
-  const raw = inflateSync(Buffer.concat(idat));
+  const zlib = Buffer.concat(idat);
+  const raw = inflateSync(zlib);
   const stride = width * channels;
   const rows = new Uint8Array(height * stride);
   for (let y = 0; y < height; y++) {
@@ -46,7 +54,9 @@ function decodePng(bytes: Uint8Array): { width: number; height: number; rgba: Ui
   for (let i = 0; i < width * height; i++) {
     for (let k = 0; k < channels; k++) rgba[i * 4 + k] = rows[i * channels + k]!;
   }
-  return { width, height, rgba };
+  // The run coder writes the zlib header 78 01; the browser's zlib writes 78 9c.
+  const coder = zlib[1] === 0x01 ? "runs" : "zlib";
+  return { width, height, rgba, raw, coder, stride: stride + 1 };
 }
 
 function image(width: number, height: number, pixel: (x: number, y: number) => readonly number[]) {
@@ -58,8 +68,11 @@ function image(width: number, height: number, pixel: (x: number, y: number) => r
 }
 
 /** A repeatable pseudo-random byte per pixel and channel, standing in for photo noise. */
-const noise = (x: number, y: number, k: number) =>
-  ((x * 7919 + y * 104729 + k * 31337) * 2654435761) >>> 24;
+const noise = (x: number, y: number, k: number) => {
+  let h = Math.imul(x, 0x9e3779b1) ^ Math.imul(y, 0x85ebca6b) ^ Math.imul(k + 1, 0xc2b2ae35);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  return (h ^ (h >>> 12)) >>> 24;
+};
 
 /** Encodes `input` and decodes the PNG again. */
 async function roundTrip(input: ReturnType<typeof image>) {
@@ -67,7 +80,14 @@ async function roundTrip(input: ReturnType<typeof image>) {
   if (blob === null) throw new Error("the encoder declined the image");
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const decoded = decodePng(bytes);
-  return { bytes, size: [decoded.width, decoded.height], pixels: Buffer.from(decoded.rgba) };
+  return {
+    bytes,
+    size: [decoded.width, decoded.height],
+    pixels: Buffer.from(decoded.rgba),
+    raw: decoded.raw,
+    stride: decoded.stride,
+    coder: decoded.coder,
+  };
 }
 
 const sizeOf = (input: ReturnType<typeof image>) => [input.width, input.height];
@@ -83,7 +103,7 @@ describe("encodePngCompact", () => {
     ],
     ["a gradient", image(300, 180, (x, y) => [x & 255, (x + y) & 255, (y * 3) & 255, 255])],
     [
-      "a photo (the run coder)",
+      "a noisy photo",
       image(400, 300, (x, y) => [noise(x, y, 0), noise(x, y, 1), noise(x, y, 2), 255]),
     ],
     ["a transparent image", image(64, 64, (x, y) => [x * 4, 80, 120, y < 8 ? 0 : x])],
@@ -91,6 +111,92 @@ describe("encodePngCompact", () => {
     const output = await roundTrip(input);
     expect(output.size).toEqual(sizeOf(input));
     expect(output.pixels.equals(pixelsOf(input))).toBe(true);
+  });
+
+  it("codes a noisy photo with the run coder after the Paeth filter", async () => {
+    const input = image(400, 300, (x, y) => [noise(x, y, 0), noise(x, y, 1), noise(x, y, 2), 255]);
+    const output = await roundTrip(input);
+    expect(output.coder).toBe("runs");
+    for (let y = 0; y < input.height; y++) expect(output.raw[y * output.stride]).toBe(4);
+    expect(output.pixels.equals(pixelsOf(input))).toBe(true);
+  });
+
+  it("carries a run of one byte across the run coder's batches", async () => {
+    // Noise, except for bands of gray steps around each batch boundary: there every pixel after
+    // the Paeth filter is 4, the same as each row's filter byte, so one run of 4s crosses it.
+    const width = 32;
+    const stride = width * 3 + 1;
+    const rowsPerBatch = Math.floor(PNG_BATCH_BYTES / stride);
+    const boundaries = [rowsPerBatch, rowsPerBatch * 2];
+    const height = rowsPerBatch * 2 + 100;
+    const band = (y: number) => {
+      for (const boundary of boundaries) {
+        const step = [0, 90, 94, 98, 102][y - boundary + 2];
+        if (step !== undefined) return step;
+      }
+      return undefined;
+    };
+    const input = image(width, height, (x, y) => {
+      const step = band(y);
+      if (step === undefined) return [noise(x, y, 0), noise(x, y, 1), noise(x, y, 2), 255];
+      return [4 * x + step, 4 * x + step, 4 * x + step, 255];
+    });
+    const output = await roundTrip(input);
+    expect(output.coder).toBe("runs");
+    expect(output.stride).toBe(stride);
+    for (const boundary of boundaries) {
+      const at = boundary * stride;
+      expect([...output.raw.subarray(at - stride + 4, at + 3 * stride)].every((b) => b === 4)).toBe(
+        true,
+      );
+    }
+    expect(output.size).toEqual(sizeOf(input));
+    expect(output.pixels.equals(pixelsOf(input))).toBe(true);
+  });
+
+  it("samples no more than 256 KiB of a very wide image to choose its coding", async () => {
+    const written: number[] = [];
+    const Real = globalThis.CompressionStream;
+    vi.stubGlobal(
+      "CompressionStream",
+      class {
+        readonly readable: ReadableStream<Uint8Array>;
+        readonly writable: WritableStream<Uint8Array<ArrayBuffer>>;
+        constructor(format: CompressionFormat) {
+          const real = new Real(format);
+          const index = written.push(0) - 1;
+          const counted = new TransformStream<Uint8Array<ArrayBuffer>, BufferSource>({
+            transform(chunk, controller) {
+              written[index]! += chunk.length;
+              controller.enqueue(chunk);
+            },
+          });
+          void counted.readable.pipeTo(real.writable).catch(() => undefined);
+          this.readable = real.readable;
+          this.writable = counted.writable;
+        }
+      },
+    );
+    try {
+      const input = image(32000, 8, (x, y) => [
+        noise(x, y, 0),
+        noise(x, y, 1),
+        noise(x, y, 2),
+        255,
+      ]);
+      const output = await roundTrip(input);
+      expect(output.coder).toBe("runs");
+      expect(written.length).toBeGreaterThan(0);
+      expect(Math.max(...written)).toBeLessThanOrEqual(1 << 18);
+      expect(output.pixels.equals(pixelsOf(input))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("hands rows too wide to sample back to the browser's encoder", async () => {
+    const input = { width: 65536, height: 2, data: new Uint8ClampedArray(65536 * 2 * 4) };
+    expect(await encodePngCompact(input)).toBeNull();
   });
 
   it("writes RGBA only when some pixel is not opaque", async () => {
