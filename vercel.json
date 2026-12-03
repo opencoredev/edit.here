@@ -20,6 +20,8 @@
   ],
   "redirects": [
     { "source": "/pixelate-image/", "destination": "/pixelate-image", "permanent": true },
-    { "source": "/pixelate-image/index.html", "destination": "/pixelate-image", "permanent": true }
+    { "source": "/pixelate-image/index.html", "destination": "/pixelate-image", "permanent": true },
+    { "source": "/trim-video/", "destination": "/trim-video", "permanent": true },
+    { "source": "/trim-video/index.html", "destination": "/trim-video", "permanent": true }
   ]
 }

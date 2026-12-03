@@ -18,6 +18,7 @@ Use it at [edit.here](https://edit.here/).
 ## Guides
 
 - [Pixelate an image](https://edit.here/pixelate-image)
+- [Trim a video](https://edit.here/trim-video)
 
 ## Keyboard shortcuts
 

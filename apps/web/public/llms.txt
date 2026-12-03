@@ -25,6 +25,7 @@ What edit.here is not:
 ## Guides
 
 - [Pixelate an image](https://edit.here/pixelate-image): how to pixelate, blur or black out part of an image in edit.here, and which style to use for secrets
+- [Trim a video](https://edit.here/trim-video): how to trim a video with in and out points, cut a section out of the middle, and export MP4 or WebM in edit.here without uploading it
 
 ## Links
 
