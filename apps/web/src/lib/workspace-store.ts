@@ -35,16 +35,16 @@
  * gone (deleted or cleared elsewhere) stays remembered as deleted.
  *
  * At most `MAX_RECENT_PROJECTS` are kept; saving drops the oldest beyond that. A save that runs
- * out of quota drops the oldest others one by one and tries again, holding each dropped project
- * in memory; if it still fails, it puts them back, so a save too big to fit never costs the user
- * their other projects. One is not put back when a "Clear all" ran meanwhile or another tab
- * stored a project under its id. Every call fails soft: private windows, a full disk, a blocked
+ * out of quota first works out how much space it lacks (the storage estimate against the bytes
+ * each header records), then drops just enough of the oldest others and tries again. A save that
+ * couldn't fit even with every other project gone drops nothing, so it never costs the user
+ * their other projects. Every call fails soft: private windows, a full disk, a blocked
  * database or a file over `MAX_STORED_BYTES` mean the project is not saved; editing goes on as
  * before.
  */
 import {
   MAX_RECENT_PROJECTS,
-  oldestRecent,
+  recentToEvict,
   recentToPrune,
   sortRecent,
   type LoadedMediaMeta,
@@ -186,6 +186,8 @@ type Header = Omit<RestoredWorkspace, "file" | "extraFiles"> & {
   readonly extraTokens: Readonly<Record<string, string>>;
   /** Random per write, so a tab can tell its own revision from another tab's. Absent before. */
   readonly writeId?: string | undefined;
+  /** Bytes of the files stored with it, for freeing space. Absent before. */
+  readonly bytes?: number | undefined;
 };
 
 /** The fields both header versions start with, or null. */
@@ -210,7 +212,14 @@ export function decodeHeader(input: unknown): Header | null {
     return null;
   }
   if (!isFiniteNumber(updatedAt)) return null;
-  const header: Header = { ...base, fileToken, extraTokens, thumbnail, updatedAt };
+  const header: Header = {
+    ...base,
+    fileToken,
+    extraTokens,
+    thumbnail,
+    updatedAt,
+    ...(isFiniteNumber(input.bytes) ? { bytes: input.bytes } : {}),
+  };
   if (!("writeId" in input)) return header;
   const { writeId } = input;
   return writeId === undefined || isString(writeId) ? { ...header, writeId } : null;
@@ -274,12 +283,14 @@ function migrateLegacy(db: IDBDatabase, tx: IDBTransaction): void {
       blobs.put(file, fileKey(id));
       const extraTokens: Record<string, string> = {};
       const extraFileIds: string[] = [];
+      let bytes = file.size;
       for (const extraId of header.extraFileIds) {
         const extra = decodeExtra(values.get(`extra:${extraId}`));
         if (extra === null) continue;
         blobs.put(extra, extraKey(id, extraId));
         extraTokens[extraId] = tokens[`extra:${extraId}`] ?? randomId();
         extraFileIds.push(extraId);
+        bytes += extra.blob.size;
       }
       const migrated: Header = {
         id,
@@ -293,6 +304,7 @@ function migrateLegacy(db: IDBDatabase, tx: IDBTransaction): void {
         thumbnail: null,
         updatedAt,
         writeId: randomId(),
+        bytes,
       };
       tx.objectStore(PROJECTS).put(migrated, id);
       tx.objectStore(POINTERS).put(id, ACTIVE_POINTER);
@@ -538,14 +550,7 @@ async function readProjectInTx(
     }
     return { kind: "unreadable", name: header.fileName, reason: "file-missing" };
   }
-  let writeId = header.writeId;
-  if (writable && writeId === undefined) {
-    // Stamp a pre-writeId header atomically in the same transaction that reads it, so neither
-    // another tab's quota eviction nor a newer write by an older tab (which omits writeId) can
-    // slip in between reading and stamping.
-    writeId = randomId();
-    projects.put({ ...header, writeId }, id);
-  }
+  const writeId = header.writeId ?? (writable ? randomId() : undefined);
   const { meta, fileName, fileType, state, updatedAt, thumbnail } = header;
   // Hand back Files, and give each the stored token, so saving them again skips the bytes.
   const file = new File([stored], fileName, { type: fileType });
@@ -558,6 +563,14 @@ async function readProjectInTx(
     const token = header.extraTokens[extraId];
     if (token !== undefined) blobTokens.set(blob, token);
     extraFiles.push({ ...extra, blob });
+  }
+  if (writable && (header.writeId === undefined || header.bytes === undefined)) {
+    // Stamp a pre-writeId header atomically in the same transaction that reads it, so neither
+    // another tab's quota eviction nor a newer write by an older tab (which omits writeId) can
+    // slip in between reading and stamping. A header saved before bytes were counted gets them,
+    // so freeing space can count on dropping it.
+    const bytes = extraFiles.reduce((sum, extra) => sum + extra.blob.size, stored.size);
+    projects.put({ ...header, writeId, bytes }, id);
   }
   return {
     kind: "read",
@@ -745,94 +758,119 @@ async function forgetOwnProject(db: IDBDatabase, id: string): Promise<void> {
   }
 }
 
-/** A project as stored, held in memory while a save that ran out of quota borrows its space. */
-type EvictedProject = {
-  readonly id: string;
-  readonly header: unknown;
-  readonly blobs: readonly (readonly [IDBValidKey, unknown])[];
-  readonly wasActive: boolean;
-  /** The clear epoch when it was evicted; a "Clear all" since means it stays gone. */
-  readonly clearEpoch: number;
-  /** Per-id delete marker when evicted; an explicit delete since means it stays gone. */
-  readonly deleteMarker: number;
-};
+/** Bytes of the files a save of `record` stores. */
+function recordBytes(record: WorkspaceRecord): number {
+  return record.extraFiles.reduce((sum, extra) => sum + extra.blob.size, record.file.size);
+}
 
-/** What evicting a project did: freed its space, found it already gone, or failed. */
-type Eviction =
-  | { readonly kind: "evicted"; readonly project: EvictedProject }
-  | { readonly kind: "gone" }
-  | { readonly kind: "failed" };
+/** Bytes a write of `record` puts: its files whose token differs from the stored one. */
+function unstoredBytes(stored: Header | null, record: WorkspaceRecord): number {
+  const file = stored?.fileToken === tokenOf(record.file) ? 0 : record.file.size;
+  return record.extraFiles.reduce(
+    (sum, extra) =>
+      stored?.extraTokens[extra.id] === tokenOf(extra.blob) ? sum : sum + extra.blob.size,
+    file,
+  );
+}
 
-/** Reads project `id` as stored and deletes it in one transaction. */
-async function evictProject(db: IDBDatabase, id: string): Promise<Eviction> {
+/**
+ * Whether project `id` was deleted from Home or cleared, here or in another tab, since this tab
+ * saw it stored, given its stored header and the clear epoch read now: writing would bring it
+ * back.
+ */
+function deletedSinceSeen(id: string, raw: unknown, epoch: number): boolean {
+  const seenEpoch = seen.get(id);
+  return seenEpoch !== undefined && (raw === undefined || epoch !== seenEpoch);
+}
+
+/** Room for a header and Chromium's per-record overhead, beyond the bytes of the files. */
+const HEADER_ROOM = 16 * 1024;
+
+/** The origin's storage use and quota, or null where the browser can't tell. */
+async function estimateStorage(): Promise<{
+  readonly usage: number;
+  readonly quota: number;
+} | null> {
   try {
-    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-    const done = transactionDone(tx);
-    const projects = tx.objectStore(PROJECTS);
-    const exists = (await requestValue(projects.getKey(id))) !== undefined;
-    const header = exists ? await requestValue(projects.get(id)) : undefined;
-    const blobStore = tx.objectStore(BLOBS);
-    const keys = await requestValue(blobStore.getAllKeys(projectBlobRange(id)));
-    const values = await requestValue(blobStore.getAll(projectBlobRange(id)));
-    const pointers = tx.objectStore(POINTERS);
-    const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
-    const clearEpoch = await readCounter(pointers, CLEAR_EPOCH);
-    const deleteMarker = await readCounter(pointers, deleteMarkerKey(id));
-    if (!exists) {
-      // Deleted by another tab since the save listed it: its space is already free.
-      await done;
-      return { kind: "gone" };
-    }
-    if (!Array.isArray(keys) || !Array.isArray(values) || keys.length !== values.length) {
-      tx.abort();
-      await done.catch(() => undefined);
-      return { kind: "failed" };
-    }
-    // The Blob objects read here stay readable after the delete, so putting them back needs no
-    // copy of the bytes.
-    const blobs = keys.map((key: IDBValidKey, index) => [key, values[index]] as const);
-    deleteInTransaction(tx, id, pointer);
-    await done;
-    return {
-      kind: "evicted",
-      project: { id, header, blobs, wasActive: pointer === id, clearEpoch, deleteMarker },
-    };
+    const { usage, quota } = await navigator.storage.estimate();
+    return usage === undefined || quota === undefined ? null : { usage, quota };
   } catch {
-    return { kind: "failed" };
+    return null;
   }
 }
 
 /**
- * Puts back projects a failed save evicted, as they were, each in its own transaction so one
- * that fails doesn't keep the others out. It skips a project when "Clear all" or an explicit
- * delete of that id ran since eviction, or another tab stored a project under its id meanwhile.
- * Best effort; it never deletes.
+ * What freeing space for a save did: dropped projects, found the save may fit now (the estimate
+ * says so, or another tab freed space), or why it didn't.
  */
-async function restoreEvicted(db: IDBDatabase, evicted: readonly EvictedProject[]): Promise<void> {
-  for (const project of evicted) {
-    try {
-      const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-      const done = transactionDone(tx);
-      const projects = tx.objectStore(PROJECTS);
-      const pointers = tx.objectStore(POINTERS);
-      const epoch = await readCounter(pointers, CLEAR_EPOCH);
-      const deleteMarker = await readCounter(pointers, deleteMarkerKey(project.id));
-      const currentKey = await requestValue(projects.getKey(project.id));
-      const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
-      if (
-        epoch === project.clearEpoch &&
-        deleteMarker === project.deleteMarker &&
-        currentKey === undefined
-      ) {
-        projects.put(project.header, project.id);
-        const blobs = tx.objectStore(BLOBS);
-        for (const [key, value] of project.blobs) blobs.put(value, key);
-        if (project.wasActive && pointer === undefined) pointers.put(project.id, ACTIVE_POINTER);
-      }
+type Eviction = "freed" | "fits" | "deleted" | "full";
+
+/**
+ * Frees space for `record` after its write ran out of quota: in one transaction, drops the
+ * oldest other projects whose recorded bytes cover what the storage estimate says is missing.
+ * Where there is no estimate, or it says the save fits although the write just failed, it
+ * covers every byte the save puts. It never reads their files, since a file read back stays
+ * charged against the quota until it is garbage-collected, so their space is free once this
+ * commits. When even every other project can't make room, it drops nothing ("full"); a project
+ * deleted since this tab saw it stored is "deleted".
+ */
+async function freeSpaceFor(
+  db: IDBDatabase,
+  {
+    record,
+    thumbnail,
+  }: {
+    readonly record: WorkspaceRecord;
+    readonly thumbnail: string | null;
+  },
+): Promise<Eviction> {
+  const estimate = await estimateStorage();
+  try {
+    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
+    const done = transactionDone(tx);
+    const projects = tx.objectStore(PROJECTS);
+    const pointers = tx.objectStore(POINTERS);
+    const keys = await requestValue(projects.getAllKeys());
+    const values = await requestValue(projects.getAll());
+    const raw = await requestValue(projects.get(record.id));
+    const epoch = await readCounter(pointers, CLEAR_EPOCH);
+    const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
+    if (deletedSinceSeen(record.id, raw, epoch)) {
       await done;
-    } catch {
-      // Out of space or a broken database: this one stays gone, the rest still go back.
+      return "deleted";
     }
+    const incoming =
+      unstoredBytes(decodeHeader(raw), record) + (thumbnail?.length ?? 0) * 2 + HEADER_ROOM;
+    const missing =
+      estimate !== null && estimate.usage + incoming > estimate.quota
+        ? estimate.usage + incoming - estimate.quota
+        : incoming;
+    const stored =
+      Array.isArray(keys) && Array.isArray(values) && keys.length === values.length
+        ? keys.flatMap((key: IDBValidKey, index) => {
+            if (typeof key !== "string") return [];
+            const value: unknown = values[index];
+            const header = decodeHeader(value);
+            const bytes = isFields(value) && isFiniteNumber(value.bytes) ? value.bytes : 0;
+            return [
+              { id: key, updatedAt: header?.updatedAt ?? Number.MIN_SAFE_INTEGER, bytes, header },
+            ];
+          })
+        : [];
+    const entries = stored.map(({ id, updatedAt, bytes }) => ({ id, updatedAt, bytes }));
+    // Headers that don't decode (projects of earlier builds the app no longer opens) never show
+    // in the list and may not know their size: when the plan falls short, they go first.
+    const junk = stored.filter((e) => e.header === null && e.id !== record.id).map((e) => e.id);
+    const evict =
+      recentToEvict({ entries, keep: record.id, need: missing }) ?? (junk.length > 0 ? junk : null);
+    if (evict !== null) for (const id of evict) deleteInTransaction(tx, id, pointer);
+    await done;
+    if (evict !== null) return "freed";
+    // Another tab may have freed space since the estimate, so the save may fit after all.
+    const now = await estimateStorage();
+    return estimate !== null && now !== null && now.usage < estimate.usage ? "fits" : "full";
+  } catch {
+    return "full";
   }
 }
 
@@ -856,9 +894,7 @@ async function writeProject(
   const raw = await requestValue(projects.get(id));
   const stored = decodeHeader(raw);
   const epoch = await readCounter(pointers, CLEAR_EPOCH);
-  const seenEpoch = seen.get(id);
-  if (seenEpoch !== undefined && (raw === undefined || epoch !== seenEpoch)) {
-    // Deleted from Home or cleared, here or in another tab: writing would bring it back.
+  if (deletedSinceSeen(id, raw, epoch)) {
     await done;
     return "deleted";
   }
@@ -891,6 +927,7 @@ async function writeProject(
       thumbnail: thumbnail ?? stored?.thumbnail ?? null,
       updatedAt: record.updatedAt,
       writeId,
+      bytes: recordBytes(record),
     };
     projects.put(header, id);
     if (activate) pointers.put(id, ACTIVE_POINTER);
@@ -948,9 +985,9 @@ const lastSaveResult = new Map<string, boolean>();
 /**
  * Saves `record` as a recent project. With `activate`, it also becomes the project a reload
  * reopens; a late save from an editor that already closed passes false, so it doesn't pull the
- * user back in. Resolves to whether it was saved. A file over the size limit, or a save that
- * fails even after borrowing every other project's space (they are put back), removes this
- * project instead, so a reload never brings back stale work. A project deleted since this tab
+ * user back in. Resolves to whether it was saved. A file over the size limit removes this project
+ * instead, so a reload never brings back stale work; a save that can't fit even with every other
+ * project dropped drops none of them and keeps this project's last saved revision. A project deleted since this tab
  * saw it stored is not saved again. `onUnsaved` hears when storage is missing or full, or the
  * file is over the limit.
  */
@@ -992,39 +1029,28 @@ async function writeQueuedSave({ record, activate, onUnsaved }: QueuedSave): Pro
     record.thumbnail === undefined
       ? null
       : await withTimeout(record.thumbnail, THUMBNAIL_WAIT_MS, null);
-  const bytes = record.extraFiles.reduce((sum, extra) => sum + extra.blob.size, record.file.size);
-  if (bytes > MAX_STORED_BYTES) {
+  if (recordBytes(record) > MAX_STORED_BYTES) {
     await forgetOwnProject(db, record.id);
     onUnsaved?.("too-large");
     return false;
   }
-  const evicted: EvictedProject[] = [];
   for (;;) {
     try {
-      const result = await writeProject(db, record, thumbnail, activate);
-      if (result === "deleted") {
-        await restoreEvicted(db, evicted);
-        return false;
-      }
+      if ((await writeProject(db, record, thumbnail, activate)) === "deleted") return false;
       break;
     } catch (cause) {
-      // Out of quota: borrow the oldest other project's space and try again. Anything else (a
-      // database that stopped taking writes, a state that can't be cloned) gives up at once.
-      const oldest = isQuotaError(cause)
-        ? oldestRecent({ entries: await readStoredEntries(db), keep: record.id })
-        : null;
-      const freed: Eviction = oldest === null ? { kind: "failed" } : await evictProject(db, oldest);
-      if (freed.kind === "failed") {
-        // Nothing left to borrow, or not a quota problem: the others go back as they were, and
-        // the write rolled back, so this project's last saved revision stays.
-        await restoreEvicted(db, evicted);
-        onUnsaved?.(isQuotaError(cause) ? "full" : "unavailable");
-        return false;
-      }
-      if (freed.kind === "evicted") evicted.push(freed.project);
+      // Out of quota: drop the oldest other projects that make room and try again. Anything else
+      // (a database that stopped taking writes, a state that can't be cloned) gives up at once,
+      // and the write rolled back, so this project's last saved revision stays.
+      const freed = isQuotaError(cause)
+        ? await freeSpaceFor(db, { record, thumbnail })
+        : "unavailable";
+      if (freed === "freed" || freed === "fits") continue;
+      if (freed !== "deleted") onUnsaved?.(freed);
+      return false;
     }
   }
-  // The save fit by dropping `evicted` for good; they were the oldest, so pruning agrees.
+  // Any projects dropped for space were the oldest, so pruning agrees.
   const pruned = recentToPrune({
     entries: await readStoredEntries(db),
     max: MAX_RECENT_PROJECTS,

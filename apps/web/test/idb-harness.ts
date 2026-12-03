@@ -76,13 +76,17 @@ function matches(key: string, target: IDBValidKey | IDBKeyRange): boolean {
 
 /**
  * Limits the bytes the `blobs` store may hold to `limit`. Deletes free space once their
- * transaction commits, as in Chrome. Returns the bytes stored now, and an undo.
+ * transaction commits, as in Chrome, and `navigator.storage.estimate` reports the bytes stored
+ * against `limit`. Returns the bytes stored now, and an undo.
  * `onQuotaExceeded` runs each time a transaction is failed for quota (1, 2, ...), right after it
  * aborts, so a test can act as another tab in the middle of a save's retries.
  */
 export function limitBlobQuota(
   limit: number,
-  options: { readonly onQuotaExceeded?: (count: number) => void } = {},
+  options: {
+    readonly onQuotaExceeded?: (count: number) => void;
+    readonly reportedQuota?: number;
+  } = {},
 ): {
   readonly used: () => number;
   readonly restore: () => void;
@@ -111,6 +115,13 @@ export function limitBlobQuota(
     return ops;
   };
   const used = () => [...committed.values()].reduce((sum, size) => sum + size, 0);
+  const storage = Object.getOwnPropertyDescriptor(navigator, "storage");
+  Object.defineProperty(navigator, "storage", {
+    configurable: true,
+    value: {
+      estimate: () => Promise.resolve({ usage: used(), quota: options.reportedQuota ?? limit }),
+    },
+  });
 
   proto.put = function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
     const request = put.call(this, value, key);
@@ -150,6 +161,8 @@ export function limitBlobQuota(
       proto.put = put;
       proto.delete = remove;
       proto.clear = clear;
+      if (storage === undefined) Reflect.deleteProperty(navigator, "storage");
+      else Object.defineProperty(navigator, "storage", storage);
     },
   };
 }
