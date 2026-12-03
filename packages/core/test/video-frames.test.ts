@@ -11,6 +11,8 @@ import {
   hasPictureAt,
   nudgeTrimEdge,
   sharedFrameSpans,
+  setVideoInPoint,
+  setVideoOutPoint,
   sharedTimestampAt,
   snapToCut,
   snapTrimEdge,
@@ -311,6 +313,19 @@ describe("audio-only spans", () => {
 
   const step = (frames: FrameTimes, time: number, direction: 1 | -1, duration = 6) =>
     stepFrameTime({ frames, time, direction, duration });
+  const whole = [{ id: "a", start: 0, end: 6, deleted: false }];
+  const setEdge = (edge: "in" | "out") => (edge === "in" ? setVideoInPoint : setVideoOutPoint);
+  const nudge = (frames: FrameTimes, edge: "in" | "out", time: number, direction: 1 | -1) =>
+    nudgeTrimEdge({
+      edge,
+      segments: setEdge(edge)({ segments: whole, time, newId: "b" }),
+      trim: edge === "in" ? { in: time, out: 6 } : { in: 0, out: time },
+      duration: 6,
+      fps,
+      frames,
+      direction,
+      seconds: false,
+    });
 
   it("steps a frame's length through sound, onto the nearest picture", () => {
     expect(step(tail, 4.5, 1)).toBeCloseTo(4.5 + 1 / fps, 9);
@@ -337,6 +352,16 @@ describe("audio-only spans", () => {
     const last = frameMidpoint(tail, 29);
     expect(step(tail, last, 1, 1)).toBe(last);
     expect(step(tail, frameMidpoint(tail, 0), -1)).toBe(frameMidpoint(tail, 0));
+  });
+
+  it("nudges a trim edge one frame through sound, stopping at the picture's edge", () => {
+    expect(nudge(lead, "in", 0.75, 1)).toBeCloseTo(0.75 + 1 / fps, 9);
+    expect(nudge(lead, "in", 0.75, -1)).toBeCloseTo(0.75 - 1 / fps, 9);
+    expect(nudge(lead, "out", 0.25, 1)).toBeCloseTo(0.25 + 1 / fps, 9);
+    expect(nudge(lead, "in", 0.99, 1)).toBeCloseTo(1, 9);
+    expect(nudge(lead, "in", 1, -1)).toBeCloseTo(1 - 1 / fps, 9);
+    expect(nudge(tail, "out", 1.01, -1)).toBeCloseTo(1, 9);
+    expect(nudge(tail, "out", 4.5, -1)).toBeCloseTo(4.5 - 1 / fps, 9);
   });
 
   it("drags a trim handle to any time in sound before the first picture", () => {

@@ -577,15 +577,20 @@ export function nudgeTrimEdge(args: {
   const gap = minTrimSpan(fps);
   const frames = args.frames ?? uniformFrameTimes({ fps, duration });
   const current = edge === "in" ? trim.in : trim.out;
-  // One frame is the next cut; past the last picture (a longer audio track) it is one nominal frame.
-  const pastFrames =
+  // One frame is the next cut. Where only sound plays, before the first picture or past the last,
+  // it is one nominal frame, stopping at the picture's edge when it reaches it.
+  const first = frames.starts[0];
+  const inLead =
+    current < first - FRAME_EPSILON || (direction < 0 && current <= first + FRAME_EPSILON);
+  const inTail =
     current > frames.end + FRAME_EPSILON ||
     (direction > 0 && current >= frames.end - FRAME_EPSILON);
-  let target = args.seconds
-    ? current + direction
-    : pastFrames
-      ? current + direction / fps
-      : stepCut({ frames, time: current, direction });
+  const nominal = current + direction / fps;
+  let target: number;
+  if (args.seconds) target = current + direction;
+  else if (inLead) target = direction > 0 ? Math.min(nominal, first) : nominal;
+  else if (inTail) target = direction < 0 ? Math.max(nominal, frames.end) : nominal;
+  else target = stepCut({ frames, time: current, direction });
   if (edge === "in" && direction > 0 && current < gap - FRAME_EPSILON) {
     target = Math.max(target, gap);
   }
