@@ -609,8 +609,7 @@ function RedactOptions(props: ImageDockProps) {
           options={[
             {
               value: "pixelate",
-              label: "Pixels",
-              title: "Pixelate",
+              label: "Pixelate",
               icon: <Icon icon={GridIcon} className="size-4" />,
             },
             {
@@ -620,8 +619,7 @@ function RedactOptions(props: ImageDockProps) {
             },
             {
               value: "blackout",
-              label: "Black",
-              title: "Blackout",
+              label: "Blackout",
               icon: <Icon icon={SquareIcon} className="size-4" />,
             },
           ]}

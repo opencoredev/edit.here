@@ -8,6 +8,8 @@ import { Keys } from "./Keys";
 type HintButtonProps = {
   /** Accessible name and tooltip text. */
   label: string;
+  /** An accessible name that differs from the tooltip, e.g. one that includes visible text. */
+  name?: string | undefined;
   icon: ReactNode;
   onClick: () => void;
   platform: Platform;
@@ -38,6 +40,7 @@ type HintButtonProps = {
 /** A toolbar button with a tooltip that names the action and its shortcut. */
 export function HintButton({
   label,
+  name,
   icon,
   onClick,
   platform,
@@ -79,12 +82,12 @@ export function HintButton({
   const labelled = showLabel && labelClassName === undefined;
   const classes = [
     showLabel && labelClassName !== undefined ? "max-sm:px-2!" : "",
-    badge === undefined ? "" : "relative min-w-8",
+    badge === undefined ? "" : "min-w-8",
     className ?? "",
   ]
     .join(" ")
     .trim();
-  return (
+  const button = (
     <Tooltip.Root>
       <Tooltip.Trigger
         render={
@@ -92,7 +95,7 @@ export function HintButton({
             variant={variant}
             onClick={onClick}
             disabled={disabled}
-            aria-label={labelled ? undefined : label}
+            aria-label={labelled ? undefined : (name ?? label)}
             aria-pressed={pressed}
             // Icon-only buttons are square: horizontal padding matches the theme's vertical xs.
             style={showLabel ? undefined : { paddingInline: "var(--space-xs)" }}
@@ -102,17 +105,6 @@ export function HintButton({
       >
         {icon}
         {showLabel ? <span className={labelClassName}>{label}</span> : null}
-        {badge === undefined ? null : (
-          <span
-            aria-hidden="true"
-            className={[
-              "pointer-events-none absolute right-[3px] bottom-[2px] font-mono text-[9px] leading-none font-medium tabular-nums max-sm:hidden pointer-coarse:hidden",
-              pressed === true ? "text-ink" : "text-ink-muted",
-            ].join(" ")}
-          >
-            {badge}
-          </span>
-        )}
       </Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Positioner sideOffset={8}>
@@ -121,7 +113,7 @@ export function HintButton({
             {combo === undefined ? null : <Keys combo={combo} platform={platform} />}
             {altCombo === undefined ? null : (
               <>
-                <span className="text-ink-muted">or</span>
+                <span className="opacity-70">or</span>
                 <Keys combo={altCombo} platform={platform} />
               </>
             )}
@@ -129,5 +121,21 @@ export function HintButton({
         </Tooltip.Positioner>
       </Tooltip.Portal>
     </Tooltip.Root>
+  );
+  if (badge === undefined) return button;
+  // The badge sits beside the button, not in it: it is a shortcut hint, not part of the label.
+  return (
+    <span className="relative inline-flex shrink-0">
+      {button}
+      <span
+        aria-hidden="true"
+        className={[
+          "pointer-events-none absolute right-[3px] bottom-[2px] font-mono text-[9px] leading-none font-medium tabular-nums max-sm:hidden pointer-coarse:hidden",
+          pressed === true ? "text-ink" : "text-ink-muted",
+        ].join(" ")}
+      >
+        {badge}
+      </span>
+    </span>
   );
 }

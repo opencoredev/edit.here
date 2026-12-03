@@ -628,6 +628,7 @@ const ZoomPill = memo(function ZoomPill({
       <ZoomStepButton direction="out" platform={platform} controller={controller} />
       <HintButton
         label="Fit image to screen"
+        name={`Zoom ${value}%, fit image to screen`}
         icon={<span className="timecode min-w-[4ch] text-center text-xs text-ink">{value}%</span>}
         onClick={controller.fit}
         combo="Mod+0"

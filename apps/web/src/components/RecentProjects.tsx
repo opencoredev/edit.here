@@ -105,12 +105,14 @@ export function RecentProjects({
                     title={recent.fileName}
                   >
                     {recent.fileName}
-                  </span>
+                  </span>{" "}
                   <span className="flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-ink-muted">
                     <span className="shrink-0 rounded-xs bg-n3 px-1 font-mono text-[10px] leading-4 tracking-normal">
                       {KIND_LABELS[kind]}
+                    </span>{" "}
+                    <span className="truncate">
+                      {when === "Just now" ? "Edited just now" : `Edited ${when}`}
                     </span>
-                    <span className="truncate">{when}</span>
                   </span>
                 </span>
               </button>
