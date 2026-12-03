@@ -13,8 +13,15 @@
  * Score: SCORE <n> = the sum over states of each violation node times its impact weight
  * (critical 4, serious 3, moderate 2, minor 1). A state that can't be reached, or whose axe run
  * throws, adds UNREACHED (50). Lower is better; the target is 0. A state not run (--only) counts
- * as unreached. The state list, the axe version and the Chromium build are frozen in
- * axe-matrix.frozen.json; a run whose list differs exits 2 with SCORE 999.
+ * as unreached. The state list, the axe version, the Chromium build and a SHA-256 of this file and
+ * axe-parity.mjs are frozen in axe-matrix.frozen.json; a run whose list or scorer differs exits 2
+ * with SCORE 999.
+ *
+ * Each state asserts its destination before axe runs (the tool is pressed, the shape was drawn,
+ * the popover, menu, tooltip or toast is showing), so a step that silently does nothing counts as
+ * unreached instead of scoring the previous screen. Tooltips are desktop-only: phones show
+ * labeled tool tiles instead. The helpers and axe run in an isolated JavaScript world, so page
+ * scripts can't change what they report.
  *
  * --holdout runs the held-out states instead (a tablet width, and states the main list leaves
  * out). They check that fixes generalize; they are not for climbing.
@@ -25,6 +32,7 @@
  * Chromium: Playwright's chrome-headless-shell build 1255 (Chrome for Testing 159.0.8154.6).
  */
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   createReadStream,
   existsSync,
@@ -295,173 +303,188 @@ async function openState(env, state, viewport, mode) {
   const cleanup = [];
   const errors = [];
   const choosers = [];
-  const { browserContextId } = await browser.send("Target.createBrowserContext", {
-    disposeOnDetach: true,
-  });
-  cleanup.push(() =>
-    browser.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {}),
-  );
-  await browser.send("Browser.setDownloadBehavior", { behavior: "deny", browserContextId });
-  await browser.send("Browser.grantPermissions", {
-    browserContextId,
-    origin,
-    permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
-  });
-  const { targetId } = await browser.send("Target.createTarget", {
-    url: "about:blank",
-    browserContextId,
-  });
-  const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
-  const off = browser.on(async (method, params, sid) => {
-    if (sid !== sessionId) return;
-    try {
-      if (method === "Fetch.requestPaused") {
-        const url = params.request.url;
-        if (!url.startsWith(origin) || new URL(url).pathname === "/sw.js")
-          return await browser.send(
-            "Fetch.failRequest",
-            { requestId: params.requestId, errorReason: "BlockedByClient" },
-            sid,
-          );
-        return await browser.send("Fetch.continueRequest", { requestId: params.requestId }, sid);
-      }
-      if (method === "Page.fileChooserOpened") choosers.push(params);
-      if (method === "Runtime.exceptionThrown")
-        errors.push(
-          params.exceptionDetails?.exception?.description?.split("\n")[0] ??
-            params.exceptionDetails?.text,
-        );
-    } catch {
-      // The session closed mid-request.
-    }
-  });
-  cleanup.push(off);
-
-  const send = (method, params = {}) => browser.send(method, params, sessionId);
-  const evaluate = async (expression) => {
-    const result = await send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
+  let world = null;
+  try {
+    const { browserContextId } = await browser.send("Target.createBrowserContext", {
+      disposeOnDetach: true,
     });
-    if (result.exceptionDetails)
-      throw new Error(
-        result.exceptionDetails.exception?.description ?? result.exceptionDetails.text,
-      );
-    return result.result.value;
-  };
-  const ax = (call) => evaluate(PAGE_HELPERS + ";window.__ax." + call);
-  const waitFor = async (predicate, ms, what) => {
-    const end = Date.now() + ms;
-    for (;;) {
-      const value = await predicate().catch(() => null);
-      if (value) return value;
-      if (Date.now() > end) return fail(what + " never appeared");
-      await sleep(100);
-    }
-  };
+    cleanup.push(() =>
+      browser.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {}),
+    );
+    await browser.send("Browser.setDownloadBehavior", { behavior: "deny", browserContextId });
+    await browser.send("Browser.grantPermissions", {
+      browserContextId,
+      origin,
+      permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+    });
+    const { targetId } = await browser.send("Target.createTarget", {
+      url: "about:blank",
+      browserContextId,
+    });
+    const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
+    const off = browser.on(async (method, params, sid) => {
+      if (sid !== sessionId) return;
+      try {
+        if (method === "Fetch.requestPaused") {
+          const url = params.request.url;
+          if (!url.startsWith(origin) || new URL(url).pathname === "/sw.js")
+            return await browser.send(
+              "Fetch.failRequest",
+              { requestId: params.requestId, errorReason: "BlockedByClient" },
+              sid,
+            );
+          return await browser.send("Fetch.continueRequest", { requestId: params.requestId }, sid);
+        }
+        if (method === "Page.frameNavigated" && !params.frame.parentId) world = null;
+        if (method === "Page.fileChooserOpened") choosers.push(params);
+        if (method === "Runtime.exceptionThrown")
+          errors.push(
+            params.exceptionDetails?.exception?.description?.split("\n")[0] ??
+              params.exceptionDetails?.text,
+          );
+      } catch {
+        // The session closed mid-request.
+      }
+    });
+    cleanup.push(off);
 
-  await send("Page.enable");
-  await send("Runtime.enable");
-  await send("Network.enable");
-  await send("Network.setBypassServiceWorker", { bypass: true });
-  await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
-  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await send("Emulation.setDeviceMetricsOverride", {
-    width: viewport.width,
-    height: viewport.height,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  if (viewport.phone)
-    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-  await send("Emulation.setEmulatedMedia", {
-    features: [
-      { name: "prefers-color-scheme", value: mode },
-      { name: "prefers-reduced-motion", value: "reduce" },
-    ],
-  });
-  await send("Page.setInterceptFileChooserDialog", { enabled: true });
-  const visits = state.starPrompt ? 1 : 0;
-  await send("Page.addScriptToEvaluateOnNewDocument", {
-    source:
-      "try { localStorage.setItem('edit-here:color-mode', " +
-      JSON.stringify(mode) +
-      "); if (!localStorage.getItem('edit-here:star-prompt')) localStorage.setItem('edit-here:star-prompt', " +
-      JSON.stringify(JSON.stringify({ visits, dismissed: false })) +
-      "); } catch {}",
-  });
-  await send("Page.navigate", { url: origin + "/" });
-
-  const mouse = (type, x, y, extra = {}) =>
-    send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: 0, ...extra });
-  const s = {
-    viewport,
-    errors,
-    choosers,
-    send,
-    evaluate,
-    ax,
-    waitFor,
-    async settle() {
-      await ax("settle()");
-    },
-    /** The center of the first visible element matching `selector` whose name matches `re`. */
-    async locate(selector, re, what = re.source) {
-      return waitFor(
-        () => ax("center(" + JSON.stringify(selector) + ", " + reArgs(re) + ")"),
-        10_000,
-        what,
-      );
-    },
-    async present(selector, re) {
-      return ax("present(" + JSON.stringify(selector) + ", " + reArgs(re) + ")");
-    },
-    async click(selector, re, what) {
-      const at = await s.locate(selector, re, what);
-      if (at.disabled) fail((what ?? re.source) + " is disabled");
-      await mouse("mouseMoved", at.x, at.y);
-      await mouse("mousePressed", at.x, at.y, { buttons: 1, clickCount: 1 });
-      await mouse("mouseReleased", at.x, at.y, { clickCount: 1 });
-      await s.settle();
-      return at;
-    },
-    async hover(selector, re, what) {
-      const at = await s.locate(selector, re, what);
-      await mouse("mouseMoved", at.x - 1, at.y - 1);
-      await mouse("mouseMoved", at.x, at.y);
-      return at;
-    },
-    async drag(from, to) {
-      await mouse("mouseMoved", from.x, from.y);
-      await mouse("mousePressed", from.x, from.y, { buttons: 1, clickCount: 1 });
-      const steps = 6;
-      for (let i = 1; i <= steps; i++)
-        await mouse(
-          "mouseMoved",
-          from.x + ((to.x - from.x) * i) / steps,
-          from.y + ((to.y - from.y) * i) / steps,
-          { buttons: 1 },
-        );
-      await mouse("mouseReleased", to.x, to.y, { clickCount: 1 });
-      await s.settle();
-    },
-    async press(combo) {
-      const event = keyEvent(combo);
-      await send("Input.dispatchKeyEvent", {
-        type: event.text === undefined ? "rawKeyDown" : "keyDown",
-        ...event,
+    const send = (method, params = {}) => browser.send(method, params, sessionId);
+    const evaluate = async (expression) => {
+      if (world === null) {
+        const { frameTree } = await send("Page.getFrameTree");
+        ({ executionContextId: world } = await send("Page.createIsolatedWorld", {
+          frameId: frameTree.frame.id,
+          worldName: "axe-matrix",
+        }));
+      }
+      const result = await send("Runtime.evaluate", {
+        expression,
+        contextId: world,
+        awaitPromise: true,
+        returnByValue: true,
       });
-      await send("Input.dispatchKeyEvent", { type: "keyUp", ...event, text: undefined });
-      await s.settle();
-    },
-    async close() {
-      for (const fn of cleanup.toReversed()) await fn();
-    },
-  };
-  await waitFor(() => ax("app()").then((a) => a === "idle"), 20_000, "Home");
-  await s.settle();
-  return s;
+      if (result.exceptionDetails)
+        throw new Error(
+          result.exceptionDetails.exception?.description ?? result.exceptionDetails.text,
+        );
+      return result.result.value;
+    };
+    const ax = (call) => evaluate(PAGE_HELPERS + ";window.__ax." + call);
+    const waitFor = async (predicate, ms, what) => {
+      const end = Date.now() + ms;
+      for (;;) {
+        const value = await predicate().catch(() => null);
+        if (value) return value;
+        if (Date.now() > end) return fail(what + " never appeared");
+        await sleep(100);
+      }
+    };
+
+    await send("Page.enable");
+    await send("Runtime.enable");
+    await send("Network.enable");
+    await send("Network.setBypassServiceWorker", { bypass: true });
+    await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+    await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: viewport.width,
+      height: viewport.height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    if (viewport.phone)
+      await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await send("Emulation.setEmulatedMedia", {
+      features: [
+        { name: "prefers-color-scheme", value: mode },
+        { name: "prefers-reduced-motion", value: "reduce" },
+      ],
+    });
+    await send("Page.setInterceptFileChooserDialog", { enabled: true });
+    const visits = state.starPrompt ? 1 : 0;
+    await send("Page.addScriptToEvaluateOnNewDocument", {
+      source:
+        "try { localStorage.setItem('edit-here:color-mode', " +
+        JSON.stringify(mode) +
+        "); if (!localStorage.getItem('edit-here:star-prompt')) localStorage.setItem('edit-here:star-prompt', " +
+        JSON.stringify(JSON.stringify({ visits, dismissed: false })) +
+        "); } catch {}",
+    });
+    await send("Page.navigate", { url: origin + "/" });
+
+    const mouse = (type, x, y, extra = {}) =>
+      send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: 0, ...extra });
+    const s = {
+      viewport,
+      errors,
+      choosers,
+      send,
+      evaluate,
+      ax,
+      waitFor,
+      async settle() {
+        await ax("settle()");
+      },
+      /** The center of the first visible element matching `selector` whose name matches `re`. */
+      async locate(selector, re, what = re.source) {
+        return waitFor(
+          () => ax("center(" + JSON.stringify(selector) + ", " + reArgs(re) + ")"),
+          10_000,
+          what,
+        );
+      },
+      async present(selector, re) {
+        return ax("present(" + JSON.stringify(selector) + ", " + reArgs(re) + ")");
+      },
+      async click(selector, re, what) {
+        const at = await s.locate(selector, re, what);
+        if (at.disabled) fail((what ?? re.source) + " is disabled");
+        await mouse("mouseMoved", at.x, at.y);
+        await mouse("mousePressed", at.x, at.y, { buttons: 1, clickCount: 1 });
+        await mouse("mouseReleased", at.x, at.y, { clickCount: 1 });
+        await s.settle();
+        return at;
+      },
+      async hover(selector, re, what) {
+        const at = await s.locate(selector, re, what);
+        await mouse("mouseMoved", at.x - 1, at.y - 1);
+        await mouse("mouseMoved", at.x, at.y);
+        return at;
+      },
+      async drag(from, to) {
+        await mouse("mouseMoved", from.x, from.y);
+        await mouse("mousePressed", from.x, from.y, { buttons: 1, clickCount: 1 });
+        const steps = 6;
+        for (let i = 1; i <= steps; i++)
+          await mouse(
+            "mouseMoved",
+            from.x + ((to.x - from.x) * i) / steps,
+            from.y + ((to.y - from.y) * i) / steps,
+            { buttons: 1 },
+          );
+        await mouse("mouseReleased", to.x, to.y, { clickCount: 1 });
+        await s.settle();
+      },
+      async press(combo) {
+        const event = keyEvent(combo);
+        await send("Input.dispatchKeyEvent", {
+          type: event.text === undefined ? "rawKeyDown" : "keyDown",
+          ...event,
+        });
+        await send("Input.dispatchKeyEvent", { type: "keyUp", ...event, text: undefined });
+        await s.settle();
+      },
+      async close() {
+        for (const fn of cleanup.toReversed()) await fn();
+      },
+    };
+    await waitFor(() => ax("app()").then((a) => a === "idle"), 20_000, "Home");
+    await s.settle();
+    return s;
+  } catch (error) {
+    for (const fn of cleanup.toReversed()) await fn();
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -484,10 +507,28 @@ async function chooseFile(s, file) {
   await s.settle();
 }
 
-/** A tool button. Phones name it "<one-word label>, <label>" when the word isn't in the label. */
+/**
+ * A tool button. Phones name it "<one-word label>, <label>" when the word isn't in the label,
+ * and video tools rename themselves "Close <label>" while open.
+ */
 const tool = (label) => async (s) => {
-  await s.click("[aria-pressed]", new RegExp("^(?:\\w+, )?" + label + "$", "i"), label + " tool");
+  const re = new RegExp("^(?:\\w+, )?" + label + "$", "i");
+  const open = new RegExp("^(?:\\w+, )?(?:Close )?" + label + "$", "i");
+  await s.click("[aria-pressed]", re, label + " tool");
+  await s.waitFor(() => s.present('[aria-pressed="true"]', open), 5_000, label + " tool pressed");
 };
+
+/** The document changed: Undo is enabled. */
+async function edited(s, what) {
+  await s.waitFor(
+    () =>
+      s
+        .ax("center(" + JSON.stringify(BUTTON) + ", " + reArgs(/^Undo$/) + ")")
+        .then((at) => at !== null && !at.disabled),
+    5_000,
+    what,
+  );
+}
 
 /** The middle of the image on the stage. */
 function stageCenter(s) {
@@ -500,6 +541,7 @@ async function drawBox(s, label) {
   const dx = Math.min(60, c.w / 5);
   const dy = Math.min(40, c.h / 5);
   await s.drag({ x: c.x - dx, y: c.y - dy }, { x: c.x + dx, y: c.y + dy });
+  await edited(s, label + " shape");
 }
 
 const menu = (re) => async (s) => {
@@ -510,8 +552,7 @@ const menu = (re) => async (s) => {
 
 const tooltip = (re) => async (s) => {
   await s.hover(BUTTON + ",[aria-pressed]", re);
-  if (!s.viewport.phone)
-    await s.waitFor(() => s.present("[role=tooltip],[data-side]", /./), 5_000, "tooltip");
+  await s.waitFor(() => s.present("[role=tooltip],.ui-tooltip", /./), 5_000, "tooltip");
   await sleep(200);
   await s.settle();
 };
@@ -546,7 +587,7 @@ const STATES = [
       await s.settle();
     },
   },
-  { id: "home-tooltip", kind: "home", run: tooltip(/^View on GitHub$/) },
+  { id: "home-tooltip", kind: "home", desktop: true, run: tooltip(/^View on GitHub$/) },
   {
     id: "home-recents",
     kind: "home",
@@ -579,21 +620,37 @@ const STATES = [
     ["crop", "Crop"],
     ["frame", "Frame and background"],
   ].map(([id, label]) => ({ id: "image-tool-" + id, kind: "image", run: tool(label) })),
-  { id: "image-rectangle-selected", kind: "image", run: (s) => drawBox(s, "Rectangle") },
-  { id: "image-redact-box", kind: "image", run: (s) => drawBox(s, "Redact") },
+  { id: "image-rectangle-drawn", kind: "image", run: (s) => drawBox(s, "Rectangle") },
+  {
+    id: "image-redact-box",
+    kind: "image",
+    run: async (s) => {
+      await drawBox(s, "Redact");
+      await s.waitFor(
+        () => s.present('[aria-pressed="true"]', /, selected$/),
+        5_000,
+        "selected box",
+      );
+    },
+  },
   {
     id: "image-frame-custom",
     kind: "image",
     run: async (s) => {
       await tool("Frame and background")(s);
       await s.click(BUTTON, /^Custom background$/);
+      await s.waitFor(
+        () => s.present("[role=dialog]", /Custom background/),
+        5_000,
+        "color popover",
+      );
       await sleep(200);
       await s.settle();
     },
   },
   { id: "image-more-menu", kind: "image", run: menu(/^More$/) },
   { id: "image-export-menu", kind: "image", run: menu(/^Export format$/) },
-  { id: "image-tooltip", kind: "image", run: tooltip(/^Pen$/) },
+  { id: "image-tooltip", kind: "image", desktop: true, run: tooltip(/^Pen$/) },
   {
     id: "image-toast",
     kind: "image",
@@ -612,7 +669,7 @@ const STATES = [
   ].map(([id, label]) => ({ id: "video-tool-" + id, kind: "video", run: tool(label) })),
   { id: "video-more-menu", kind: "video", run: menu(/^More$/) },
   { id: "video-export-menu", kind: "video", run: menu(/^Export format$/) },
-  { id: "video-tooltip", kind: "video", run: tooltip(/^Split at playhead$/) },
+  { id: "video-tooltip", kind: "video", desktop: true, run: tooltip(/^Split at playhead$/) },
   { id: "video-toast", kind: "video", run: copyToast },
 ];
 
@@ -633,7 +690,7 @@ const HOLDOUT_STATES = [
       await s.settle();
     },
   },
-  { id: "image-arrow-selected", kind: "image", run: (s) => drawBox(s, "Arrow") },
+  { id: "image-arrow-drawn", kind: "image", run: (s) => drawBox(s, "Arrow") },
   { id: "image-tool-frame", kind: "image", run: tool("Frame and background") },
   {
     id: "video-split",
@@ -641,6 +698,7 @@ const HOLDOUT_STATES = [
     run: async (s) => {
       await s.click("[role=slider]", /^Timeline$/);
       await s.click(BUTTON + ",[aria-pressed]", /^Split at playhead$/);
+      await edited(s, "split");
       await s.settle();
     },
   },
@@ -650,7 +708,7 @@ const HOLDOUT_STATES = [
 function matrix(states, viewports) {
   const out = [];
   for (const state of states)
-    for (const viewport of viewports)
+    for (const viewport of viewports.filter((v) => !(state.desktop && v.phone)))
       for (const mode of MODES)
         out.push({ key: state.id + "@" + viewport.name + "-" + mode, state, viewport, mode });
   return out;
@@ -709,6 +767,15 @@ async function main() {
   if (JSON.stringify(keys) !== JSON.stringify(holdout ? frozen.holdout : frozen.states)) {
     console.warn("State list differs from the frozen list in axe-matrix.frozen.json");
     process.stdout.write("SCORE 999 (STATES)\n");
+    return 2;
+  }
+  const scorer = createHash("sha256")
+    .update(readFileSync(new URL(import.meta.url)))
+    .update(readFileSync(path.join(here, "axe-parity.mjs")))
+    .digest("hex");
+  if (scorer !== frozen.scorerSha256) {
+    console.warn("axe-matrix.mjs or axe-parity.mjs differs from the frozen scorer");
+    process.stdout.write("SCORE 999 (SCORER)\n");
     return 2;
   }
   const only = arg("--only") === null ? null : new RegExp(arg("--only"));

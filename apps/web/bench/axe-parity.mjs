@@ -2,17 +2,18 @@
 /**
  * Visual parity for the accessibility climb: compares the screenshots two axe-matrix runs wrote.
  *
- *   node apps/web/bench/axe-parity.mjs <baseline-out> <candidate-out> [--allow <regex>]
+ *   node apps/web/bench/axe-parity.mjs <baseline-out> <candidate-out> [--allow <regex>] [--holdout]
  *
- * Each argument is a directory that \`axe-matrix.mjs --out\` wrote. For every state shot in the
- * baseline, a pixel counts as changed when any channel moves by more than TOLERANCE (out of 255).
- * A state passes when at most BUDGET of its pixels changed.
+ * Each argument is a directory that `axe-matrix.mjs --out` wrote. Both must hold exactly one shot
+ * per state of the frozen list (the holdout list with --holdout), or the check exits 2 with
+ * PARITY 999. For every state, a pixel counts as changed when any channel moves by more than
+ * TOLERANCE (out of 255). A state passes when at most BUDGET of its pixels changed.
  *
  * Budget: 0.05% of the frame, 147 px at 320x568 and 648 px at 1440x900. Accessibility fixes that
  * only rename, relabel or retag elements change no pixels, so anything above anti-aliasing noise is
  * a visible change. A two-run baseline showed the noise floor; see the PR for the numbers. A state
  * whose change is intentional (a contrast fix) is named with --allow and shown before and after in
- * the PR. A missing candidate shot fails.
+ * the PR.
  *
  * Prints PARITY <states over budget> and exits 1 when that is not 0.
  */
@@ -107,9 +108,25 @@ if (!baseDir || !candDir) {
 const allowAt = process.argv.indexOf("--allow");
 const allow = allowAt === -1 ? null : new RegExp(process.argv[allowAt + 1]);
 const shots = (dir) => path.join(path.resolve(dir), "shots");
-const names = readdirSync(shots(baseDir))
-  .filter((f) => f.endsWith(".png"))
-  .toSorted();
+const frozen = JSON.parse(
+  readFileSync(new URL("./axe-matrix.frozen.json", import.meta.url), "utf8"),
+);
+const expected = (process.argv.includes("--holdout") ? frozen.holdout : frozen.states).toSorted();
+for (const dir of [baseDir, candDir]) {
+  const found = existsSync(shots(dir))
+    ? readdirSync(shots(dir))
+        .filter((f) => f.endsWith(".png"))
+        .map((f) => f.slice(0, -4))
+        .toSorted()
+    : [];
+  if (JSON.stringify(found) === JSON.stringify(expected)) continue;
+  const missing = expected.filter((k) => !found.includes(k));
+  const extra = found.filter((k) => !expected.includes(k));
+  console.warn(dir + ": " + missing.length + " shots missing, " + extra.length + " unexpected");
+  process.stdout.write("PARITY 999 (INCOMPLETE)\n");
+  process.exit(2);
+}
+const names = expected.map((key) => key + ".png");
 let over = 0;
 let worst = 0;
 for (const name of names) {
