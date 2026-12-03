@@ -89,6 +89,17 @@ describe("restoreImageDocumentState", () => {
     expect(restored?.state.flipX).toBe(true);
   });
 
+  it("counts an annotation whose kind is missing or not a name", () => {
+    const input = stored(edited());
+    const annotations = input["annotations"] as Record<string, unknown>[];
+    const { kind: _pen, ...noKind } = annotations[0] ?? {};
+    annotations[0] = noKind;
+    annotations[1] = { ...annotations[1], kind: 7 };
+    const restored = restoreImageDocumentState(input, ASSETS, fresh());
+    expect(restored?.lost).toBe(2);
+    expect(restored?.state.annotations.map((a) => a.id)).toEqual(["l1"]);
+  });
+
   it("counts a picture layer whose file was not stored", () => {
     const restored = restoreImageDocumentState(stored(edited()), new Set(), fresh());
     expect(restored?.lost).toBe(1);

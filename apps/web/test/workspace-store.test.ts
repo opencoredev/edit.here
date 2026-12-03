@@ -937,4 +937,38 @@ describe("a reload whose project can't be reopened", () => {
     const active = await inTab(await openTab(), (s) => s.openActiveWorkspace());
     expect(active.kind === "restored" ? active.workspace.id : active.kind).toBe("p");
   });
+
+  it.each([
+    ["damaged", () => patchLegacyHeader("p", (h) => void (h["meta"] = { name: "p.png" }))],
+    ["file-missing", () => deleteRawBlob("p:file")],
+  ] as const)(
+    "says it once and leaves another tab's newer project to new tabs (%s)",
+    async (reason, damage) => {
+      const first = await openTab();
+      await inTab(first, (s) => s.saveWorkspace(record({ id: "p" }), { activate: true }));
+      const other = await openTab();
+      await inTab(other, (s) => s.saveWorkspace(record({ id: "q" }), { activate: true }));
+      await damage();
+      const reload = await openTab(first.session);
+      const active = await inTab(reload, (s) => s.openActiveWorkspace());
+      expect(active.kind === "unreadable" ? active.reason : active.kind).toBe(reason);
+      expect(await inTab(await openTab(first.session), (s) => s.openActiveWorkspace())).toEqual({
+        kind: "none",
+      });
+      const fresh = await inTab(await openTab(), (s) => s.openActiveWorkspace());
+      expect(fresh.kind === "restored" ? fresh.workspace.id : fresh.kind).toBe("q");
+    },
+  );
+
+  it("stops a new tab from reopening an unreadable shared project again", async () => {
+    const seed = await openTab();
+    await inTab(seed, (s) => s.saveWorkspace(record({ id: "p" }), { activate: true }));
+    await patchLegacyHeader("p", (h) => {
+      h["meta"] = { name: "p.png" };
+    });
+    const active = await inTab(await openTab(), (s) => s.openActiveWorkspace());
+    expect(active.kind).toBe("unreadable");
+    expect(await inTab(await openTab(), (s) => s.openActiveWorkspace())).toEqual({ kind: "none" });
+    expect((await inTab(seed, (s) => s.listRecentWorkspaces())).map((r) => r.id)).toEqual([]);
+  });
 });

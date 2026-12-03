@@ -270,7 +270,8 @@ function ImageWorkspace({
   const [platform] = useState(detectPlatform);
   const [restore] = useState(() => {
     const fresh = createImageDocument(image.size);
-    if (initialState === undefined) return { state: fresh, notice: null };
+    // A project saved before its first edit stores null.
+    if (initialState === undefined || initialState === null) return { state: fresh, notice: null };
     const restored = restoreImageDocumentState(
       initialState,
       new Set(initialExtraFiles?.keys() ?? []),

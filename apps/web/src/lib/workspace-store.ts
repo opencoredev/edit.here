@@ -633,12 +633,35 @@ export function openActiveWorkspace(): Promise<ActiveWorkspace> {
     if (id === null) return NO_ACTIVE;
     const read = await readProject(db, id);
     if (read.kind === "absent") return NO_ACTIVE;
+    if (read.kind === "unreadable") {
+      await forgetUnreadablePointer(db, id);
+      return read;
+    }
     // Pin what this tab reopened, so its reload keeps it while another tab opens something else.
     // A choice the tab made meanwhile (Home, another file) wins.
     const pinned = readTabPointer();
-    if (read.kind === "restored" && (pinned === undefined || pinned === id)) writeTabPointer(id);
+    if (pinned === undefined || pinned === id) writeTabPointer(id);
     return read;
   }, NO_ACTIVE);
+}
+
+/**
+ * Sends this tab Home after project `id` couldn't be reopened, so the next reload doesn't say so
+ * again, and clears the shared pointer only while it still names `id`: another tab's newer choice
+ * stays. The project itself stays saved.
+ */
+async function forgetUnreadablePointer(db: IDBDatabase, id: string): Promise<void> {
+  const pinned = readTabPointer();
+  if (pinned === undefined || pinned === id) writeTabPointer(null);
+  try {
+    const tx = db.transaction(POINTERS, "readwrite");
+    const done = transactionDone(tx);
+    const pointers = tx.objectStore(POINTERS);
+    if ((await requestValue(pointers.get(ACTIVE_POINTER))) === id) pointers.delete(ACTIVE_POINTER);
+    await done;
+  } catch {
+    // Read-only storage: the tab's own pointer still keeps this tab's next reload quiet.
+  }
 }
 
 /** The project `openActiveWorkspace` reopens, or null when there is none it can read. */

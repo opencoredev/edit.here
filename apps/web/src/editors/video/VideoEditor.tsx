@@ -316,7 +316,8 @@ function VideoWorkspace({
       ...createInitialVideoState(probe.duration),
       exportFormat: probe.defaultExportFormat,
     };
-    if (initialState === undefined) return { state: fresh, notice: null };
+    // A project saved before its first edit stores null.
+    if (initialState === undefined || initialState === null) return { state: fresh, notice: null };
     const restored = restoreVideoDocumentState(initialState, fresh);
     return { state: restored?.state ?? fresh, notice: restoreNotice(restored) };
   });

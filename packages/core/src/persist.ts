@@ -410,11 +410,11 @@ function createLossCounter() {
       lost += 1;
       return fallback;
     },
-    /** The items that read; one that didn't counts as lost when `known` says it should have. */
+    /** The items that read; one that didn't counts as lost when `counts` says so. */
     items<T>(
       input: unknown,
       decode: (item: unknown) => T | Invalid,
-      known: (item: unknown) => boolean,
+      counts: (item: unknown) => boolean,
     ): readonly T[] {
       if (!Array.isArray(input)) {
         lost += 1;
@@ -424,7 +424,7 @@ function createLossCounter() {
       for (const item of input) {
         const decoded = decode(item);
         if (decoded !== INVALID) out.push(decoded);
-        else if (known(item)) lost += 1;
+        else if (counts(item)) lost += 1;
       }
       return out;
     },
@@ -451,7 +451,7 @@ export function restoreImageDocumentState(
   const annotations = counter.items(
     input.annotations,
     decodeAnnotation,
-    (item) => isFields(item) && isImageAnnotationKind(item.kind),
+    (item) => !(isFields(item) && isString(item.kind) && !isImageAnnotationKind(item.kind)),
   );
   const missingLayers = annotations.filter(
     (a) => a.kind === "image" && !assetIds.has(a.assetId),

@@ -64,6 +64,7 @@ import {
   saveWorkspace,
   saveWorkspaceThumbnail,
   setActivePointer,
+  type ActiveWorkspace,
   type RecentWorkspace,
   type RestoredWorkspace,
   type UnreadableReason,
@@ -424,10 +425,16 @@ export function App() {
     [openFile],
   );
 
+  // One read per page load: StrictMode runs this effect twice, and the first read already cleans
+  // up a project whose file is missing, so a second read would find nothing to report.
+  const bootRead = useRef<Promise<ActiveWorkspace> | null>(null);
+  const bootHandled = useRef(false);
   useEffect(() => {
     let cancelled = false;
-    void openActiveWorkspace().then((active) => {
-      if (cancelled) return;
+    bootRead.current ??= openActiveWorkspace();
+    void bootRead.current.then((active) => {
+      if (cancelled || bootHandled.current) return;
+      bootHandled.current = true;
       if (active.kind === "restored") {
         setBoot("restoring");
         reopen(active.workspace, "restore");
@@ -435,7 +442,6 @@ export function App() {
       }
       setBoot("ready");
       if (active.kind === "unreadable") {
-        void clearActivePointer();
         send({
           type: "toast.show",
           message: unreadableMessage(active.name, active.reason),
