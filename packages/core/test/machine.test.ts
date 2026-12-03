@@ -305,7 +305,7 @@ describe("editorMachine", () => {
 
   it("keeps a toast with an action until it is dismissed", () => {
     const { actor, clock } = start();
-    const run = vi.fn<() => void>();
+    const run = vi.fn<() => boolean>(() => true);
     actor.send({
       type: "toast.show",
       message: "Couldn't copy.",
@@ -321,7 +321,7 @@ describe("editorMachine", () => {
     const { actor } = start();
     actor.send({ type: "file.open", id: "a", file: png });
     await waitFor(actor, (s) => s.matches("editing"));
-    const action = { label: "Download PNG", run: vi.fn<() => void>() };
+    const action = { label: "Download PNG", run: vi.fn<() => boolean>(() => true) };
     actor.send({ type: "toast.show", message: "Couldn't copy.", tone: "error", action });
     actor.send({ type: "session.close" });
     expect(actor.getSnapshot().context.toast).toBeNull();

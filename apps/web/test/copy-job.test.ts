@@ -280,6 +280,25 @@ describe("a copy whose PNG went to the clipboard", () => {
         { timeout: 20_000, interval: 5 },
       );
       expect(stage.open.has("photo.png")).toBe(false);
+      expect(document.querySelector('button[aria-label="Copied"]')).toBeNull();
+    });
+  }, 60_000);
+
+  it("lets Close go ahead when the clipboard never reports", async () => {
+    await withOpenImage(async () => {
+      const copy = await startCopy();
+      copy.handOff();
+      await settle();
+      button("Close file").click();
+      await settle();
+      expect([...stage.open]).toEqual(["photo.png"]);
+      await vi.waitFor(
+        () => {
+          if (stage.open.size > 0) throw new Error("the file is still open");
+        },
+        { timeout: 5_000, interval: 20 },
+      );
+      expect(document.querySelector('input[type="file"]')).not.toBeNull();
     });
   }, 60_000);
 
@@ -293,6 +312,13 @@ describe("a copy whose PNG went to the clipboard", () => {
     });
   }, 60_000);
 });
+
+/** The toast's Download PNG, unless the toast is leaving (it stays a moment, inert, as it exits). */
+function offer(): HTMLButtonElement | undefined {
+  return [...document.querySelectorAll("button")].find(
+    (el) => el.textContent?.trim() === "Download PNG" && el.closest("[inert]") === null,
+  );
+}
 
 /** Refuses a copy and presses the toast's Download PNG; returns the job it started. */
 async function startDownload(): Promise<(typeof stage.downloads)[number]> {
@@ -334,6 +360,25 @@ describe('"Download PNG" on the clipboard error toast', () => {
       await settle();
       expect(download.signal.aborted).toBe(true);
       expect([...stage.open]).toEqual([]);
+    });
+  }, 60_000);
+
+  it("keeps its toast while another copy runs, and starts once that copy lands", async () => {
+    await withOpenImage(async () => {
+      const refused = await startCopy();
+      refused.refuse();
+      await settle();
+      stage.copies = [];
+      const running = await startCopy();
+      offer()?.click();
+      await settle();
+      expect(stage.downloads).toEqual([]);
+      expect(offer()).toBeDefined();
+      running.land();
+      await settle();
+      offer()?.click();
+      await settle();
+      expect(stage.downloads).toHaveLength(1);
     });
   }, 60_000);
 

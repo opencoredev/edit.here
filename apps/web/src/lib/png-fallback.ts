@@ -20,7 +20,9 @@ export function capturedPngAction(args: {
     label: "Download PNG",
     run: (signal) =>
       untilAborted(encodeAgain === null ? png : png.catch(() => encodeAgain(signal)), signal)
-        .then(save)
+        .then((blob) => {
+          if (!signal.aborted) save(blob);
+        })
         .catch(() => {
           if (!signal.aborted) onFailed();
         }),

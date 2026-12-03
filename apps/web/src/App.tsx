@@ -91,6 +91,8 @@ const UNSAVED_MESSAGES: Readonly<Record<UnsavedReason, { message: string; tone: 
 
 /** How long a Copy main button reads "Copied". */
 const COPIED_MS = 1500;
+/** How long a close or open waits for a copy already handed to the clipboard. */
+const HANDOFF_WAIT_MS = 2000;
 
 function readStoredColorMode(): ColorMode {
   try {
@@ -155,13 +157,23 @@ type Boot = "checking" | "restoring" | "ready";
 
 /**
  * A running export or copy. `afterEnd` is a close or open of a file that waits for a copy whose
- * PNG already went to the clipboard.
+ * PNG already went to the clipboard; `afterEndTimer` lets it go ahead if the copy never reports.
  */
 type Job = {
   readonly controller: AbortController;
   handedOff: boolean;
   afterEnd: (() => void) | null;
+  afterEndTimer: ReturnType<typeof setTimeout> | null;
 };
+
+/** Runs the close or open that waited for `job`, once. */
+function releaseAfterEnd(job: Job): void {
+  if (job.afterEndTimer !== null) clearTimeout(job.afterEndTimer);
+  job.afterEndTimer = null;
+  const change = job.afterEnd;
+  job.afterEnd = null;
+  change?.();
+}
 
 export function App() {
   const [colorMode, setColorMode] = useState<ColorMode>(readStoredColorMode);
@@ -282,7 +294,12 @@ export function App() {
   /** The running copy's PNG reached the clipboard, which can't take it back. */
   const [handedOff, setHandedOff] = useState(false);
   const startJob = useCallback((): Job => {
-    const job: Job = { controller: new AbortController(), handedOff: false, afterEnd: null };
+    const job: Job = {
+      controller: new AbortController(),
+      handedOff: false,
+      afterEnd: null,
+      afterEndTimer: null,
+    };
     jobRef.current = job;
     setHandedOff(false);
     return job;
@@ -305,7 +322,8 @@ export function App() {
    * Closes or replaces the open file once the running job lets go: at once, cancelling the job,
    * unless it is a copy whose PNG already went to the clipboard. The clipboard can't give that
    * back, so the change waits until the copy lands or fails, and the PNG never lands after its
-   * file is gone. A later change replaces one still waiting.
+   * file is gone. A later change replaces one still waiting. A write the browser never settles
+   * holds the file for at most HANDOFF_WAIT_MS.
    */
   const afterJob = useCallback(
     (change: () => void) => {
@@ -316,6 +334,10 @@ export function App() {
         return;
       }
       job.afterEnd = change;
+      job.afterEndTimer ??= setTimeout(() => {
+        if (jobRef.current === job) dropJob();
+        releaseAfterEnd(job);
+      }, HANDOFF_WAIT_MS);
     },
     [dropJob],
   );
@@ -374,13 +396,25 @@ export function App() {
                   message:
                     "The sample still couldn't load. Reload edit.here to get the latest version.",
                   tone: "error",
-                  action: { label: "Reload", run: () => window.location.reload() },
+                  action: {
+                    label: "Reload",
+                    run: () => {
+                      window.location.reload();
+                      return true;
+                    },
+                  },
                 }
               : {
                   type: "toast.show",
                   message: "The sample couldn't load. Check your connection and try again.",
                   tone: "error",
-                  action: { label: "Try again", run: () => void open(kind, true) },
+                  action: {
+                    label: "Try again",
+                    run: () => {
+                      void open(kind, true);
+                      return true;
+                    },
+                  },
                 },
           );
           return;
@@ -501,8 +535,8 @@ export function App() {
   // --- editor callbacks -------------------------------------------------------------------
   const sessionId = session?.id;
   // An editor speaks only for its own file: a late report from a closed one is dropped, and its
-  // action runs only while that file is still open and no other job runs. The action runs as a
-  // job, so Escape or closing the file cancels it.
+  // action runs only while that file is still open. It runs as a job, so Escape or closing the
+  // file cancels it; while another job runs it doesn't start and its toast stays.
   const onStatus = useCallback(
     (message: string, tone: ToastTone = "info", action?: ToastJobAction) => {
       if (session === null || sessionRef.current !== session) return;
@@ -516,7 +550,8 @@ export function App() {
               action: {
                 label: action.label,
                 run: () => {
-                  if (sessionRef.current !== session || jobRef.current !== null) return;
+                  if (sessionRef.current !== session) return true;
+                  if (jobRef.current !== null) return false;
                   const job = startJob();
                   send({ type: "export.start", label: action.label });
                   const end = () => {
@@ -525,6 +560,7 @@ export function App() {
                     send({ type: "export.end" });
                   };
                   action.run(job.controller.signal).then(end, end);
+                  return true;
                 },
               },
             }),
@@ -698,6 +734,7 @@ export function App() {
                   label: `Export ${other.label}`,
                   run: () => {
                     if (sessionRef.current === session) void runExportRef.current?.(other.id);
+                    return true;
                   },
                 },
               },
@@ -743,18 +780,18 @@ export function App() {
       settleCopy(result, {
         onCopied: () => {
           if (end()) {
-            setCopied(true);
+            if (job.afterEnd === null) setCopied(true);
             if (announce) {
               send({ type: "toast.show", message: "Copied to the clipboard.", tone: "success" });
             }
             if (kind !== undefined) trackEvent("image_copied", { kind });
           }
-          job.afterEnd?.();
+          releaseAfterEnd(job);
         },
         // The editor reports its own copy errors.
         onFailed: () => {
           if (end()) setCopied(false);
-          job.afterEnd?.();
+          releaseAfterEnd(job);
         },
       });
     },

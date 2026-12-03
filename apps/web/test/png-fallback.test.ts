@@ -145,4 +145,21 @@ describe("Download PNG after a copy the clipboard did not take", () => {
     expect(saved).toEqual([]);
     expect(failures).toEqual([]);
   });
+
+  it("saves nothing when cancelled just as the PNG arrives", async () => {
+    const png = Promise.resolve(new Blob(["frame"]));
+    const saved: Blob[] = [];
+    const action = capturedPngAction({
+      png,
+      encodeAgain: null,
+      save: (blob) => saved.push(blob),
+      onFailed: () => saved.push(new Blob(["failed"])),
+    });
+    const job = new AbortController();
+    const done = action.run(job.signal);
+    void png.then(() => job.abort(new DOMException("The export was cancelled.", "AbortError")));
+    await done;
+    await settle();
+    expect(saved).toEqual([]);
+  });
 });
