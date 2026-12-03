@@ -17,14 +17,17 @@ const TONE_ICON = {
 const TONE_CLASS = { info: "text-brand", success: "text-ok", error: "text-danger" } as const;
 
 /**
- * Single-slot status toast, top center under the header and the editor's tool bar (the editor
- * publishes that height as `--editor-chrome-top`). On phones the tools sit at the bottom, so it
- * sits right under the header. The editor machine owns its lifetime and auto-dismiss.
+ * Status toasts, top center under the header and the editor's tool bar (the editor publishes
+ * that height as `--editor-chrome-top`). On phones the tools sit at the bottom, so they sit right
+ * under the header. `held` keeps its own place above the single `toast` slot. The editor machine
+ * owns their lifetime and auto-dismiss.
  */
 export function ToastBar({
+  held,
   toast,
   onDismiss,
 }: {
+  held: ToastMessage | null;
   toast: ToastMessage | null;
   onDismiss: (id: number) => void;
 }) {
@@ -32,9 +35,10 @@ export function ToastBar({
     <div
       aria-live="polite"
       aria-atomic="true"
-      className="pointer-events-none fixed inset-x-0 top-[calc(52px+var(--editor-chrome-top,8px))] z-50 flex justify-center px-4 max-sm:top-14 max-sm:px-2.5"
+      className="pointer-events-none fixed inset-x-0 top-[calc(52px+var(--editor-chrome-top,8px))] z-50 flex flex-col items-center gap-2 px-4 max-sm:top-14 max-sm:px-2.5"
     >
       <AnimatePresence initial={false}>
+        {held === null ? null : <Toast key={held.id} toast={held} onDismiss={onDismiss} />}
         {toast === null ? null : <Toast key={toast.id} toast={toast} onDismiss={onDismiss} />}
       </AnimatePresence>
     </div>

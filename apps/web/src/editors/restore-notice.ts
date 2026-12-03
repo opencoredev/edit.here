@@ -42,7 +42,7 @@ export function restoreNotice(
 
 /**
  * Shows `notice` once, when the editor first mounts with it. When redactions were lost, the toast
- * is held: it offers `review` and comes back after any toast that replaces it, until the person
+ * is held: it offers `review` and keeps its own place beside any later toast until the person
  * acts on it or dismisses it.
  */
 export function useRestoreNotice(

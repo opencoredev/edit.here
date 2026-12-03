@@ -202,6 +202,7 @@ export function App() {
     session,
     pending: detectingFile,
     toast,
+    heldToast,
     keybindsOpen,
     error,
     failedId,
@@ -1073,7 +1074,11 @@ export function App() {
                 platform={platform}
                 onOpenChange={(open) => send({ type: open ? "keybinds.open" : "keybinds.close" })}
               />
-              <ToastBar toast={toast} onDismiss={(id) => send({ type: "toast.dismiss", id })} />
+              <ToastBar
+                held={heldToast}
+                toast={toast}
+                onDismiss={(id) => send({ type: "toast.dismiss", id })}
+              />
               <DropOverlay
                 visible={dragDepth > 0}
                 hasSession={session !== null}

@@ -49,7 +49,7 @@ export type EditorContext = {
   readonly session: LoadedMediaMeta | null;
   readonly pending: PendingFile | null;
   readonly toast: ToastMessage | null;
-  /** A toast shown with `hold`: it comes back after any toast that replaces it, until dismissed. */
+  /** A toast shown with `hold`: it stays in its own place beside `toast` until dismissed. */
   readonly heldToast: ToastMessage | null;
   readonly toastSeq: number;
   readonly keybindsOpen: boolean;
@@ -79,9 +79,7 @@ export const initialEditorContext: EditorContext = {
  * is about it, so both go with it.
  */
 function withoutFileToasts(context: EditorContext): Pick<EditorContext, "toast" | "heldToast"> {
-  const { toast, heldToast } = context;
-  const own = toast !== null && (toast.action !== undefined || toast.id === heldToast?.id);
-  return { toast: own ? null : toast, heldToast: null };
+  return { toast: context.toast?.action === undefined ? context.toast : null, heldToast: null };
 }
 
 function endJob(context: EditorContext): EditorContext {
@@ -114,8 +112,8 @@ export const editorMachine = setup({
       /** `action` puts a way out on the error toast, such as exporting in another format. */
       "export.failed": types<{ message: string; action?: ToastAction }>(),
       /**
-       * A sticky toast, or one with an action, stays until dismissed or replaced. A held one also
-       * comes back after any toast that replaces it, until it is dismissed or the file closes.
+       * A sticky toast, or one with an action, stays until dismissed or replaced. A held one shows
+       * in its own place beside the others and stays until it is dismissed or the file closes.
        */
       "toast.show": types<{
         message: string;
@@ -139,28 +137,19 @@ export const editorMachine = setup({
   on: {
     "toast.show": ({ context, event }, enq) => {
       const id = context.toastSeq + 1;
-      enq.cancel("toast-timeout");
-      if (event.sticky !== true && event.hold !== true && event.action === undefined) {
-        enq.raise({ type: "toast.dismiss", id }, { delay: TOAST_DURATION_MS, id: "toast-timeout" });
-      }
       const plain: ToastMessage = { id, message: event.message, tone: event.tone };
       const toast = event.action === undefined ? plain : { ...plain, action: event.action };
-      return {
-        context: {
-          ...context,
-          toastSeq: id,
-          toast,
-          heldToast: event.hold === true ? toast : context.heldToast,
-        },
-      };
+      if (event.hold === true) return { context: { ...context, toastSeq: id, heldToast: toast } };
+      enq.cancel("toast-timeout");
+      if (event.sticky !== true && event.action === undefined) {
+        enq.raise({ type: "toast.dismiss", id }, { delay: TOAST_DURATION_MS, id: "toast-timeout" });
+      }
+      return { context: { ...context, toastSeq: id, toast } };
     },
     "toast.dismiss": ({ context, event }) => {
+      if (context.heldToast?.id === event.id) return { context: { ...context, heldToast: null } };
       if (context.toast === null || context.toast.id !== event.id) return;
-      const held = context.heldToast;
-      if (held === null || held.id === event.id) {
-        return { context: { ...context, toast: null, heldToast: null } };
-      }
-      return { context: { ...context, toast: held } };
+      return { context: { ...context, toast: null } };
     },
     "keybinds.open": ({ context }) => ({ context: { ...context, keybindsOpen: true } }),
     "keybinds.close": ({ context }) => ({ context: { ...context, keybindsOpen: false } }),

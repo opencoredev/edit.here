@@ -89,7 +89,7 @@ export type EditorCommonProps = {
   meta: LoadedMediaMeta;
   /**
    * Show a toast in the shell. One with `action` shows it as a button and stays until closed; a
-   * `hold` one also comes back after any toast that replaces it, until it is dismissed.
+   * `hold` one keeps its own place beside the other toasts until it is dismissed.
    */
   onStatus: (msg: string, tone?: ToastTone, action?: ToastJobAction, hold?: boolean) => void;
   onRegisterActions: (actions: EditorToolbarActions) => void;

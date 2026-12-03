@@ -332,43 +332,51 @@ describe("editorMachine", () => {
     actor.stop();
   });
 
-  it("brings a held toast back after a toast that replaced it", () => {
+  it("keeps a held toast up beside the toasts that follow it", () => {
     const { actor, clock } = start();
-    const action = { label: "Review", run: vi.fn<() => boolean>(() => true) };
-    actor.send({ type: "toast.show", message: "Check it.", tone: "error", action, hold: true });
+    const review = { label: "Review", run: vi.fn<() => boolean>(() => true) };
+    actor.send({
+      type: "toast.show",
+      message: "Check it.",
+      tone: "error",
+      action: review,
+      hold: true,
+    });
+    expect(actor.getSnapshot().context.toast).toBeNull();
     actor.send({ type: "toast.show", message: "Layer failed.", tone: "error" });
-    expect(actor.getSnapshot().context.toast?.message).toBe("Layer failed.");
-    clock.increment(TOAST_DURATION_MS + 100);
-    expect(actor.getSnapshot().context.toast).toMatchObject({ message: "Check it.", action });
+    actor.send({ type: "toast.show", message: "Storage is full.", tone: "error", sticky: true });
+    const download = { label: "Download PNG", run: vi.fn<() => boolean>(() => true) };
+    actor.send({ type: "toast.show", message: "Couldn't copy.", tone: "error", action: download });
     clock.increment(TOAST_DURATION_MS * 3);
-    expect(actor.getSnapshot().context.toast?.message).toBe("Check it.");
+    const { toast, heldToast } = actor.getSnapshot().context;
+    expect(toast).toMatchObject({ message: "Couldn't copy.", action: download });
+    expect(heldToast).toMatchObject({ message: "Check it.", action: review });
     actor.stop();
   });
 
-  it("lets a held toast go once it is dismissed", () => {
-    const { actor, clock } = start();
+  it("lets a held toast go once it is dismissed, and only then", () => {
+    const { actor } = start();
     actor.send({ type: "toast.show", message: "Check it.", tone: "error", hold: true });
     actor.send({ type: "toast.show", message: "Storage is full.", tone: "error", sticky: true });
     actor.send({ type: "toast.dismiss", id: actor.getSnapshot().context.toast?.id ?? -1 });
-    const held = actor.getSnapshot().context.toast;
+    const held = actor.getSnapshot().context.heldToast;
     expect(held?.message).toBe("Check it.");
+    actor.send({ type: "toast.show", message: "Saved.", tone: "info", sticky: true });
     actor.send({ type: "toast.dismiss", id: held?.id ?? -1 });
-    expect(actor.getSnapshot().context.toast).toBeNull();
-    actor.send({ type: "toast.show", message: "Saved.", tone: "success" });
-    clock.increment(TOAST_DURATION_MS + 100);
-    expect(actor.getSnapshot().context.toast).toBeNull();
+    expect(actor.getSnapshot().context.heldToast).toBeNull();
+    expect(actor.getSnapshot().context.toast?.message).toBe("Saved.");
     actor.stop();
   });
 
   it("drops a held toast with the file it is about", async () => {
-    const { actor, clock } = start();
+    const { actor } = start();
     actor.send({ type: "file.open", id: "a", file: png });
     await waitFor(actor, (s) => s.matches("editing"));
     actor.send({ type: "toast.show", message: "Check it.", tone: "error", hold: true });
-    actor.send({ type: "toast.show", message: "Layer failed.", tone: "error" });
+    actor.send({ type: "toast.show", message: "Saved.", tone: "info", sticky: true });
     actor.send({ type: "session.close" });
-    clock.increment(TOAST_DURATION_MS + 100);
-    expect(actor.getSnapshot().context.toast).toBeNull();
+    expect(actor.getSnapshot().context.heldToast).toBeNull();
+    expect(actor.getSnapshot().context.toast?.message).toBe("Saved.");
     actor.stop();
   });
 
