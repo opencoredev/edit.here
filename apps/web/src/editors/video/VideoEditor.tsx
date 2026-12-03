@@ -19,7 +19,6 @@ import {
   formatTimecode,
   correctFrameSeek,
   frameAt,
-  frameBefore,
   frameEnd,
   frameStart,
   FULL_RECT,
@@ -52,7 +51,6 @@ import {
   setSegmentVolume,
   setVideoOutPoint,
   SHUTTLE_PAUSED,
-  snapToCut,
   sourceToOutputTime,
   splitVideoAtTime,
   startFrameSeek,
@@ -638,14 +636,12 @@ function VideoWorkspace({
         setShuttle(SHUTTLE_PAUSED);
         seek(stepFrameTime({ frames, time: playhead.get(), direction }));
       },
-      split: () => {
-        // Frames that share a timestamp stay in one clip, so the split goes before the first of
-        // them and the preview shows it.
-        const shown = frameAt(frames, playhead.get());
-        const time = snapToCut({ frames, time: frameStart(frames, shown), toward: -1 });
-        if (frameAt(frames, time) !== shown) seek(time);
-        editAt(splitVideoAtTime, time, "Move playhead inside a clip to split");
-      },
+      split: () =>
+        editAt(
+          splitVideoAtTime,
+          frameStart(frames, frameAt(frames, playhead.get())),
+          "Move playhead inside a clip to split",
+        ),
       cut: () => {
         const target = findSegmentAt(docRef.current.segments, playhead.get());
         if (target === undefined) return;
@@ -654,11 +650,7 @@ function VideoWorkspace({
       toggleSegment: (id: string) =>
         setSegments(toggleDeleteVideoSegment(docRef.current.segments, id)),
       inPoint: () => {
-        // Frames that share a timestamp are kept or cut together, so the in point takes the
-        // first of them and the preview shows it.
-        const shown = frameAt(frames, playhead.get());
-        const time = snapToCut({ frames, time: frameStart(frames, shown), toward: -1 });
-        if (frameAt(frames, time) !== shown) seek(time);
+        const time = frameStart(frames, frameAt(frames, playhead.get()));
         editAt(
           setVideoInPoint,
           time,
@@ -668,15 +660,8 @@ function VideoWorkspace({
         );
       },
       outPoint: () => {
-        // The out point keeps the frame under the playhead, and any frame sharing its timestamp,
-        // which the preview then shows.
-        const shown = frameAt(frames, playhead.get());
-        const time = Math.min(
-          duration,
-          snapToCut({ frames, time: frameEnd(frames, shown), toward: 1 }),
-        );
-        const last = frameBefore(frames, time);
-        if (last !== shown) seek(frameStart(frames, last));
+        // The out point keeps the frame under the playhead.
+        const time = Math.min(duration, frameEnd(frames, frameAt(frames, playhead.get())));
         editAt(
           setVideoOutPoint,
           time,
@@ -814,6 +799,7 @@ function VideoWorkspace({
         width: probe.width,
         height: probe.height,
         frameRate: probe.frameRate,
+        frames,
         keyHints: !narrow && !isTouchPrimary(),
         onProgress: setExportProgress,
       });

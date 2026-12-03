@@ -9,9 +9,8 @@ import { clamp } from "../operations";
  * A video's frames in presentation order. `starts` is when each one starts showing, strictly
  * ascending; `end` is when the last one stops. `timestamps` is each frame's own timestamp in
  * the file, the time a browser reports for it; frames that share one show one after another.
- * `cuts` is every time an edit can cut at, ascending: each distinct timestamp, the end, and 0
- * when the first frame starts later. An export keeps or drops frames by timestamp, so frames that
- * share one can't be cut apart.
+ * `cuts` is every time an edit can cut at, ascending: each frame's start, the end, and 0 when
+ * the first frame starts later.
  */
 export type FrameTimes = {
   readonly starts: readonly [number, ...number[]];
@@ -52,7 +51,6 @@ export function frameTimesFromTimestamps(args: {
   const [first] = sorted;
   if (first === undefined) return null;
   const starts: [number, ...number[]] = [first];
-  const cuts: [number, ...number[]] = first > 0 ? [0, first] : [first];
   let runStart = 0;
   for (let i = 1; i <= sorted.length; i++) {
     const t = sorted[i];
@@ -62,9 +60,9 @@ export function frameTimesFromTimestamps(args: {
     const count = i - runStart;
     for (let k = runStart === 0 ? 1 : 0; k < count; k++)
       starts.push(begin + ((next - begin) * k) / count);
-    cuts.push(next);
     runStart = i;
   }
+  const cuts: [number, ...number[]] = first > 0 ? [0, ...starts, args.end] : [...starts, args.end];
   return { starts, timestamps: sorted, cuts, end: args.end };
 }
 
@@ -164,6 +162,57 @@ export function frameBefore(frames: FrameTimes, time: number): number {
 /** Close enough to call two reported frame times the same (browsers round them to microseconds). */
 const SAME_FRAME = 1e-4;
 
+/** How many frames from `index` on carry the timestamp of frame `index`. */
+function sharedRun(frames: FrameTimes, index: number): number {
+  const timestamp = frames.timestamps[index];
+  if (timestamp === undefined) return 0;
+  let end = index + 1;
+  while (Math.abs((frames.timestamps[end] ?? Infinity) - timestamp) <= SAME_FRAME) end++;
+  return end - index;
+}
+
+/**
+ * The timestamp shared by several frames when `time` cuts between them (or through one of them),
+ * else null. Packets and decoded frames carry only that timestamp, so an export cutting there
+ * can't copy packets or trim by time; it has to tell the frames apart by their order.
+ */
+export function sharedTimestampAt(frames: FrameTimes, time: number): number | null {
+  const index = frameAt(frames, time);
+  const timestamp = frames.timestamps[index];
+  if (timestamp === undefined || time <= timestamp + EPSILON) return null;
+  const previous = frames.timestamps[index - 1];
+  const shared =
+    sharedRun(frames, index) > 1 ||
+    (previous !== undefined && Math.abs(previous - timestamp) <= SAME_FRAME);
+  return shared ? timestamp : null;
+}
+
+/**
+ * Tells decoded frames that share a timestamp apart. Call the returned function with each decoded
+ * frame's timestamp, in the order the decoder gives them; for the n-th frame of a shared timestamp
+ * it returns that frame's span on the editor's timeline (`starts`), and null for a frame whose
+ * timestamp is its own.
+ */
+export function sharedFrameSpans(
+  frames: FrameTimes,
+): (timestamp: number) => { readonly start: number; readonly end: number } | null {
+  const seen = new Map<number, number>();
+  return (timestamp) => {
+    const first = lastAtOrBefore(frames.timestamps, timestamp + SAME_FRAME - EPSILON);
+    if (first < 0) return null;
+    const at = frames.timestamps[first] ?? Infinity;
+    if (Math.abs(at - timestamp) > SAME_FRAME) return null;
+    let index = first;
+    while (Math.abs((frames.timestamps[index - 1] ?? Infinity) - at) <= SAME_FRAME) index--;
+    const count = sharedRun(frames, index);
+    if (count < 2) return null;
+    const nth = seen.get(index) ?? 0;
+    seen.set(index, nth + 1);
+    const frame = index + Math.min(nth, count - 1);
+    return { start: frameStart(frames, frame), end: frameEnd(frames, frame) };
+  };
+}
+
 /**
  * A seek aimed at showing frame `index`: the time to seek to, inside `low` to `high` where the
  * frame should show.
@@ -195,9 +244,11 @@ export function startFrameSeek(args: {
 /**
  * The next seek when the browser presented the frame with timestamp `presented` after `seek`.
  * Browsers don't all show the frame whose time span holds the seek time (Chrome can keep the
- * previous frame of a variable-rate H.264 file far past its end), so this halves the span toward
- * the wanted frame. Null when the wanted frame shows, the span is used up, or `presented` matches
- * no frame (the browser counts time differently, so there is nothing to steer by).
+ * previous frame of a variable-rate H.264 file until just before the wanted frame ends), so a
+ * previous frame first sends the seek to just inside the end of the span, and after that this
+ * halves the span toward the wanted frame. Null when the wanted frame shows, the span is used up,
+ * or `presented` matches no frame (the browser counts time differently, so there is nothing to
+ * steer by).
  */
 export function correctFrameSeek(args: {
   readonly frames: FrameTimes;
@@ -214,5 +265,8 @@ export function correctFrameSeek(args: {
   const next =
     presented < wanted ? { low: seek.time, high: seek.high } : { low: seek.low, high: seek.time };
   if (next.high - next.low < SAME_FRAME) return null;
-  return { index: seek.index, time: (next.low + next.high) / 2, ...next };
+  const nearEnd = next.high - 2 * SAME_FRAME;
+  const time =
+    presented < wanted && nearEnd - seek.time > SAME_FRAME ? nearEnd : (next.low + next.high) / 2;
+  return { index: seek.index, time, ...next };
 }

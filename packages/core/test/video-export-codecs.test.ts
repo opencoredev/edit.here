@@ -67,6 +67,23 @@ describe("chooseAudioExport", () => {
     ).toEqual({ kind: "copy" });
   });
 
+  it("encodes the audio of a single range when the export reads from before it", () => {
+    const args = {
+      keyHints: true,
+      format: "mp4",
+      source: aac,
+      encodable: both,
+      ranges: [{ speed: 1, volume: 1, muted: false }],
+      fadeIn: 0,
+      fadeOut: 0,
+    } as const;
+    expect(chooseAudioExport({ ...args, readsEarly: false })).toEqual({ kind: "copy" });
+    expect(chooseAudioExport({ ...args, readsEarly: true })).toEqual({
+      kind: "encode",
+      codec: "aac",
+    });
+  });
+
   it("encodes AAC for MP4 when the source can't be copied", () => {
     expect(
       choose({

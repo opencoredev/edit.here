@@ -118,14 +118,21 @@ export type AudioRanges = {
   readonly ranges: readonly AudioRange[];
   readonly fadeIn: number;
   readonly fadeOut: number;
+  /**
+   * The export reads from before the first range (it starts between frames that share a
+   * timestamp), so the audio before that range has to be cut off.
+   */
+  readonly readsEarly?: boolean | undefined;
 };
 
 /**
  * Whether the audio samples must be decoded and rewritten instead of copied: several ranges
- * (cut points or per-clip settings), any audible range with a volume or speed change, or a fade.
+ * (cut points or per-clip settings), any audible range with a volume or speed change, a fade, or
+ * an export that reads from before the first range.
  */
 export function audioNeedsProcessing(audio: AudioRanges): boolean {
   if (audio.ranges.length > 1 || audio.fadeIn > 0 || audio.fadeOut > 0) return true;
+  if (audio.readsEarly === true) return true;
   return audio.ranges.some((r) => !r.muted && (r.volume !== 1 || r.speed !== 1));
 }
 

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { createInitialVideoState, planVideoExport } from "@edit-here/core";
+import { createInitialVideoState, planVideoExport, uniformFrameTimes } from "@edit-here/core";
 import { ALL_FORMATS, BlobSource, Input } from "mediabunny";
 import { describe, expect, it } from "vitest";
 import { CANARY, findLeaks } from "../bench/canaries.mjs";
@@ -71,6 +71,7 @@ describe("video export metadata", () => {
         width: frame.width,
         height: frame.height,
         frameRate,
+        frames: uniformFrameTimes({ fps: frameRate, duration }),
         keyHints: false,
         onProgress: () => undefined,
       });
