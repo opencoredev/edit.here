@@ -38,7 +38,7 @@ import {
   nextKeptTime,
   nextShuttle,
   orientedFrameSize,
-  parseVideoDocumentState,
+  restoreVideoDocumentState,
   planVideoExport,
   previousKeptTime,
   redoHistory,
@@ -136,6 +136,7 @@ import {
 import { usePersist } from "../../lib/use-persist";
 import { useObjectUrl } from "../../lib/use-object-url";
 import { useIsNarrow } from "../../lib/use-is-narrow";
+import { restoreNotice, useRestoreNotice } from "../restore-notice";
 import type { EditorCommonProps, EditorToolbarActions, ExportedFile } from "../types";
 import { InlineSlider, Segmented } from "../image/controls";
 import { CropOverlay } from "./CropOverlay";
@@ -310,16 +311,17 @@ function VideoWorkspace({
   const stageRef = useRef<HTMLDivElement>(null);
   const [platform] = useState<Platform>(detectPlatform);
   const [playhead] = useState(() => createPlayheadStore(0));
-  const [history, setHistory] = useState<VideoHistory>(() =>
-    createHistory(
-      (initialState === undefined
-        ? null
-        : parseVideoDocumentState(initialState, probe.duration)) ?? {
-        ...createInitialVideoState(probe.duration),
-        exportFormat: probe.defaultExportFormat,
-      },
-    ),
-  );
+  const [restore] = useState(() => {
+    const fresh: VideoDocumentState = {
+      ...createInitialVideoState(probe.duration),
+      exportFormat: probe.defaultExportFormat,
+    };
+    if (initialState === undefined) return { state: fresh, notice: null };
+    const restored = restoreVideoDocumentState(initialState, fresh);
+    return { state: restored?.state ?? fresh, notice: restoreNotice(restored) };
+  });
+  const [history, setHistory] = useState<VideoHistory>(() => createHistory(restore.state));
+  useRestoreNotice(restore.notice, onStatus);
   usePersist(
     history.present,
     onPersistState === undefined ? undefined : (state) => onPersistState({ state }),

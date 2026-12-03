@@ -104,6 +104,25 @@ export type RecentWorkspace = Pick<
   "id" | "meta" | "fileName" | "thumbnail" | "updatedAt"
 >;
 
+/**
+ * Why a saved project can't be reopened: its header is damaged, its file's bytes are gone, or it
+ * holds a kind of file this build no longer opens (PDF projects of earlier builds).
+ */
+export type UnreadableReason = "damaged" | "file-missing" | "unsupported";
+
+type Unreadable = {
+  readonly kind: "unreadable";
+  /** The file's name, when the stored record still has one. */
+  readonly name: string | null;
+  readonly reason: UnreadableReason;
+};
+
+/** What a reload finds for the project this tab had open. */
+export type ActiveWorkspace =
+  | { readonly kind: "none" }
+  | { readonly kind: "restored"; readonly workspace: RestoredWorkspace }
+  | Unreadable;
+
 /*
  * Stored records are untrusted: an older build, another tab or a cut-short write may have left
  * anything. Each decoder returns a fresh copy holding only the fields it knows, in this order,
@@ -476,20 +495,38 @@ async function readStoredEntries(
   return entries;
 }
 
-type ReadProjectResult = {
-  readonly restored: RestoredWorkspace;
-  readonly epoch: number;
-  readonly writeId: string | undefined;
-};
+type ReadProjectResult =
+  | { readonly kind: "absent" }
+  | Unreadable
+  | {
+      readonly kind: "read";
+      readonly restored: RestoredWorkspace;
+      readonly epoch: number;
+      readonly writeId: string | undefined;
+    };
+
+/** Why a stored header that is there did not decode, and the name it still gives. */
+function unreadableHeader(raw: unknown): Unreadable {
+  const meta = isFields(raw) && isFields(raw.meta) ? raw.meta : null;
+  const name = isFields(raw) && isString(raw.fileName) ? raw.fileName : meta?.name;
+  const kind = meta?.kind;
+  return {
+    kind: "unreadable",
+    name: isString(name) ? name : null,
+    reason: isString(kind) && kind !== "image" && kind !== "video" ? "unsupported" : "damaged",
+  };
+}
 
 async function readProjectInTx(
   tx: IDBTransaction,
   id: string,
   writable: boolean,
-): Promise<ReadProjectResult | null> {
+): Promise<ReadProjectResult> {
   const projects = tx.objectStore(PROJECTS);
-  const header = decodeHeader(await requestValue(projects.get(id)));
-  if (header === null) return null;
+  const raw = await requestValue(projects.get(id));
+  if (raw === undefined) return { kind: "absent" };
+  const header = decodeHeader(raw);
+  if (header === null) return unreadableHeader(raw);
   const pointers = tx.objectStore(POINTERS);
   const epoch = await readCounter(pointers, CLEAR_EPOCH);
   const blobs = tx.objectStore(BLOBS);
@@ -499,7 +536,7 @@ async function readProjectInTx(
       const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
       deleteInTransaction(tx, id, pointer);
     }
-    return null;
+    return { kind: "unreadable", name: header.fileName, reason: "file-missing" };
   }
   let writeId = header.writeId;
   if (writable && writeId === undefined) {
@@ -523,16 +560,22 @@ async function readProjectInTx(
     extraFiles.push({ ...extra, blob });
   }
   return {
+    kind: "read",
     restored: { id, meta, file, fileName, fileType, state, extraFiles, updatedAt, thumbnail },
     epoch,
     writeId,
   };
 }
 
-async function readProject(db: IDBDatabase, id: string): Promise<RestoredWorkspace | null> {
+type ProjectRead =
+  | { readonly kind: "absent" }
+  | Unreadable
+  | { readonly kind: "restored"; readonly workspace: RestoredWorkspace };
+
+async function readProject(db: IDBDatabase, id: string): Promise<ProjectRead> {
   // Use one atomic readwrite transaction so pre-writeId stamping (or cleanup of a header missing
   // its blob) never opens a gap between reading and writing. Already-stamped records do no writes.
-  let result: ReadProjectResult | null;
+  let result: ReadProjectResult;
   try {
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
     const done = transactionDone(tx);
@@ -543,11 +586,11 @@ async function readProject(db: IDBDatabase, id: string): Promise<RestoredWorkspa
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readonly");
     result = await readProjectInTx(tx, id, false);
   }
-  if (result === null) return null;
+  if (result.kind !== "read") return result;
   seen.set(id, result.epoch);
   if (result.writeId !== undefined) revisions.set(id, result.writeId);
   else revisions.delete(id);
-  return result.restored;
+  return { kind: "restored", workspace: result.restored };
 }
 
 /** Saved projects, newest first. */
@@ -567,31 +610,41 @@ export function listRecentWorkspaces(): Promise<readonly RecentWorkspace[]> {
 
 /** Saved project `id`, or null when it is gone or can't be read. */
 export function loadWorkspaceById(id: string): Promise<RestoredWorkspace | null> {
-  return enqueueOnDb((db) => readProject(db, id), null);
+  return enqueueOnDb(async (db) => {
+    const read = await readProject(db, id);
+    return read.kind === "restored" ? read.workspace : null;
+  }, null);
 }
 
+const NO_ACTIVE: ActiveWorkspace = { kind: "none" };
+
 /**
- * The project this tab (or, in a new tab, the last tab to edit) had open, or null when it went
- * Home or the project can't be read.
+ * The project this tab (or, in a new tab, the last tab to edit) had open; `none` when it went
+ * Home or the project was deleted, `unreadable` when it is there but can't be reopened.
  */
-export function loadActiveWorkspace(): Promise<RestoredWorkspace | null> {
-  return enqueueOnDb(async (db) => {
+export function openActiveWorkspace(): Promise<ActiveWorkspace> {
+  return enqueueOnDb(async (db): Promise<ActiveWorkspace> => {
     let id = readTabPointer();
     if (id === undefined) {
       const tx = db.transaction(POINTERS, "readonly");
       const shared = await requestValue(tx.objectStore(POINTERS).get(ACTIVE_POINTER));
       id = typeof shared === "string" ? shared : null;
     }
-    if (id === null) return null;
-    const restored = await readProject(db, id);
+    if (id === null) return NO_ACTIVE;
+    const read = await readProject(db, id);
+    if (read.kind === "absent") return NO_ACTIVE;
     // Pin what this tab reopened, so its reload keeps it while another tab opens something else.
     // A choice the tab made meanwhile (Home, another file) wins.
     const pinned = readTabPointer();
-    if (restored !== null && (pinned === undefined || pinned === restored.id)) {
-      writeTabPointer(restored.id);
-    }
-    return restored;
-  }, null);
+    if (read.kind === "restored" && (pinned === undefined || pinned === id)) writeTabPointer(id);
+    return read;
+  }, NO_ACTIVE);
+}
+
+/** The project `openActiveWorkspace` reopens, or null when there is none it can read. */
+export async function loadActiveWorkspace(): Promise<RestoredWorkspace | null> {
+  const active = await openActiveWorkspace();
+  return active.kind === "restored" ? active.workspace : null;
 }
 
 // ---------------------------------------------------------------------------

@@ -857,3 +857,84 @@ describe("running out of quota", () => {
     expect(await rawProjectCount()).toBe(1);
   });
 });
+
+/** Deletes a raw value under a key in `blobs`, as a lost write or a cleared site would. */
+function deleteRawBlob(key: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("edit-here-db", 2);
+    open.addEventListener("error", () => reject(open.error));
+    open.addEventListener("success", () => {
+      const db = open.result;
+      const tx = db.transaction("blobs", "readwrite");
+      tx.objectStore("blobs").delete(key);
+      tx.addEventListener("complete", () => {
+        db.close();
+        resolve();
+      });
+      tx.addEventListener("error", () => {
+        db.close();
+        reject(tx.error);
+      });
+    });
+  });
+}
+
+describe("a reload whose project can't be reopened", () => {
+  it("says the header is damaged, with the file's name", async () => {
+    const seed = await openTab();
+    await inTab(seed, (s) =>
+      s.saveWorkspace(record({ id: "p", kind: "video" }), { activate: true }),
+    );
+    await patchLegacyHeader("p", (h) => {
+      h["meta"] = { name: "p.mp4" };
+    });
+    const tab = await openTab();
+    expect(await inTab(tab, (s) => s.openActiveWorkspace())).toEqual({
+      kind: "unreadable",
+      name: "p.mp4",
+      reason: "damaged",
+    });
+    expect(await inTab(tab, (s) => s.loadActiveWorkspace())).toBeNull();
+  });
+
+  it("says the file is missing when its bytes are gone", async () => {
+    const seed = await openTab();
+    await inTab(seed, (s) => s.saveWorkspace(record({ id: "p" }), { activate: true }));
+    await deleteRawBlob("p:file");
+    const tab = await openTab();
+    expect(await inTab(tab, (s) => s.openActiveWorkspace())).toEqual({
+      kind: "unreadable",
+      name: "p.png",
+      reason: "file-missing",
+    });
+  });
+
+  it("says a PDF project is a kind this build no longer opens", async () => {
+    const seed = await openTab();
+    await inTab(seed, (s) => s.saveWorkspace(record({ id: "old" }), { activate: true }));
+    await markLegacyPdf("old", 16);
+    const tab = await openTab();
+    expect(await inTab(tab, (s) => s.openActiveWorkspace())).toEqual({
+      kind: "unreadable",
+      name: "old.pdf",
+      reason: "unsupported",
+    });
+  });
+
+  it("says nothing about a project that was deleted or a tab that went Home", async () => {
+    const seed = await openTab();
+    await inTab(seed, (s) => s.saveWorkspace(record({ id: "p" }), { activate: true }));
+    await inTab(seed, (s) => s.deleteWorkspaceById("p"));
+    expect(await inTab(await openTab(), (s) => s.openActiveWorkspace())).toEqual({ kind: "none" });
+    await inTab(seed, (s) => s.saveWorkspace(record({ id: "q" }), { activate: true }));
+    await inTab(seed, (s) => s.clearActivePointer());
+    expect(await inTab(await openTab(), (s) => s.openActiveWorkspace())).toEqual({ kind: "none" });
+  });
+
+  it("reopens a readable project as before", async () => {
+    const seed = await openTab();
+    await inTab(seed, (s) => s.saveWorkspace(record({ id: "p" }), { activate: true }));
+    const active = await inTab(await openTab(), (s) => s.openActiveWorkspace());
+    expect(active.kind === "restored" ? active.workspace.id : active.kind).toBe("p");
+  });
+});

@@ -7,7 +7,7 @@ import {
   CLIPBOARD_REFUSED,
   commitImageState,
   createHistory,
-  createImageHistory,
+  createImageDocument,
   croppedPixelSize,
   detectMediaKindSync,
   duplicateImageAnnotation,
@@ -26,7 +26,7 @@ import {
   nudgeCrop,
   nudgeLayerCrop,
   orientedSize,
-  parseImageDocumentState,
+  restoreImageDocumentState,
   placeImageLayer,
   redoImageState,
   removeImageAnnotation,
@@ -73,6 +73,7 @@ import { randomId } from "../../lib/new-id";
 import { capturedPngAction } from "../../lib/png-fallback";
 import { detectPlatform, isEditableTarget } from "../../lib/platform";
 import { usePersist } from "../../lib/use-persist";
+import { restoreNotice, useRestoreNotice } from "../restore-notice";
 import type { EditorCommonProps, ExportedFile } from "../types";
 import { aspectFits, TURNED_ASPECT, type AspectPreset } from "./aspect";
 import { CropStage } from "./CropStage";
@@ -267,13 +268,18 @@ function ImageWorkspace({
   onPersistState,
 }: EditorCommonProps & { image: DecodedImage }) {
   const [platform] = useState(detectPlatform);
-  const [history, setHistory] = useState<ImageHistory>(() => {
-    const restored =
-      initialState === undefined
-        ? null
-        : parseImageDocumentState(initialState, new Set(initialExtraFiles?.keys() ?? []));
-    return restored === null ? createImageHistory(image.size) : createHistory(restored);
+  const [restore] = useState(() => {
+    const fresh = createImageDocument(image.size);
+    if (initialState === undefined) return { state: fresh, notice: null };
+    const restored = restoreImageDocumentState(
+      initialState,
+      new Set(initialExtraFiles?.keys() ?? []),
+      fresh,
+    );
+    return { state: restored?.state ?? fresh, notice: restoreNotice(restored) };
   });
+  const [history, setHistory] = useState<ImageHistory>(() => createHistory(restore.state));
+  useRestoreNotice(restore.notice, onStatus);
   const [draft, setDraft] = useState<ImageDocumentState | null>(null);
   // Gestures on the canvas draft outside React state; the editor and its controls follow only
   // the changes the controls show.

@@ -59,17 +59,35 @@ import {
   clearAllWorkspaces,
   deleteWorkspaceById,
   listRecentWorkspaces,
-  loadActiveWorkspace,
   loadWorkspaceById,
+  openActiveWorkspace,
   saveWorkspace,
   saveWorkspaceThumbnail,
   setActivePointer,
   type RecentWorkspace,
   type RestoredWorkspace,
+  type UnreadableReason,
   type UnsavedReason,
 } from "./lib/workspace-store";
 
 const COLOR_MODE_KEY = "edit-here:color-mode";
+
+/** Said on Home when the project a reload should reopen can't be. */
+function unreadableMessage(name: string | null, reason: UnreadableReason): string {
+  const project = name === null ? "Your last project" : `"${name}"`;
+  switch (reason) {
+    case "damaged":
+      return `${project} couldn't be reopened because its saved data is damaged.`;
+    case "file-missing":
+      return `${project} couldn't be reopened because its file is missing from this browser's storage.`;
+    case "unsupported":
+      return `${project} couldn't be reopened because edit.here no longer opens this kind of file.`;
+    default: {
+      const _exhaustive: never = reason;
+      return _exhaustive;
+    }
+  }
+}
 
 const UNSAVED_MESSAGES: Readonly<Record<UnsavedReason, { message: string; tone: ToastTone }>> = {
   full: {
@@ -408,19 +426,28 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
-    void loadActiveWorkspace().then((record) => {
+    void openActiveWorkspace().then((active) => {
       if (cancelled) return;
-      if (record === null) {
-        setBoot("ready");
+      if (active.kind === "restored") {
+        setBoot("restoring");
+        reopen(active.workspace, "restore");
         return;
       }
-      setBoot("restoring");
-      reopen(record, "restore");
+      setBoot("ready");
+      if (active.kind === "unreadable") {
+        void clearActivePointer();
+        send({
+          type: "toast.show",
+          message: unreadableMessage(active.name, active.reason),
+          tone: "error",
+          sticky: true,
+        });
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [reopen]);
+  }, [reopen, send]);
 
   const openRecent = useCallback(
     async (id: string) => {
