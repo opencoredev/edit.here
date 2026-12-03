@@ -597,7 +597,7 @@ function RedactOptions(props: ImageDockProps) {
   const { state, onRedactionStyle, onIntensity, onDeleteSelected, platform } = props;
   const selected = state.redactions.find((r) => r.id === state.selectedRedactionId) ?? null;
   return (
-    <TrayRow>
+    <TrayRow className="max-sm:flex-wrap">
       <TrayGroup label={selected === null ? "Style" : "Box"} className="shrink-0">
         <Segmented
           label="Redaction style"
@@ -633,7 +633,7 @@ function RedactOptions(props: ImageDockProps) {
           max={100}
           unit="%"
           labelClassName="max-sm:sr-only"
-          className="w-64 max-sm:w-auto max-sm:flex-1"
+          className="w-64 max-sm:order-last max-sm:w-full max-sm:basis-full"
           onChange={(v) => onIntensity(v / 100, "live")}
           onCommit={(v) => onIntensity(v / 100, "commit")}
         />

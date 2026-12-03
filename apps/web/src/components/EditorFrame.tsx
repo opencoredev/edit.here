@@ -301,9 +301,14 @@ export function TrayGroup({
 }
 
 /** Lays out tray groups in a single horizontal line; scrolls sideways when narrower than the tray. */
-export function TrayRow({ children }: { children: ReactNode }) {
+export function TrayRow({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className="flex min-w-0 items-center gap-x-3 gap-y-3 max-sm:gap-x-2 sm:w-max sm:flex-nowrap">
+    <div
+      className={[
+        "flex min-w-0 items-center gap-x-3 gap-y-3 max-sm:gap-x-2 sm:w-max sm:flex-nowrap",
+        className ?? "",
+      ].join(" ")}
+    >
       {children}
     </div>
   );
