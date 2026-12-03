@@ -3,6 +3,7 @@
  * page otherwise. Both run the same `exportImageBlob`, so the file is the same either way; the
  * worker only keeps the page responsive and skips the main thread's idle-time encoding.
  */
+import { untilAborted } from "../../lib/abortable";
 import type { ExportRequest, ExportResponse } from "./export-protocol";
 import { exportImageBlob } from "./render";
 import { textFontReady } from "./text-fonts";
@@ -51,6 +52,8 @@ function startWorker(): Worker | null {
     });
     // The script did not load or threw on start: hand everything to the page.
     const fail = () => {
+      // A stopped worker's error can still arrive; it says nothing about the one running now.
+      if (state.kind !== "running" || state.worker !== worker) return;
       worker.terminate();
       state = { kind: "broken" };
       for (const [id, resolve] of pending) resolve({ id, kind: "unsupported" });
@@ -66,23 +69,46 @@ function startWorker(): Worker | null {
   }
 }
 
+/**
+ * Stops a worker mid-export, so a cancelled render stops using the CPU; the next export starts a
+ * fresh one. Whatever else it was rendering is done on the page instead.
+ */
+function stopWorker(worker: Worker): void {
+  if (state.kind !== "running" || state.worker !== worker) return;
+  worker.terminate();
+  state = { kind: "idle" };
+  for (const [id, resolve] of pending) resolve({ id, kind: "unsupported" });
+  pending.clear();
+}
+
 /** Starts the worker ahead of the first export, so that one doesn't wait for it to load. */
 export function warmExportWorker(): void {
   startWorker();
 }
 
-async function exportInWorker(worker: Worker, args: ExportArgs): Promise<ExportResponse> {
+async function exportInWorker(
+  worker: Worker,
+  args: ExportArgs,
+  signal: AbortSignal,
+): Promise<ExportResponse> {
   const id = nextId;
   nextId += 1;
   // Copies, so the editor keeps its own bitmaps; transferring hands these to the worker.
-  const [source, layers] = await Promise.all([
-    createImageBitmap(args.source),
-    Promise.all(
-      [...args.layers].map(
-        async ([assetId, bitmap]) => [assetId, await createImageBitmap(bitmap)] as const,
+  const [source, layers] = await untilAborted(
+    Promise.all([
+      createImageBitmap(args.source),
+      Promise.all(
+        [...args.layers].map(
+          async ([assetId, bitmap]) => [assetId, await createImageBitmap(bitmap)] as const,
+        ),
       ),
-    ),
-  ]);
+    ]),
+    signal,
+    ([lateSource, lateLayers]) => {
+      lateSource.close();
+      for (const [, bitmap] of lateLayers) bitmap.close();
+    },
+  );
   // The worker may have failed while the copies were made; then nothing would ever answer.
   if (state.kind !== "running" || state.worker !== worker) {
     source.close();
@@ -99,26 +125,38 @@ async function exportInWorker(worker: Worker, args: ExportArgs): Promise<ExportR
   };
   const response = new Promise<ExportResponse>((resolve) => pending.set(id, resolve));
   worker.postMessage(request, [source, ...layers.map(([, bitmap]) => bitmap)]);
-  return response;
+  const stop = () => stopWorker(worker);
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await untilAborted(response, signal);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
 }
 
 /**
  * Renders the result at full resolution and encodes it, like `exportImageBlob`, preferring the
  * worker. Anything the worker can't do (no worker canvas, no worker fonts, a failure) is done on
- * the page instead, so this fails only where the page's own export fails.
+ * the page instead, so this fails only where the page's own export fails. Once `signal` aborts it
+ * rejects with its reason at once, stops the worker, and drops what the page still encodes.
  */
-export async function exportImage(args: ExportArgs): Promise<Blob> {
+export async function exportImage(
+  args: ExportArgs,
+  signal: AbortSignal = new AbortController().signal,
+): Promise<Blob> {
+  signal.throwIfAborted();
   const worker = startWorker();
   if (worker !== null) {
     try {
-      const response = await exportInWorker(worker, args);
+      const response = await exportInWorker(worker, args, signal);
       if (response.kind === "done") return response.blob;
-    } catch {
+    } catch (cause) {
+      if (signal.aborted) throw cause;
       // Copying the bitmaps failed; the page tries with its own.
     }
   }
   if (args.state.annotations.some((annotation) => annotation.kind === "text")) {
-    await textFontReady();
+    await untilAborted(textFontReady(), signal);
   }
-  return exportImageBlob(args);
+  return untilAborted(exportImageBlob(args), signal);
 }

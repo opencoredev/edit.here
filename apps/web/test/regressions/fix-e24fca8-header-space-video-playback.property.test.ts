@@ -54,6 +54,8 @@ async function header(meta: LoadedMediaMeta | null): Promise<ReactElement> {
     meta,
     actions: {},
     exporting: false,
+    exportKind: null,
+    onCancel: noop,
     copied: false,
     colorMode: "dark",
     platform: "other",

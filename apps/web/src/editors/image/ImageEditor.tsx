@@ -68,6 +68,7 @@ import {
   encodableImageFormats,
   imageExportOutput,
 } from "../../lib/image-encoders";
+import { handOffUnlessAborted } from "../../lib/abortable";
 import { randomId } from "../../lib/new-id";
 import { capturedPngAction } from "../../lib/png-fallback";
 import { detectPlatform, isEditableTarget } from "../../lib/platform";
@@ -586,19 +587,16 @@ function ImageWorkspace({
   });
 
   const exportFile = useCallback(
-    async (requested?: string): Promise<ExportedFile> => {
+    async (requested: string | undefined, signal: AbortSignal): Promise<ExportedFile> => {
       const state = presentRef.current;
       // A format picked from the menu exports now, before the state's own format catches up.
       const format = encodableImageFormat(
         IMAGE_EXPORT_FORMATS.find((f) => f.format === requested)?.format ?? state.exportFormat,
       );
-      const blob = await exportImage({
-        source: image.full,
-        sourceSize: image.size,
-        state,
-        layers: fullLayers,
-        format,
-      });
+      const blob = await exportImage(
+        { source: image.full, sourceSize: image.size, state, layers: fullLayers, format },
+        signal,
+      );
       // Named for the bytes it holds, in case an encoder still handed back another format.
       const output = imageExportOutput({ sourceName: file.name, blob, requested: format });
       downloadBlob(blob, output.fileName);
@@ -608,37 +606,40 @@ function ImageWorkspace({
   );
 
   /** Copies the result as a PNG; settles when the clipboard took it (the header then says so). */
-  const copy = useCallback((): Promise<void> => {
-    const encode: Parameters<typeof exportImage>[0] = {
-      source: image.full,
-      sourceSize: image.size,
-      state: presentRef.current,
-      layers: fullLayers,
-      format: "image/png",
-    };
-    // Hand the clipboard a promise right away so Safari keeps the user gesture.
-    const png = exportImage(encode);
-    const fallback = capturedPngAction({
-      png,
-      encodeAgain: () => exportImage(encode),
-      save: (blob) =>
-        downloadBlob(
-          blob,
-          imageExportOutput({ sourceName: file.name, blob, requested: "image/png" }).fileName,
-        ),
-      onFailed: () => onStatus("The PNG couldn't be saved.", "error"),
-    });
-    if (typeof ClipboardItem === "undefined" || navigator.clipboard?.write === undefined) {
-      onStatus(CLIPBOARD_MISSING, "error", fallback);
-      return Promise.reject(new Error("Clipboard images are not supported."));
-    }
-    return navigator.clipboard
-      .write([new ClipboardItem({ "image/png": png })])
-      .catch((cause: unknown) => {
-        onStatus(CLIPBOARD_REFUSED, "error", fallback);
-        throw cause;
+  const copy = useCallback(
+    (signal: AbortSignal, handOff: () => void): Promise<void> => {
+      const encode: Parameters<typeof exportImage>[0] = {
+        source: image.full,
+        sourceSize: image.size,
+        state: presentRef.current,
+        layers: fullLayers,
+        format: "image/png",
+      };
+      // Hand the clipboard a promise right away so Safari keeps the user gesture.
+      const png = exportImage(encode, signal);
+      const fallback = capturedPngAction({
+        png,
+        encodeAgain: () => exportImage(encode),
+        save: (blob) =>
+          downloadBlob(
+            blob,
+            imageExportOutput({ sourceName: file.name, blob, requested: "image/png" }).fileName,
+          ),
+        onFailed: () => onStatus("The PNG couldn't be saved.", "error"),
       });
-  }, [image, fullLayers, onStatus, file.name]);
+      if (typeof ClipboardItem === "undefined" || navigator.clipboard?.write === undefined) {
+        onStatus(CLIPBOARD_MISSING, "error", fallback);
+        return Promise.reject(new Error("Clipboard images are not supported."));
+      }
+      return navigator.clipboard
+        .write([new ClipboardItem({ "image/png": handOffUnlessAborted(png, signal, handOff) })])
+        .catch((cause: unknown) => {
+          if (!signal.aborted) onStatus(CLIPBOARD_REFUSED, "error", fallback);
+          throw cause;
+        });
+    },
+    [image, fullLayers, onStatus, file.name],
+  );
 
   // A saved WebP choice opened in Safari, which can't encode WebP, exports and reads as PNG.
   const exportFormat = encodableImageFormat(present.exportFormat);

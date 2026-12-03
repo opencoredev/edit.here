@@ -153,13 +153,23 @@ type Restore = {
  */
 type Boot = "checking" | "restoring" | "ready";
 
+/** A running export or copy. */
+type Job = { readonly controller: AbortController; handedOff: boolean };
+
 export function App() {
   const [colorMode, setColorMode] = useState<ColorMode>(readStoredColorMode);
   const [platform] = useState(detectPlatform);
   const { snapshot, send } = useEditorActor();
-  const { session, pending: detectingFile, toast, keybindsOpen, error, failedId } =
-    snapshot.context;
+  const {
+    session,
+    pending: detectingFile,
+    toast,
+    keybindsOpen,
+    error,
+    failedId,
+  } = snapshot.context;
   const exporting = snapshot.matches("exporting");
+  const { exportKind } = snapshot.context;
   const detecting = snapshot.matches("detecting");
 
   const [files, setFiles] = useState<ReadonlyMap<string, File>>(() => new Map());
@@ -260,8 +270,35 @@ export function App() {
   /** How each pending open started, by session id; read once its editor has loaded the file. */
   const pendingOpens = useRef(new PendingOpens());
 
+  /** The running export or copy. Aborting it cancels the job; a later result is dropped. */
+  const jobRef = useRef<Job | null>(null);
+  /** The running copy's PNG reached the clipboard, which can't take it back. */
+  const [handedOff, setHandedOff] = useState(false);
+  const startJob = useCallback((): Job => {
+    const job = { controller: new AbortController(), handedOff: false };
+    jobRef.current = job;
+    setHandedOff(false);
+    return job;
+  }, []);
+  /** Ends the running job, if any, and goes back to editing without a word. */
+  const dropJob = useCallback(() => {
+    const job = jobRef.current;
+    if (job === null) return;
+    jobRef.current = null;
+    job.controller.abort(new DOMException("The export was cancelled.", "AbortError"));
+    send({ type: "export.cancel" });
+  }, [send]);
+  /** The person's cancel, refused once a copy was handed to the clipboard. */
+  const cancelJob = useCallback((): boolean => {
+    if (jobRef.current === null || jobRef.current.handedOff) return false;
+    dropJob();
+    return true;
+  }, [dropJob]);
+
   const openFile = useCallback(
     (file: File, id: string = randomId(), source: OpenSource = "file"): string => {
+      // A file opened over a running export replaces it; the machine takes no open while exporting.
+      dropJob();
       sampleTicket.current += 1;
       setLoadingSample(null);
       pendingOpens.current.begin({ id, source, openId: sessionIdRef.current });
@@ -277,7 +314,7 @@ export function App() {
       send({ type: "file.open", id, file });
       return id;
     },
-    [send],
+    [dropJob, send],
   );
 
   /** Opens the first file; the editor then adds the others it accepts (more pictures). */
@@ -308,7 +345,8 @@ export function App() {
             retried && navigator.onLine
               ? {
                   type: "toast.show",
-                  message: "The sample still couldn't load. Reload edit.here to get the latest version.",
+                  message:
+                    "The sample still couldn't load. Reload edit.here to get the latest version.",
                   tone: "error",
                   action: { label: "Reload", run: () => window.location.reload() },
                 }
@@ -597,15 +635,19 @@ export function App() {
           ? undefined
           : actions.exportFormats?.options.find((option) => option.id === format)?.label;
       const label = formatLabel === undefined ? actions.exportLabel : `Export ${formatLabel}`;
+      const job = startJob();
+      const { signal } = job.controller;
       send(label === undefined ? { type: "export.start" } : { type: "export.start", label });
       try {
-        const exported = await exportFile(format);
+        const exported = await exportFile(format, signal);
+        if (signal.aborted) return;
         send({ type: "export.done", message: exportDoneMessage(exported) });
         const writtenFormat = resolveExportFormat(exported.format, undefined);
         if (writtenFormat !== undefined) {
           trackEvent("export_completed", { kind, format: writtenFormat });
         }
       } catch (cause) {
+        if (signal.aborted) return;
         const message = errorMessage(cause, "Export failed.");
         const other =
           cause instanceof TryOtherFormatError
@@ -628,9 +670,11 @@ export function App() {
         if (reportedFormat !== undefined)
           trackEvent("export_failed", { kind, format: reportedFormat });
         reportError(cause, { source: "export" });
+      } finally {
+        if (jobRef.current === job) jobRef.current = null;
       }
     },
-    [actions, send, session, snapshot],
+    [actions, send, session, snapshot, startJob],
   );
   useLayoutEffect(() => {
     runExportRef.current = runExport;
@@ -640,10 +684,29 @@ export function App() {
   const runCopy = useCallback(
     (announce = false) => {
       const copy = actions.copy;
-      if (copy === undefined || actions.busy === true) return;
+      if (copy === undefined || actions.busy === true || !snapshot.matches("editing")) return;
       const kind = session?.kind;
-      settleCopy(copy(), {
+      const job = startJob();
+      send({ type: "export.start", kind: "copy", label: actions.copyLabel ?? "Copying…" });
+      /** False when the copy was cancelled, so its result is dropped. */
+      const end = (): boolean => {
+        if (jobRef.current !== job) return false;
+        jobRef.current = null;
+        send({ type: "export.end" });
+        return true;
+      };
+      const result = copy(job.controller.signal, () => {
+        if (jobRef.current !== job) return;
+        job.handedOff = true;
+        setHandedOff(true);
+      });
+      if (!(result instanceof Promise)) {
+        end();
+        return;
+      }
+      settleCopy(result, {
         onCopied: () => {
+          if (!end()) return;
           setCopied(true);
           if (announce) {
             send({ type: "toast.show", message: "Copied to the clipboard.", tone: "success" });
@@ -651,10 +714,12 @@ export function App() {
           if (kind !== undefined) trackEvent("image_copied", { kind });
         },
         // The editor reports its own copy errors.
-        onFailed: () => setCopied(false),
+        onFailed: () => {
+          if (end()) setCopied(false);
+        },
       });
     },
-    [actions, send, session?.kind],
+    [actions, send, session?.kind, snapshot, startJob],
   );
 
   useEffect(() => {
@@ -664,12 +729,28 @@ export function App() {
   }, [copied]);
 
   const closeFile = useCallback(() => {
+    dropJob();
     pendingAppend.current = null;
     setCopied(false);
     send({ type: "session.close" });
     // Home stays home after a reload; the project stays in the recent list.
     void clearActivePointer();
-  }, [send]);
+  }, [dropJob, send]);
+
+  // Escape cancels a running export or copy before the editor sees the key. An open dialog or
+  // menu closes first.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("[role=dialog], [role=alertdialog], [role=menu]")) return;
+      if (!cancelJob()) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [cancelJob]);
 
   // --- global keyboard, paste and drag ------------------------------------------------------
   // Listeners read the latest values through a ref so they subscribe once.
@@ -793,118 +874,120 @@ export function App() {
     // `m` keeps drag and layout code (which only the editors use) off Home.
     <LazyMotion features={domAnimation}>
       <FlagsRoot>
-      <GraphicalProvider document={theme} colorMode={colorMode}>
-        <Tooltip.Provider delay={350}>
-          <div className="app-root" data-state={String(snapshot.value)}>
-            <ShellHeader
-              meta={session}
-              actions={actions}
-              exporting={exporting}
-              copied={copied}
-              colorMode={colorMode}
-              platform={platform}
-              onToggleColorMode={toggleColorMode}
-              onOpenFile={chooseFile}
-              onShowKeybinds={() => send({ type: "keybinds.open" })}
-              onCloseFile={closeFile}
-              onCopy={() => runCopy()}
-              onCopyFromMenu={() => runCopy(true)}
-              onExport={(format) => void runExport(format)}
-              onOpenGitHub={dismissStar}
-            />
-
-            {starMounted ? (
-              <StarPromptHost
-                active={starEligible && boot === "ready"}
-                kind={session?.kind ?? null}
-                onShown={(placement) => trackEvent("star_prompt_shown", { placement })}
-                onStar={(placement) => answerStar("star_prompt_clicked", placement)}
-                onDismiss={(placement) => answerStar("star_prompt_dismissed", placement)}
+        <GraphicalProvider document={theme} colorMode={colorMode}>
+          <Tooltip.Provider delay={350}>
+            <div className="app-root" data-state={String(snapshot.value)}>
+              <ShellHeader
+                meta={session}
+                actions={actions}
+                exporting={exporting}
+                exportKind={exportKind}
+                onCancel={handedOff ? undefined : cancelJob}
+                copied={copied}
+                colorMode={colorMode}
+                platform={platform}
+                onToggleColorMode={toggleColorMode}
+                onOpenFile={chooseFile}
+                onShowKeybinds={() => send({ type: "keybinds.open" })}
+                onCloseFile={closeFile}
+                onCopy={() => runCopy()}
+                onCopyFromMenu={() => runCopy(true)}
+                onExport={(format) => void runExport(format)}
+                onOpenGitHub={dismissStar}
               />
-            ) : null}
 
-            <main className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
-              {session !== null && sessionFile !== undefined ? (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <EditorErrorBoundary key={session.id} onClose={closeFile}>
-                    <Suspense fallback={<EditorLoading />}>
-                      <EditorSlot
-                        file={sessionFile}
-                        meta={session}
-                        onStatus={onStatus}
-                        onRegisterActions={onRegisterActions}
-                        onReplaceFile={openFile}
-                        colorMode={colorMode}
-                        onPersistState={onPersistState}
-                        onMediaError={onMediaError}
-                        {...(restoring
-                          ? { initialState: restore.state, initialExtraFiles: restore.extraFiles }
-                          : {})}
-                      />
-                    </Suspense>
-                  </EditorErrorBoundary>
-                </div>
-              ) : boot !== "ready" ? (
-                // Reading the saved workspace takes a moment; an empty canvas avoids flashing home.
-                <div className="flex-1" aria-busy="true" />
-              ) : (
-                <DropzoneHome
-                  platform={platform}
-                  opening={detecting}
-                  dragging={dragDepth > 0}
-                  loadingSample={loadingSample}
-                  error={error}
-                  recents={recents}
-                  onChooseFile={chooseFile}
-                  onSample={(kind) => void openSample(kind)}
-                  onOpenRecent={(id) => void openRecent(id)}
-                  onDeleteRecent={deleteRecent}
-                  onClearRecents={clearRecents}
-                  onDismissError={() => send({ type: "error.dismiss" })}
-                  onRemoveFailed={
-                    failedId !== null && recents.some((recent) => recent.id === failedId)
-                      ? () => {
-                          deleteRecent(failedId);
-                          send({ type: "error.dismiss" });
-                        }
-                      : null
-                  }
+              {starMounted ? (
+                <StarPromptHost
+                  active={starEligible && boot === "ready"}
+                  kind={session?.kind ?? null}
+                  onShown={(placement) => trackEvent("star_prompt_shown", { placement })}
+                  onStar={(placement) => answerStar("star_prompt_clicked", placement)}
+                  onDismiss={(placement) => answerStar("star_prompt_dismissed", placement)}
                 />
-              )}
-            </main>
+              ) : null}
 
-            <KeybindsDialog
-              open={keybindsOpen}
-              activeKind={session?.kind ?? null}
-              platform={platform}
-              onOpenChange={(open) => send({ type: open ? "keybinds.open" : "keybinds.close" })}
-            />
-            <ToastBar toast={toast} onDismiss={(id) => send({ type: "toast.dismiss", id })} />
-            <DropOverlay
-              visible={dragDepth > 0}
-              hasSession={session !== null}
-              canAppend={actions.appendFiles !== undefined}
-              appendLabel={actions.appendLabel ?? "Add to file"}
-              appendDetail={actions.appendDetail ?? "Keep editing this file"}
-              onDropFiles={handleDroppedFiles}
-            />
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={FILE_INPUT_ACCEPT}
-              multiple
-              className="hidden"
-              tabIndex={-1}
-              aria-hidden="true"
-              onChange={(event) => {
-                const picked = Array.from(event.currentTarget.files ?? []);
-                event.currentTarget.value = "";
-                openFiles(picked);
-              }}
-            />
-          </div>
-        </Tooltip.Provider>
-      </GraphicalProvider>
+              <main className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
+                {session !== null && sessionFile !== undefined ? (
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    <EditorErrorBoundary key={session.id} onClose={closeFile}>
+                      <Suspense fallback={<EditorLoading />}>
+                        <EditorSlot
+                          file={sessionFile}
+                          meta={session}
+                          onStatus={onStatus}
+                          onRegisterActions={onRegisterActions}
+                          onReplaceFile={openFile}
+                          colorMode={colorMode}
+                          onPersistState={onPersistState}
+                          onMediaError={onMediaError}
+                          {...(restoring
+                            ? { initialState: restore.state, initialExtraFiles: restore.extraFiles }
+                            : {})}
+                        />
+                      </Suspense>
+                    </EditorErrorBoundary>
+                  </div>
+                ) : boot !== "ready" ? (
+                  // Reading the saved workspace takes a moment; an empty canvas avoids flashing home.
+                  <div className="flex-1" aria-busy="true" />
+                ) : (
+                  <DropzoneHome
+                    platform={platform}
+                    opening={detecting}
+                    dragging={dragDepth > 0}
+                    loadingSample={loadingSample}
+                    error={error}
+                    recents={recents}
+                    onChooseFile={chooseFile}
+                    onSample={(kind) => void openSample(kind)}
+                    onOpenRecent={(id) => void openRecent(id)}
+                    onDeleteRecent={deleteRecent}
+                    onClearRecents={clearRecents}
+                    onDismissError={() => send({ type: "error.dismiss" })}
+                    onRemoveFailed={
+                      failedId !== null && recents.some((recent) => recent.id === failedId)
+                        ? () => {
+                            deleteRecent(failedId);
+                            send({ type: "error.dismiss" });
+                          }
+                        : null
+                    }
+                  />
+                )}
+              </main>
+
+              <KeybindsDialog
+                open={keybindsOpen}
+                activeKind={session?.kind ?? null}
+                platform={platform}
+                onOpenChange={(open) => send({ type: open ? "keybinds.open" : "keybinds.close" })}
+              />
+              <ToastBar toast={toast} onDismiss={(id) => send({ type: "toast.dismiss", id })} />
+              <DropOverlay
+                visible={dragDepth > 0}
+                hasSession={session !== null}
+                canAppend={actions.appendFiles !== undefined}
+                appendLabel={actions.appendLabel ?? "Add to file"}
+                appendDetail={actions.appendDetail ?? "Keep editing this file"}
+                onDropFiles={handleDroppedFiles}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={FILE_INPUT_ACCEPT}
+                multiple
+                className="hidden"
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={(event) => {
+                  const picked = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                  openFiles(picked);
+                }}
+              />
+            </div>
+          </Tooltip.Provider>
+        </GraphicalProvider>
       </FlagsRoot>
     </LazyMotion>
   );

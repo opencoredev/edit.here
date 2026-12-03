@@ -20,7 +20,11 @@ export const KEYBIND_CATALOG = {
   "global.redo": { scope: "global", keys: ["Mod+Shift+Z", "Mod+Y"], label: "Redo" },
   "global.export": { scope: "global", keys: ["Mod+E"], label: "Export" },
   "global.copy": { scope: "global", keys: ["Mod+C"], label: "Copy result to clipboard" },
-  "global.escape": { scope: "global", keys: ["Escape"], label: "Close dialog or deselect" },
+  "global.escape": {
+    scope: "global",
+    keys: ["Escape"],
+    label: "Cancel export, close dialog or deselect",
+  },
 
   // Tools take 1–9 in tool-bar order; the letter mnemonics stay as aliases.
   "image.select": { scope: "image", keys: ["1", "v"], label: "Select and move" },
@@ -90,7 +94,14 @@ export const KEYBIND_CATALOG = {
   // Only the focused crop area acts on these; the editor's own handler leaves them alone.
   "video.cropNudge": {
     scope: "video",
-    keys: ["ArrowUp", "ArrowDown", "Alt+ArrowLeft", "Alt+ArrowRight", "Alt+ArrowUp", "Alt+ArrowDown"],
+    keys: [
+      "ArrowUp",
+      "ArrowDown",
+      "Alt+ArrowLeft",
+      "Alt+ArrowRight",
+      "Alt+ArrowUp",
+      "Alt+ArrowDown",
+    ],
     label: "Focused crop: arrows move it (Shift: 10px), Alt and arrows resize",
   },
 } as const satisfies Record<string, KeybindDefinition>;

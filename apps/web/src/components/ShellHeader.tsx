@@ -1,5 +1,6 @@
 import {
   formatKeyCombo,
+  type ExportKind,
   type KeyCombo,
   type LoadedMediaMeta,
   type MediaKind,
@@ -29,6 +30,10 @@ import { REPO_URL } from "../lib/repo";
 import { Button, ButtonContent, Menu, Tooltip } from "./graphical/index";
 import { HintButton } from "./HintButton";
 import { useIsNarrow } from "../lib/use-is-narrow";
+import { useEffect, useState } from "react";
+
+/** A job that ends sooner than this never shows its Cancel button, so quick copies don't flash. */
+const CANCEL_DELAY_MS = 300;
 
 const KIND_ICONS: Record<MediaKind, IconSvgElement> = {
   image: Image01Icon,
@@ -39,6 +44,10 @@ type ShellHeaderProps = {
   meta: LoadedMediaMeta | null;
   actions: EditorToolbarActions;
   exporting: boolean;
+  /** What the running job writes while `exporting`. */
+  exportKind: ExportKind | null;
+  /** Stops the running export or copy; undefined once it can't be stopped. */
+  onCancel: (() => void) | undefined;
   /** The last copy landed a moment ago; a `copy` main button says so. */
   copied: boolean;
   colorMode: "dark" | "light";
@@ -158,6 +167,8 @@ export function ShellHeader({
   meta,
   actions,
   exporting,
+  exportKind,
+  onCancel,
   copied,
   colorMode,
   platform,
@@ -171,7 +182,17 @@ export function ShellHeader({
   onOpenGitHub,
 }: ShellHeaderProps) {
   const exportDisabled = actions.exportFile === undefined || actions.busy === true || exporting;
-  const copyDisabled = actions.copy === undefined || actions.busy === true;
+  const copyDisabled = actions.copy === undefined || actions.busy === true || exporting;
+  const [cancelDue, setCancelDue] = useState(false);
+  useEffect(() => {
+    if (!exporting) return;
+    const timer = setTimeout(() => setCancelDue(true), CANCEL_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      setCancelDue(false);
+    };
+  }, [exporting]);
+  const cancelShown = exporting && cancelDue;
   const copyFirst = actions.primaryAction === "copy" && actions.copy !== undefined;
   const exportLabel = actions.exportLabel ?? "Export";
   // Phones have room for one short word; it names the action people look for to keep their edit.
@@ -267,7 +288,19 @@ export function ShellHeader({
             />
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {copyFirst ? (
+            {cancelShown && onCancel !== undefined ? (
+              <HintButton
+                label={exportKind === "copy" ? "Cancel copy" : "Cancel export"}
+                icon={<Icon icon={Cancel01Icon} className="size-4 max-sm:size-5" />}
+                onClick={onCancel}
+                platform={platform}
+                combo="Escape"
+                variant="secondary"
+                showLabel
+                labelClassName="hidden sm:inline"
+                className={`h-8! sm:ml-1 ${PHONE_TAP}`}
+              />
+            ) : copyFirst ? (
               <Button
                 variant="secondary"
                 onClick={onCopy}
@@ -296,7 +329,7 @@ export function ShellHeader({
                 ].join(" ")}
                 aria-label={saveLabel}
               >
-                <ButtonContent loading={exporting} contentKey="export">
+                <ButtonContent loading={exporting && exportKind === "export"} contentKey="export">
                   <Icon icon={Download01Icon} className="size-4 max-sm:size-5" />
                   <span>{saveLabel}</span>
                 </ButtonContent>
@@ -337,7 +370,10 @@ export function ShellHeader({
                   <Menu.Popup className="max-w-[min(20rem,calc(100vw-20px))]">
                     {/* Phones hide the file pill in the header; the open file is named here. */}
                     <div className="flex min-w-0 items-center gap-2 px-2 pt-1 pb-2 sm:hidden">
-                      <Icon icon={KIND_ICONS[meta.kind]} className="size-4 shrink-0 text-ink-muted" />
+                      <Icon
+                        icon={KIND_ICONS[meta.kind]}
+                        className="size-4 shrink-0 text-ink-muted"
+                      />
                       <span className="min-w-0 flex-1 truncate text-sm text-ink">{meta.name}</span>
                       <span className="timecode shrink-0 text-xs text-ink-muted">
                         {formatBytes(meta.size)}

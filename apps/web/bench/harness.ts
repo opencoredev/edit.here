@@ -279,6 +279,7 @@ async function runVideo(args: {
     frames: probe.frames,
     keyHints: false,
     onProgress: () => undefined,
+    signal: new AbortController().signal,
   });
   const [video, audio, decoded] = await Promise.all([
     strategy(file, result.blob, "video"),
@@ -312,6 +313,8 @@ async function runFrame(args: { readonly name: string }): Promise<CaseResult> {
       clipboard: navigator.clipboard,
       toItem: (data) => new ClipboardItem({ "image/png": data }),
       fallback: { label: "Download PNG", run: () => undefined },
+      signal: new AbortController().signal,
+      onHandOff: () => undefined,
       onStatus: () => undefined,
     });
     const pasted = await readClipboardPng();
