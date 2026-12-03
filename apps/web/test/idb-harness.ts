@@ -76,13 +76,20 @@ function matches(key: string, target: IDBValidKey | IDBKeyRange): boolean {
 
 /**
  * Limits the bytes the `blobs` store may hold to `limit`. Deletes free space once their
- * transaction commits, as in Chrome. Returns the bytes stored now, and an undo.
+ * transaction commits, as in Chrome, and `navigator.storage.estimate` reports the bytes stored
+ * against `limit`. Returns the bytes stored now, and an undo.
  * `onQuotaExceeded` runs each time a transaction is failed for quota (1, 2, ...), right after it
  * aborts, so a test can act as another tab in the middle of a save's retries.
+ * `heldElsewhere` names blob keys some tab still holds a Blob read from: as in Chromium, deleting
+ * them frees none of their space.
  */
 export function limitBlobQuota(
   limit: number,
-  options: { readonly onQuotaExceeded?: (count: number) => void } = {},
+  options: {
+    readonly onQuotaExceeded?: (count: number) => void;
+    readonly reportedQuota?: number;
+    readonly heldElsewhere?: (key: string) => boolean;
+  } = {},
 ): {
   readonly used: () => number;
   readonly restore: () => void;
@@ -91,6 +98,11 @@ export function limitBlobQuota(
   const pending = new WeakMap<IDBTransaction, BlobOp[]>();
   const failed = new WeakSet<IDBTransaction>();
   let failures = 0;
+  let stillCharged = 0;
+  const drop = (key: string) => {
+    if (options.heldElsewhere?.(key) === true) stillCharged += committed.get(key) ?? 0;
+    committed.delete(key);
+  };
   const proto = IDBObjectStore.prototype;
   const { put, delete: remove, clear } = proto;
 
@@ -102,15 +114,24 @@ export function limitBlobQuota(
       pending.set(tx, list);
       tx.addEventListener("complete", () => {
         for (const op of list) {
-          if (op.kind === "put") committed.set(op.key, op.size);
-          else if (op.kind === "clear") committed.clear();
-          else for (const key of committed.keys()) if (matches(key, op.key)) committed.delete(key);
+          if (op.kind === "put") {
+            drop(op.key);
+            committed.set(op.key, op.size);
+          } else if (op.kind === "clear") for (const key of committed.keys()) drop(key);
+          else for (const key of committed.keys()) if (matches(key, op.key)) drop(key);
         }
       });
     }
     return ops;
   };
-  const used = () => [...committed.values()].reduce((sum, size) => sum + size, 0);
+  const used = () => [...committed.values()].reduce((sum, size) => sum + size, stillCharged);
+  const storage = Object.getOwnPropertyDescriptor(navigator, "storage");
+  Object.defineProperty(navigator, "storage", {
+    configurable: true,
+    value: {
+      estimate: () => Promise.resolve({ usage: used(), quota: options.reportedQuota ?? limit }),
+    },
+  });
 
   proto.put = function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
     const request = put.call(this, value, key);
@@ -150,6 +171,90 @@ export function limitBlobQuota(
       proto.put = put;
       proto.delete = remove;
       proto.clear = clear;
+      if (storage === undefined) Reflect.deleteProperty(navigator, "storage");
+      else Object.defineProperty(navigator, "storage", storage);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Web Locks
+
+type LockMode = "exclusive" | "shared";
+type LockCallback<T> = (
+  lock: { readonly name: string; readonly mode: LockMode } | null,
+) => T | PromiseLike<T>;
+type LockRequestOptions = { readonly mode?: LockMode; readonly ifAvailable?: boolean };
+type LockState = {
+  mode: LockMode | null;
+  holders: number;
+  readonly waiting: { readonly mode: LockMode; readonly grant: () => void }[];
+};
+
+/**
+ * Replaces `navigator.locks` for every tab. `granted`: locks for the whole origin as browsers
+ * grant them: one exclusive holder or any number of shared ones per name, handed out in request
+ * order, released when the holder's callback settles, and `ifAvailable` gets null instead of
+ * waiting. `refused`: every request rejects before running its callback (an opaque origin).
+ * `absent`: a browser without Web Locks. Returns how many requests it saw, and an undo.
+ */
+export function fakeWebLocks(mode: "granted" | "refused" | "absent"): {
+  readonly requests: () => number;
+  readonly restore: () => void;
+} {
+  const own = Object.getOwnPropertyDescriptor(navigator, "locks");
+  const states = new Map<string, LockState>();
+  let requests = 0;
+  const compatible = (state: LockState, wanted: LockMode) =>
+    state.holders === 0 || (state.mode === "shared" && wanted === "shared");
+  const grantWaiting = (state: LockState) => {
+    for (let next = state.waiting[0]; next !== undefined; next = state.waiting[0]) {
+      if (!compatible(state, next.mode)) return;
+      state.waiting.shift();
+      state.mode = next.mode;
+      state.holders += 1;
+      next.grant();
+    }
+  };
+  const request = <T>(
+    name: string,
+    ...args: [LockCallback<T>] | [LockRequestOptions, LockCallback<T>]
+  ): Promise<T> => {
+    requests += 1;
+    if (mode === "refused") {
+      return Promise.reject(new DOMException("Web Locks refused", "SecurityError"));
+    }
+    const [options, callback] = args.length === 1 ? [{}, args[0]] : args;
+    const wanted = options.mode ?? "exclusive";
+    let state = states.get(name);
+    if (state === undefined) {
+      state = { mode: null, holders: 0, waiting: [] };
+      states.set(name, state);
+    }
+    const held = state;
+    if (options.ifAvailable === true && !(compatible(held, wanted) && held.waiting.length === 0)) {
+      return Promise.resolve().then(() => callback(null));
+    }
+    return new Promise<void>((grant) => {
+      held.waiting.push({ mode: wanted, grant });
+      grantWaiting(held);
+    })
+      .then(() => callback({ name, mode: wanted }))
+      .finally(() => {
+        held.holders -= 1;
+        if (held.holders === 0) held.mode = null;
+        grantWaiting(held);
+      });
+  };
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: mode === "absent" ? undefined : { request },
+  });
+  return {
+    requests: () => requests,
+    restore: () => {
+      if (own === undefined) Reflect.deleteProperty(navigator, "locks");
+      else Object.defineProperty(navigator, "locks", own);
     },
   };
 }

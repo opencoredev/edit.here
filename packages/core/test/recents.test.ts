@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatRelativeTime,
   MAX_RECENT_PROJECTS,
-  oldestRecent,
+  recentToEvict,
   recentToPrune,
   sortRecent,
 } from "../src/index";
@@ -33,10 +33,27 @@ describe("recent projects", () => {
     expect(recentToPrune({ entries: entries(3), max: 0, keep: "p1" })).toEqual(["p2", "p0"]);
   });
 
-  it("finds the oldest other project to free space", () => {
-    expect(oldestRecent({ entries: entries(3), keep: "p0" })).toBe("p1");
-    expect(oldestRecent({ entries: entries(3) })).toBe("p0");
-    expect(oldestRecent({ entries: entries(1), keep: "p0" })).toBeNull();
+  it("frees space with just enough of the oldest other projects", () => {
+    const sized = entries(4).map((e) => ({ ...e, bytes: 100 }));
+    expect(recentToEvict({ entries: sized, keep: "p0", need: 1 })).toEqual(["p1"]);
+    expect(recentToEvict({ entries: sized, keep: "p3", need: 150 })).toEqual(["p0", "p1"]);
+    expect(recentToEvict({ entries: sized, keep: "p3", need: 300 })).toEqual(["p0", "p1", "p2"]);
+  });
+
+  it("drops nothing when even every other project can't make room", () => {
+    const sized = entries(3).map((e) => ({ ...e, bytes: 100 }));
+    expect(recentToEvict({ entries: sized, keep: "p2", need: 201 })).toBeNull();
+    expect(recentToEvict({ entries: sized.slice(0, 1), keep: "p0", need: 1 })).toBeNull();
+  });
+
+  it("never counts on a project of unknown size to free space", () => {
+    const sized = [
+      { id: "old", updatedAt: 1, bytes: 0 },
+      { id: "mid", updatedAt: 2, bytes: 100 },
+      { id: "new", updatedAt: 3, bytes: 100 },
+    ];
+    expect(recentToEvict({ entries: sized, keep: "new", need: 50 })).toEqual(["old", "mid"]);
+    expect(recentToEvict({ entries: sized, keep: "new", need: 101 })).toBeNull();
   });
 });
 

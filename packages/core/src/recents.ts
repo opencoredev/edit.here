@@ -29,13 +29,30 @@ export function recentToPrune(args: {
   return others.slice(room).map((e) => e.id);
 }
 
-/** The oldest project other than `keep`, to free space when a save runs out of quota. */
-export function oldestRecent(args: {
-  readonly entries: readonly RecentEntry[];
-  readonly keep?: string;
-}): string | null {
-  const others = sortRecent(args.entries).filter((e) => e.id !== args.keep);
-  return others.at(-1)?.id ?? null;
+export type SizedRecentEntry = RecentEntry & {
+  /** Bytes of the files it stores; 0 when unknown, so it is never counted on to free space. */
+  readonly bytes: number;
+};
+
+/**
+ * The oldest projects other than `keep` whose files add up to at least `need` bytes, oldest
+ * first, to free space for a save that ran out of quota. Null when even all of them fall short,
+ * so the save gives up before dropping anything.
+ */
+export function recentToEvict(args: {
+  readonly entries: readonly SizedRecentEntry[];
+  readonly keep: string;
+  readonly need: number;
+}): string[] | null {
+  const evict: string[] = [];
+  let freed = 0;
+  for (const entry of sortRecent(args.entries).toReversed()) {
+    if (freed >= args.need) return evict;
+    if (entry.id === args.keep) continue;
+    evict.push(entry.id);
+    freed += entry.bytes;
+  }
+  return freed >= args.need ? evict : null;
 }
 
 const MINUTE = 60_000;
