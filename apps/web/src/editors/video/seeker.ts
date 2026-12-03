@@ -26,7 +26,9 @@
  * | `emptied` (source) | idle                       | idle                   | playing                      | playing                  |
  *
  * "write" sets `currentTime` (skipped when it already reads that time; a landing target that
- * matches calls `onSettled` instead). `queued` only exists while a seek runs, so a `seeked`
+ * matches calls `onSettled` instead). The current time `onSettled` gets is the last time written
+ * when the element reads back within `CLOCK_STEP` of it, so the playhead keeps the time the editor
+ * asked for rather than the element's truncated copy. `queued` only exists while a seek runs, so a `seeked`
  * always follows it. A user `seek` takes the time back from playback at once, so a playback frame
  * or end that runs before the playback loop is cancelled cannot overwrite it. A new source drops the
  * target (its old times mean nothing on it), and `dispose` stops listening.
@@ -69,6 +71,9 @@ type SeekState =
   | { readonly kind: "playing" }
   | { readonly kind: "playing+queued"; readonly time: number };
 
+/** Chromium keeps media time in whole microseconds, so `currentTime` reads a written time back truncated. */
+const CLOCK_STEP = 1e-6;
+
 const IDLE: SeekState = { kind: "idle" };
 const PLAYING: SeekState = { kind: "playing" };
 
@@ -78,8 +83,13 @@ export function createSeeker(
   onSettled: (time: number) => void,
 ): Seeker {
   let state: SeekState = IDLE;
+  let written = Number.NaN;
+  const store = (time: number) => {
+    written = time;
+    video.currentTime = time;
+  };
   const write = (time: number) => {
-    if (video.currentTime !== time) video.currentTime = time;
+    if (video.currentTime !== time) store(time);
   };
   /** The user's `time` lands: now when the element is free, else when the running seek does. */
   const want = (time: number) => {
@@ -88,20 +98,22 @@ export function createSeeker(
       return;
     }
     state = IDLE;
-    video.currentTime = time;
+    store(time);
   };
   const onSeeked = () => {
     switch (state.kind) {
-      case "idle":
-        onSettled(video.currentTime);
+      case "idle": {
+        const landed = video.currentTime;
+        onSettled(Math.abs(landed - written) <= CLOCK_STEP ? written : landed);
         return;
+      }
       case "playing":
         return;
       case "queued":
       case "playing+queued": {
         const { time } = state;
         state = state.kind === "queued" ? IDLE : PLAYING;
-        if (video.currentTime !== time) video.currentTime = time;
+        if (video.currentTime !== time) store(time);
         else if (state.kind === "idle") onSettled(time);
         return;
       }

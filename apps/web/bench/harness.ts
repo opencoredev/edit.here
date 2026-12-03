@@ -276,6 +276,7 @@ async function runVideo(args: {
     width: probe.width,
     height: probe.height,
     frameRate: probe.frameRate,
+    frames: probe.frames,
     keyHints: false,
     onProgress: () => undefined,
   });

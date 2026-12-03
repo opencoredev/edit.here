@@ -4,6 +4,7 @@ import {
   formatTimecode,
   nudgeTrimEdge,
   snapTrimEdge,
+  type FrameTimes,
   type TrimEdge,
   type VideoSegment,
   type VideoTrim,
@@ -44,6 +45,8 @@ export type TrimBounds = VideoTrim;
 type TimelineProps = {
   readonly duration: number;
   readonly frameRate: number;
+  /** When each frame starts, so the trim grips land between real frames. */
+  readonly frames: FrameTimes;
   readonly segments: readonly VideoSegment[];
   readonly playhead: PlayheadStore;
   /** The opened file, which the filmstrip worker demuxes on its own. */
@@ -307,10 +310,11 @@ const TrimHandles = memo(function TrimHandles(props: {
   readonly trim: TrimBounds;
   readonly duration: number;
   readonly frameRate: number;
+  readonly frames: FrameTimes;
   readonly trackRef: RefObject<HTMLDivElement | null>;
   readonly onTrim: (edge: TrimEdge, time: number, phase: ScrubPhase) => void;
 }) {
-  const { segments, trim, duration, frameRate, trackRef, onTrim } = props;
+  const { segments, trim, duration, frameRate, frames, trackRef, onTrim } = props;
   const [dragging, setDragging] = useState<TrimEdge | null>(null);
   const drag = useRef<{
     edge: TrimEdge;
@@ -321,7 +325,7 @@ const TrimHandles = memo(function TrimHandles(props: {
   } | null>(null);
 
   const limit = (edge: TrimEdge, time: number): number =>
-    snapTrimEdge({ edge, time, trim, duration, fps: frameRate });
+    snapTrimEdge({ edge, time, trim, duration, fps: frameRate, frames });
 
   const timeAt = (clientX: number): number => {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -370,6 +374,7 @@ const TrimHandles = memo(function TrimHandles(props: {
       trim,
       duration,
       fps: frameRate,
+      frames,
       direction: event.key === "ArrowLeft" ? -1 : 1,
       seconds: event.shiftKey,
     });
@@ -541,6 +546,7 @@ export function Timeline(props: TimelineProps) {
             trim={props.trim}
             duration={duration}
             frameRate={frameRate}
+            frames={props.frames}
             trackRef={trackRef}
             onTrim={props.onTrim}
           />

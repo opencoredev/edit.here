@@ -1,13 +1,17 @@
 /** Reads what the editor needs from a video file with mediabunny: duration, size, frame rate. */
 import {
+  frameTimesFromTimestamps,
   normalizeFrameRate,
   resolveDefaultVideoExportFormat,
+  uniformFrameTimes,
+  type FrameTimes,
   type VideoExportFormat,
 } from "@edit-here/core";
 import {
   ALL_FORMATS,
   BlobSource,
   canEncodeAudio,
+  EncodedPacketSink,
   canEncodeVideo,
   Input,
   type InputAudioTrack,
@@ -31,6 +35,11 @@ export type VideoProbe = {
   readonly sourceAudio: SourceAudioTrack;
   readonly duration: number;
   readonly frameRate: number;
+  /**
+   * When each frame starts, read from the file, so frame steps and edits match what plays. Ends
+   * with the picture, which can be before `duration` when the audio runs longer.
+   */
+  readonly frames: FrameTimes;
   /** Display size in pixels (rotation metadata applied). */
   readonly width: number;
   readonly height: number;
@@ -88,11 +97,14 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
     const sourceAudio: SourceAudioTrack =
       audio === null ? null : { codec: await audio.getCodec(), decodable: await audio.canDecode() };
     const audioTrack = audio !== null && sourceAudio?.decodable === true ? audio : null;
-    const [duration, width, height, stats] = await Promise.all([
+    const [duration, videoDuration, width, height, stats, timestamps] = await Promise.all([
       input.computeDuration(),
+      videoTrack.computeDuration(),
       videoTrack.getDisplayWidth(),
       videoTrack.getDisplayHeight(),
       videoTrack.computePacketStats(120),
+      // Without the frame times the editor falls back to a constant-rate grid.
+      packetTimestamps(videoTrack).catch((): number[] => []),
     ]);
     if (!Number.isFinite(duration) || duration <= 0) {
       return unsupported(`${name} has no playable frames. The file may be damaged.`);
@@ -108,6 +120,18 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
           height: Math.max(2, height - (height % 2)),
         }).catch(() => false),
     });
+    const frameRate = normalizeFrameRate(stats.averagePacketRate);
+    // The picture ends with the video track, which can stop before a longer audio track. A last
+    // packet without a duration still shows for a frame.
+    const lastTimestamp = timestamps.reduce((a, b) => Math.max(a, b), -Infinity);
+    const pictureEnd =
+      videoDuration > lastTimestamp ? videoDuration : lastTimestamp + 1 / frameRate;
+    const videoEnd =
+      Number.isFinite(pictureEnd) && pictureEnd > 0 ? Math.min(duration, pictureEnd) : duration;
+    const indexed = frameTimesFromTimestamps({ timestamps, end: videoEnd });
+    if (indexed === null && videoEnd * frameRate > MAX_FRAMES) {
+      return unsupported(`${name} is too long to edit here. Try a clip under a few hours.`);
+    }
     return {
       kind: "ready",
       probe: {
@@ -116,7 +140,8 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
         audioTrack,
         sourceAudio,
         duration,
-        frameRate: normalizeFrameRate(stats.averagePacketRate),
+        frameRate,
+        frames: indexed ?? uniformFrameTimes({ fps: frameRate, duration: videoEnd }),
         width,
         height,
         videoCodec,
@@ -126,4 +151,24 @@ export async function probeVideo(file: File): Promise<ProbeResult> {
   } catch {
     return unsupported(`${name} couldn't be opened. The file may be damaged or cut short.`);
   }
+}
+
+/**
+ * The most frames the editor indexes: about 9 hours at 60 fps. A file's index can claim any
+ * number of packets, so a crafted file must not make the tab hold one entry per claimed frame.
+ */
+const MAX_FRAMES = 2_000_000;
+
+/**
+ * Every video packet's timestamp, read from the container's index without loading frame data.
+ * Empty past `MAX_FRAMES`, which leaves the editor on the constant-rate grid.
+ */
+async function packetTimestamps(track: InputVideoTrack): Promise<number[]> {
+  const timestamps: number[] = [];
+  const sink = new EncodedPacketSink(track);
+  for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+    if (timestamps.length >= MAX_FRAMES) return [];
+    timestamps.push(packet.timestamp);
+  }
+  return timestamps;
 }

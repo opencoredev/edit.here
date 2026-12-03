@@ -17,9 +17,14 @@ import {
   flipVideoX,
   formatDurationLabel,
   formatTimecode,
-  frameIndexAt,
+  correctFrameSeek,
+  cutAtPlayhead,
+  edgePreviewTime,
+  frameAt,
+  frameStart,
   FULL_RECT,
   getActiveCrop,
+  hasPictureAt,
   getExportRanges,
   getKeptVideoDuration,
   getOutputDuration,
@@ -48,10 +53,10 @@ import {
   setSegmentVolume,
   setVideoOutPoint,
   SHUTTLE_PAUSED,
-  snapToFrame,
   sourceToOutputTime,
   splitVideoAtTime,
-  stepFrame,
+  startFrameSeek,
+  stepFrameTime,
   toggleDeleteVideoSegment,
   toggleVideoCrop,
   toggleVideoTool,
@@ -63,6 +68,7 @@ import {
   videoExportFileName,
   videoFrameFileName,
   videoSegmentsEqual,
+  type FrameSeek,
   type FrameSize,
   type KeybindAction,
   type NormalizedRect,
@@ -331,7 +337,7 @@ function VideoWorkspace({
   const [playbackError, setPlaybackError] = useState<string | null>(null);
 
   const doc = history.present;
-  const { duration, frameRate: fps } = probe;
+  const { duration, frameRate: fps, frames } = probe;
   const frame = useMemo<FrameSize>(() => ({ width: probe.width, height: probe.height }), [probe]);
   // Crops live in the turned frame: what the viewer sees, before cropping.
   const oriented = orientedFrameSize(frame, doc.rotation);
@@ -367,15 +373,62 @@ function VideoWorkspace({
   // Every write to the element's time goes through the seeker, which holds the latest time the
   // user wants until it lands, whether playback runs or not (see `seeker.ts`).
   const seekerRef = useRef<Seeker | null>(null);
+  /**
+   * A frame-accurate seek in flight: the frame wanted, whether its seek has landed, and how many
+   * frames the video had presented when it was asked for.
+   */
+  const frameSeekRef = useRef<{
+    readonly seek: FrameSeek;
+    readonly presentedBefore: number;
+    readonly landed: boolean;
+  } | null>(null);
+  /** Frames the video has presented, counted to tell a frame shown after a seek from older ones. */
+  const presentedCountRef = useRef(0);
   useEffect(() => {
     if (videoElement === null) return;
-    const seeker = createSeeker(videoElement, (time) => playhead.set(time));
+    let presented: { readonly mediaTime: number; readonly count: number } | null = null;
+    // Once the seek has landed and its frame is on screen, check it is the frame asked for and
+    // seek again inside that frame when the browser showed a neighbour.
+    const check = () => {
+      const pending = frameSeekRef.current;
+      if (pending === null || !pending.landed || !videoElement.paused) return;
+      if (presented === null || presented.count <= pending.presentedBefore) return;
+      const next = correctFrameSeek({ frames, seek: pending.seek, presented: presented.mediaTime });
+      if (next === null) {
+        frameSeekRef.current = null;
+        return;
+      }
+      frameSeekRef.current = {
+        seek: next,
+        presentedBefore: presentedCountRef.current,
+        landed: false,
+      };
+      seeker.seek(next.time);
+      playhead.set(next.time);
+    };
+    const seeker = createSeeker(videoElement, (time) => {
+      playhead.set(time);
+      const pending = frameSeekRef.current;
+      if (pending === null || pending.landed) return;
+      frameSeekRef.current = { ...pending, landed: true };
+      check();
+    });
     seekerRef.current = seeker;
+    let callback = 0;
+    const onFrame = (_now: number, metadata: VideoFrameCallbackMetadata) => {
+      presentedCountRef.current += 1;
+      presented = { mediaTime: metadata.mediaTime, count: presentedCountRef.current };
+      check();
+      callback = videoElement.requestVideoFrameCallback(onFrame);
+    };
+    const watchesFrames = "requestVideoFrameCallback" in videoElement;
+    if (watchesFrames) callback = videoElement.requestVideoFrameCallback(onFrame);
     return () => {
+      if (watchesFrames) videoElement.cancelVideoFrameCallback(callback);
       seeker.dispose();
       if (seekerRef.current === seeker) seekerRef.current = null;
     };
-  }, [videoElement, playhead]);
+  }, [videoElement, playhead, frames]);
 
   const commit = useCallback((update: (state: VideoDocumentState) => VideoDocumentState) => {
     setHistory((h) => commitVideoState(h, update(h.present)));
@@ -385,16 +438,33 @@ function VideoWorkspace({
   const seekExact = useCallback(
     (time: number) => {
       const t = clamp(time, 0, duration);
+      frameSeekRef.current = null;
       seekerRef.current?.seek(t);
       playhead.set(t);
     },
     [duration, playhead],
   );
 
-  /** Seeks to the middle of the frame at `time` so the browser shows exactly that frame. */
+  /**
+   * Seeks to the middle of the frame at `time` so the browser shows exactly that frame, staying
+   * inside `within` (a kept clip) when only part of the frame is kept.
+   */
   const seek = useCallback(
-    (time: number) => seekExact(Math.min(duration, (frameIndexAt(time, fps) + 0.5) / fps)),
-    [duration, fps, seekExact],
+    (time: number, within?: { readonly start: number; readonly end: number }) => {
+      // Before the first picture or past the last (audio that runs longer) there is no frame to aim at.
+      if (!hasPictureAt(frames, time)) {
+        seekExact(time);
+        return;
+      }
+      const target = startFrameSeek({ frames, index: frameAt(frames, time), within });
+      seekExact(target.time);
+      frameSeekRef.current = {
+        seek: target,
+        presentedBefore: presentedCountRef.current,
+        landed: false,
+      };
+    },
+    [frames, seekExact],
   );
 
   // --- live audio: each clip's volume and mute, and the fades, follow the playhead -----------
@@ -458,6 +528,9 @@ function VideoWorkspace({
       video.playbackRate = 1;
       return;
     }
+    // Playback owns the time now; a frame seek still checking its frame must not take it back
+    // (reverse playback keeps the element paused, so the check can't tell on its own).
+    frameSeekRef.current = null;
     // Playback starts from the time the user last asked for, which the element may not show yet.
     const current = seeker.play();
     const segments = (): readonly VideoSegment[] => docRef.current.segments;
@@ -476,7 +549,13 @@ function VideoWorkspace({
     };
 
     if (shuttle.direction === "forward") {
-      const from = current >= duration - 1 / fps ? 0 : current;
+      // From the last picture, or the end of audio that runs past it, play from the start. A last
+      // frame that lasts longer than one frame period plays out first.
+      const end =
+        frames.end < duration - 1e-3
+          ? duration - 1e-3
+          : Math.max(frameStart(frames, frames.starts.length - 1), frames.end - 1 / fps);
+      const from = current >= end ? 0 : current;
       const start = nextKeptTime(segments(), from) ?? firstKeptTime(segments());
       if (start === null) {
         // Nothing plays; a queued target still lands.
@@ -534,7 +613,7 @@ function VideoWorkspace({
       cancelAnimationFrame(raf);
       seeker.stop();
     };
-  }, [shuttle, duration, fps, playhead, onStatus]);
+  }, [shuttle, frames, fps, duration, playhead, onStatus]);
 
   // --- commands -------------------------------------------------------------------------------
   const commands = useMemo(() => {
@@ -563,12 +642,12 @@ function VideoWorkspace({
       },
       step: (direction: 1 | -1) => {
         setShuttle(SHUTTLE_PAUSED);
-        seek(stepFrame({ time: playhead.get(), fps, direction, duration }));
+        seek(stepFrameTime({ frames, time: playhead.get(), direction, duration }));
       },
       split: () =>
         editAt(
           splitVideoAtTime,
-          snapToFrame(playhead.get(), fps),
+          cutAtPlayhead({ frames, time: playhead.get(), edge: "start" }),
           "Move playhead inside a clip to split",
         ),
       cut: () => {
@@ -579,7 +658,7 @@ function VideoWorkspace({
       toggleSegment: (id: string) =>
         setSegments(toggleDeleteVideoSegment(docRef.current.segments, id)),
       inPoint: () => {
-        const time = snapToFrame(playhead.get(), fps);
+        const time = cutAtPlayhead({ frames, time: playhead.get(), edge: "start" });
         editAt(
           setVideoInPoint,
           time,
@@ -589,8 +668,11 @@ function VideoWorkspace({
         );
       },
       outPoint: () => {
-        // The out point keeps the frame under the playhead.
-        const time = Math.min(duration, snapToFrame(playhead.get(), fps) + 1 / fps);
+        // The out point keeps the frame under the playhead, or cuts at it where no picture shows.
+        const time = Math.min(
+          duration,
+          cutAtPlayhead({ frames, time: playhead.get(), edge: "end" }),
+        );
         editAt(
           setVideoOutPoint,
           time,
@@ -633,7 +715,7 @@ function VideoWorkspace({
       setFade: (edge: "in" | "out", seconds: number) =>
         commit((s) => setVideoFade(s, edge, seconds)),
     };
-  }, [commit, seek, playhead, fps, duration, frame, onStatus, wakeAudio]);
+  }, [commit, seek, playhead, frames, duration, frame, onStatus, wakeAudio]);
 
   const onScrub = useCallback(
     (time: number, phase: ScrubPhase) => {
@@ -650,8 +732,8 @@ function VideoWorkspace({
       const time = clamp(raw, 0, duration);
       // Show the first kept frame for the in point and the last kept frame for the out point.
       if (phase !== "end") {
-        // Just before the out point is the last frame it keeps, even when `time` is mid-frame.
-        seek(edge === "in" ? time : Math.max(0, time - 1e-4));
+        const kept = edge === "in" ? { start: time, end: duration } : { start: 0, end: time };
+        seek(edgePreviewTime({ frames, edge, kept }), kept);
         setDraftTrim({ edge, time });
         return;
       }
@@ -664,10 +746,11 @@ function VideoWorkspace({
       });
       // A trim that ends inside a cut lands past it, so show the kept frame at the edge it landed
       // on. `seek` would re-center onto a frame that can sit in a neighbouring cut.
-      seekExact(trimPreviewTime({ edge, segments: next, fps, duration }));
+      const preview = trimPreviewTime({ edge, segments: next, fps, duration, frames });
+      seek(preview, findSegmentAt(next, preview));
       commit((s) => (videoSegmentsEqual(s.segments, next) ? s : { ...s, segments: next }));
     },
-    [commit, seek, seekExact, fps, duration],
+    [commit, seek, fps, duration, frames],
   );
 
   const onCropChange = useCallback(
@@ -727,6 +810,7 @@ function VideoWorkspace({
         width: probe.width,
         height: probe.height,
         frameRate: probe.frameRate,
+        frames,
         keyHints: !narrow && !isTouchPrimary(),
         onProgress: setExportProgress,
       });
@@ -1355,6 +1439,7 @@ function VideoWorkspace({
         transport={transport}
         duration={duration}
         frameRate={fps}
+        frames={frames}
         segments={shownSegments}
         playhead={playhead}
         file={file}

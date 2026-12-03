@@ -5,7 +5,7 @@ import { createSeeker, type SeekTarget } from "../src/editors/video/seeker";
  * A media element stand-in: setting `currentTime` starts a seek that `land()` finishes, and
  * `load()` swaps the source, which aborts a running seek without `seeked`, as browsers do.
  */
-function fakeVideo() {
+function fakeVideo(store: (time: number) => number = (t) => t) {
   let time = 0;
   let seeking = false;
   const listeners = new Map<string, Set<() => void>>();
@@ -26,7 +26,7 @@ function fakeVideo() {
       return time;
     },
     set currentTime(value: number) {
-      time = value;
+      time = store(value);
       writes.push(value);
       seeking = true;
     },
@@ -53,8 +53,8 @@ function fakeVideo() {
   return video;
 }
 
-function setup() {
-  const video = fakeVideo();
+function setup(store?: (time: number) => number) {
+  const video = fakeVideo(store);
   const settled: number[] = [];
   const seeker = createSeeker(video, (t) => settled.push(t));
   return { video, settled, seeker };
@@ -113,6 +113,28 @@ describe("createSeeker: user seeks", () => {
     expect(video.writes).toEqual([15, 7]);
     video.land();
     expect(settled).toEqual([7]);
+  });
+});
+
+describe("createSeeker: media clock resolution", () => {
+  /** Chromium keeps media time in whole microseconds, so `currentTime` reads back truncated. */
+  const microseconds = (t: number) => Math.floor(t * 1e6) / 1e6;
+  const edge = 0.7540983606557377 + 5e-7;
+
+  it("idle, seeked: settles on the asked time, not the element's truncated copy of it", () => {
+    const { video, settled, seeker } = setup(microseconds);
+    seeker.seek(edge);
+    video.land();
+    expect(settled).toEqual([edge]);
+  });
+
+  it("queued, seeked: the target lands and settles on the asked time", () => {
+    const { video, settled, seeker } = setup(microseconds);
+    seeker.seek(15);
+    seeker.seek(edge);
+    video.land();
+    video.land();
+    expect(settled).toEqual([edge]);
   });
 });
 

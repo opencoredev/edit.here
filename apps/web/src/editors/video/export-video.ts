@@ -14,10 +14,16 @@ import {
   computeAudioGainAt,
   findCopyStart,
   firstSupported,
+  frameAt,
+  frameEnd,
+  frameStart,
   isCopyExact,
   mapIntervalToRanges,
   resolveVideoExportFormat,
   scrubMp4EncodedMetadata,
+  sharedFrameSpans,
+  sharedTimestampAt,
+  snapToCut,
   softClipSample,
   timeScaleChannel,
   videoEncodeCandidates,
@@ -26,6 +32,7 @@ import {
   type ExportAudioCodec,
   type ExportRange,
   type ExportVideoCodec,
+  type FrameTimes,
   type KeptRange,
   type VideoExportFormat,
   type VideoExportPlan,
@@ -77,6 +84,8 @@ type ExportArgs = {
   readonly width: number;
   readonly height: number;
   readonly frameRate: number;
+  /** When each frame shows, so frames that share a timestamp can be cut apart. */
+  readonly frames: FrameTimes;
   /** Name keyboard shortcuts in error messages; off on touch and phone layouts. */
   readonly keyHints: boolean;
   readonly onProgress: (fraction: number) => void;
@@ -131,14 +140,24 @@ async function keyframesAround(track: InputVideoTrack, time: number): Promise<nu
     .map((packet) => packet.timestamp);
 }
 
-/** First and end timestamps of the video track in an exported file. */
-async function videoSpan(buffer: ArrayBuffer): Promise<{ start: number; end: number } | null> {
+/**
+ * First and end timestamps of the video track in an exported file, and the latest picture's
+ * timestamp, which decode order can hide behind earlier pictures.
+ */
+async function videoSpan(
+  buffer: ArrayBuffer,
+): Promise<{ start: number; end: number; lastStart: number } | null> {
   const input = new Input({ source: new BlobSource(new Blob([buffer])), formats: ALL_FORMATS });
   try {
     const track = await input.getPrimaryVideoTrack();
     if (track === null) return null;
     const [start, end] = await Promise.all([track.getFirstTimestamp(), track.computeDuration()]);
-    return { start, end };
+    let lastStart = -Infinity;
+    const sink = new EncodedPacketSink(track);
+    for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+      lastStart = Math.max(lastStart, packet.timestamp);
+    }
+    return { start, end, lastStart };
   } finally {
     input.dispose();
   }
@@ -147,15 +166,19 @@ async function videoSpan(buffer: ArrayBuffer): Promise<{ start: number; end: num
 /**
  * Retimes decoded frames onto the concatenated timeline, each range at its own speed.
  * `trimStart` undoes the offset the conversion applies (its timeline starts at the trim start),
- * giving back source time. Turn, flip and crop already ran; mediabunny calls this after its
- * transforms.
+ * giving back source time. Frames that share a timestamp take the span each shows in the editor,
+ * so a range edge between them keeps the right ones. Turn, flip and crop already ran; mediabunny
+ * calls this after its transforms.
  */
-function retimeVideo({ ranges, trimStart }: Retime) {
+function retimeVideo({ ranges, trimStart }: Retime, frames: FrameTimes) {
+  const spanOf = sharedFrameSpans(frames);
   return (sample: VideoSample): VideoSample | VideoSample[] | null => {
+    const source = sample.timestamp + trimStart;
+    const span = spanOf(source);
     const pieces = mapIntervalToRanges({
       ranges,
-      start: sample.timestamp + trimStart,
-      duration: sample.duration,
+      start: span?.start ?? source,
+      duration: span === null ? sample.duration : span.end - span.start,
     });
     if (pieces.length === 0) return null;
     // The first piece reuses the input sample; mediabunny closes it and every clone we return.
@@ -364,10 +387,13 @@ async function tryCopyTrim(args: {
   if (sourceCodec === null || !canCopyVideoCodec({ format, sourceCodec })) return null;
   const track = await args.input.getPrimaryVideoTrack();
   if (track === null) return null;
+  const { frames } = exportArgs;
+  const selected = frameAt(frames, snapToCut({ frames, time: range.start, toward: 0 }));
   const start = findCopyStart({
     start: range.start,
     frameRate: exportArgs.frameRate,
     keyframes: await keyframesAround(track, range.start),
+    frame: { start: frameStart(frames, selected), end: frameEnd(frames, selected) },
   });
   if (start === null) return null;
   const copied = await convert({
@@ -428,7 +454,7 @@ async function reencode(args: {
       // Bake the turn and flip into the pixels so the crop lands the same in every player.
       allowTransformationMetadata: false,
       ...(plan.kind === "reencode" && plan.crop !== null ? { crop: plan.crop } : {}),
-      ...(retime === null ? {} : { process: retimeVideo(retime) }),
+      ...(retime === null ? {} : { process: retimeVideo(retime, args.exportArgs.frames) }),
     },
     audio: args.audio,
     keyHints: args.exportArgs.keyHints,
@@ -464,7 +490,19 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
   const first = ranges[0];
   const last = ranges.at(-1);
   if (first === undefined || last === undefined) throw new Error("Nothing to export.");
-  const audioRanges = { ranges, fadeIn: selected.plan.fadeIn, fadeOut: selected.plan.fadeOut };
+  // Packets and decoded frames that share a timestamp carry only that timestamp, so a cut
+  // between them reads from the timestamp and retimes the frames apart instead of copying.
+  const { frames } = selected;
+  const cutsShared = ranges.some(
+    (r) => sharedTimestampAt(frames, r.start) !== null || sharedTimestampAt(frames, r.end) !== null,
+  );
+  const readFrom = sharedTimestampAt(frames, first.start) ?? first.start;
+  const audioRanges = {
+    ranges,
+    fadeIn: selected.plan.fadeIn,
+    fadeOut: selected.plan.fadeOut,
+    cutsSharedFrames: cutsShared,
+  };
   const encodableAudio = await encodableAudioCodecs();
   const target = await resolveVideoExportFormat({
     ...audioRanges,
@@ -480,9 +518,9 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
       ? { ...selected, plan: { ...selected.plan, format: target.format } }
       : selected;
   const { plan } = args;
-  const trim: Trim = { start: first.start, end: last.end };
+  const trim: Trim = { start: readFrom, end: last.end };
   const retime: Retime = { ranges, trimStart: trim.start };
-  const framesMove = ranges.length > 1 || ranges.some((r) => r.speed !== 1);
+  const framesMove = cutsShared || ranges.length > 1 || ranges.some((r) => r.speed !== 1);
   const samplesChange = audioNeedsProcessing(audioRanges);
 
   const audioChoice = chooseAudioExport({
@@ -503,7 +541,7 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
   const input = new Input({ source: new BlobSource(args.file), formats: ALL_FORMATS });
   try {
     const copied =
-      plan.kind === "trim"
+      plan.kind === "trim" && !cutsShared
         ? await tryCopyTrim({ input, exportArgs: args, range: plan.range, audio })
         : null;
     const result =

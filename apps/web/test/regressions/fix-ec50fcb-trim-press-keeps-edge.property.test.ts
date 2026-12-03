@@ -1,4 +1,5 @@
 import * as fc from "fast-check";
+import { uniformFrameTimes } from "@edit-here/core";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -100,6 +101,7 @@ describe("fix ec50fcb: pressing a trim grip previews and keeps the committed edg
             createElement(Timeline, {
               duration,
               frameRate: fps,
+              frames: uniformFrameTimes({ fps, duration }),
               segments: [
                 { id: "a", start: 0, end: trim.in, deleted: true },
                 { id: "b", start: trim.in, end: trim.out, deleted: false },

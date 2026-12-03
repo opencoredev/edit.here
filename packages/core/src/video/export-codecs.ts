@@ -118,14 +118,21 @@ export type AudioRanges = {
   readonly ranges: readonly AudioRange[];
   readonly fadeIn: number;
   readonly fadeOut: number;
+  /**
+   * A cut falls between frames that share a timestamp. The export reads those frames apart by
+   * decode order, so audio packets copied whole would run past the cut; the audio is cut instead.
+   */
+  readonly cutsSharedFrames?: boolean | undefined;
 };
 
 /**
  * Whether the audio samples must be decoded and rewritten instead of copied: several ranges
- * (cut points or per-clip settings), any audible range with a volume or speed change, or a fade.
+ * (cut points or per-clip settings), any audible range with a volume or speed change, a fade, or
+ * a cut between frames that share a timestamp.
  */
 export function audioNeedsProcessing(audio: AudioRanges): boolean {
   if (audio.ranges.length > 1 || audio.fadeIn > 0 || audio.fadeOut > 0) return true;
+  if (audio.cutsSharedFrames === true) return true;
   return audio.ranges.some((r) => !r.muted && (r.volume !== 1 || r.speed !== 1));
 }
 
@@ -205,12 +212,23 @@ export function findCopyStart(args: {
   readonly frameRate: number;
   /** Keyframe timestamps near the in point, in seconds (e.g. the one at or before, and the next). */
   readonly keyframes: readonly number[];
+  /**
+   * The selected frame's span on the file's frame times. On a variable-rate file a keyframe within
+   * half a nominal frame can still be another frame, so only a keyframe inside this span counts.
+   * The frame times are the packets' own timestamps, so the span is matched to the microsecond:
+   * packets ticks apart are different pictures.
+   */
+  readonly frame?: { readonly start: number; readonly end: number } | undefined;
 }): number | null {
   const tolerance = 0.5 / args.frameRate + 1e-6;
+  const { frame } = args;
   let best: number | null = null;
   for (const keyframe of args.keyframes) {
     const distance = Math.abs(keyframe - args.start);
     if (distance > tolerance) continue;
+    if (frame !== undefined && (keyframe < frame.start - 1e-6 || keyframe >= frame.end - 1e-6)) {
+      continue;
+    }
     if (best === null || distance < Math.abs(best - args.start)) best = keyframe;
   }
   return best;
@@ -218,20 +236,25 @@ export function findCopyStart(args: {
 
 /**
  * Whether a packet-copy result matches the selection: the video starts at zero (within half a
- * frame) and ends within one frame of the selected duration. B-frames past the out point can
- * stretch a copy; a result that fails this check is re-encoded instead.
+ * frame), ends within one frame of the selected duration, and shows no picture at or past the
+ * out point. With B-frames the picture at the out point decodes before the last kept ones, so a
+ * copy can keep it; a result that fails this check is re-encoded instead.
  */
 export function isCopyExact(args: {
   readonly expectedDuration: number;
   readonly frameRate: number;
-  /** First and end timestamps of the output's video track, in seconds. */
-  readonly output: { readonly start: number; readonly end: number };
+  /**
+   * First and end timestamps of the output's video track, and the latest picture's timestamp, in
+   * seconds.
+   */
+  readonly output: { readonly start: number; readonly end: number; readonly lastStart: number };
 }): boolean {
   const frame = 1 / args.frameRate;
   const epsilon = 1e-6;
   return (
     Math.abs(args.output.start) <= frame / 2 + epsilon &&
-    Math.abs(args.output.end - args.expectedDuration) <= frame + epsilon
+    Math.abs(args.output.end - args.expectedDuration) <= frame + epsilon &&
+    args.output.lastStart < args.expectedDuration - epsilon
   );
 }
 
