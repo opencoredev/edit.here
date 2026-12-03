@@ -523,38 +523,38 @@ export function PreviewStage({
   // pixel, so the screen shows exactly what the export writes.
   const devicePixelsPerOutputPixel = viewport.zoom * k * scale * window.devicePixelRatio;
   const pixelExact = Math.abs(devicePixelsPerOutputPixel - 1) < 1e-6;
+  // This effect owns the content's `left` and `top`: the shift a growing drag adds and, at one
+  // export pixel per device pixel, the nudge onto a whole device pixel. An odd size centered in
+  // the stage lands on a half pixel, which the browser would resample the canvas to draw.
+  const offset = pixelExact ? { x: shift.x * viewport.zoom, y: shift.y * viewport.zoom } : shift;
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (content === null) return;
-    content.style.translate = "";
+    content.style.left = `${offset.x}px`;
+    content.style.top = `${offset.y}px`;
     if (!pixelExact) return;
     const ratio = window.devicePixelRatio;
     const at = content.getBoundingClientRect();
-    const dx = Math.round(at.left * ratio) / ratio - at.left;
-    const dy = Math.round(at.top * ratio) / ratio - at.top;
-    if (dx !== 0 || dy !== 0) content.style.translate = `${dx}px ${dy}px`;
+    content.style.left = `${offset.x + Math.round(at.left * ratio) / ratio - at.left}px`;
+    content.style.top = `${offset.y + Math.round(at.top * ratio) / ratio - at.top}px`;
   });
   // At one export pixel per device pixel the zoom goes into the layout instead of a CSS scale, so
   // nothing resamples the canvas: same place on screen, unscaled boxes. `ek` is CSS pixels per
   // output pixel in the content box, and `cssZoom` what is left for the transform.
-  const ek = pixelExact ? k * viewport.zoom : k;
+  const ek = pixelExact ? 1 / (scale * window.devicePixelRatio) : k;
   const cssZoom = pixelExact ? 1 : viewport.zoom;
   // `--stage-zoom` lets overlays keep handles and outlines at a constant on-screen size.
   const contentStyle: CSSProperties & Record<"--stage-zoom", number> = pixelExact
     ? {
         width: layout.output.width * ek,
         height: layout.output.height * ek,
-        left: shifted ? shift.x * viewport.zoom : undefined,
-        top: shifted ? shift.y * viewport.zoom : undefined,
-        transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0)`,
+        transform: `translate(${Math.round(viewport.x)}px, ${Math.round(viewport.y)}px)`,
         willChange: dragging ? "transform" : undefined,
         "--stage-zoom": cssZoom,
       }
     : {
         width: display.width,
         height: display.height,
-        left: shifted ? shift.x : undefined,
-        top: shifted ? shift.y : undefined,
         transform: atFit
           ? undefined
           : `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
