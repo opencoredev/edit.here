@@ -20,7 +20,8 @@ const TONE_CLASS = { info: "text-brand", success: "text-ok", error: "text-danger
  * Status toasts, top center under the header and the editor's tool bar (the editor publishes
  * that height as `--editor-chrome-top`). On phones the tools sit at the bottom, so they sit right
  * under the header. `held` keeps its own place above the single `toast` slot. The editor machine
- * owns their lifetime and auto-dismiss.
+ * owns their lifetime and auto-dismiss. The bar sits under Graphical's menus, popovers and
+ * tooltips (`.ui-positioner`, z-index 40), so a held toast never covers an open menu.
  */
 export function ToastBar({
   held,
@@ -35,7 +36,7 @@ export function ToastBar({
     <div
       aria-live="polite"
       aria-atomic="true"
-      className="pointer-events-none fixed inset-x-0 top-[calc(52px+var(--editor-chrome-top,8px))] z-50 flex flex-col items-center gap-2 px-4 max-sm:top-14 max-sm:px-2.5"
+      className="pointer-events-none fixed inset-x-0 top-[calc(52px+var(--editor-chrome-top,8px))] z-35 flex flex-col items-center gap-2 px-4 max-sm:top-14 max-sm:px-2.5"
     >
       <AnimatePresence initial={false}>
         {held === null ? null : <Toast key={held.id} toast={held} onDismiss={onDismiss} />}
@@ -58,32 +59,44 @@ function Toast({ toast, onDismiss }: { toast: ToastMessage; onDismiss: (id: numb
       exit={reduced === true ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       style={{ transformOrigin: "top center" }}
-      className="alloy-panel pointer-events-auto flex max-w-[min(560px,100%)] items-center gap-3 py-2.5 pr-2 pl-3.5 text-sm text-ink shadow-lg"
+      className="alloy-panel pointer-events-auto flex max-w-[min(560px,100%)] flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5 pr-2 pl-3.5 text-sm text-ink shadow-lg"
     >
       {(() => {
         const glyph = TONE_ICON[toast.tone];
         return <Icon icon={glyph} className={`size-4 shrink-0 ${TONE_CLASS[toast.tone]}`} />;
       })()}
-      <span className="min-w-0 flex-1">{toast.message}</span>
-      {toast.action === undefined ? null : (
-        <Button
-          variant="secondary"
-          className="h-7! shrink-0"
-          onClick={() => {
-            if (toast.action?.run() !== false) onDismiss(toast.id);
-          }}
-        >
-          {toast.action.label}
-        </Button>
-      )}
-      <button
-        type="button"
-        onClick={() => onDismiss(toast.id)}
-        className="rounded-xs p-1 text-ink-muted hover:bg-n3 hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
-        aria-label="Dismiss"
+      {/* On phones a toast with an action gives the message the whole width and puts its buttons
+          on a row of their own, so the message doesn't wrap a word per line beside them. */}
+      <span
+        className={
+          toast.action === undefined
+            ? "min-w-0 flex-1"
+            : "min-w-0 flex-1 max-sm:basis-[calc(100%-1.75rem)]"
+        }
       >
-        <Icon icon={Cancel01Icon} className="size-3.5" />
-      </button>
+        {toast.message}
+      </span>
+      <div className="ml-auto flex shrink-0 items-center gap-3">
+        {toast.action === undefined ? null : (
+          <Button
+            variant="secondary"
+            className="h-7! shrink-0"
+            onClick={() => {
+              if (toast.action?.run() !== false) onDismiss(toast.id);
+            }}
+          >
+            {toast.action.label}
+          </Button>
+        )}
+        <button
+          type="button"
+          onClick={() => onDismiss(toast.id)}
+          className="rounded-xs p-1 text-ink-muted hover:bg-n3 hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
+          aria-label="Dismiss"
+        >
+          <Icon icon={Cancel01Icon} className="size-3.5" />
+        </button>
+      </div>
     </m.div>
   );
 }
