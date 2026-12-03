@@ -6,8 +6,8 @@ import {
   dotGridSpacing,
   imageLayoutsEqual,
   isFitViewport,
+  layoutsFitCanvas,
   resolveExportBackground,
-  SAFE_CANVAS_PIXELS,
   sameRect,
   stageMaxZoom,
   type AnnotationListChange,
@@ -238,8 +238,8 @@ export function PreviewStage({
     [fitState, exportLayout, image.size, fullScale],
   );
   // Full-resolution canvases only up to the area every browser allocates (iOS caps it), checked
-  // before this render sizes any canvas.
-  const fitsCanvas = exportLayout.output.width * exportLayout.output.height <= SAFE_CANVAS_PIXELS;
+  // before this render sizes any canvas: the live layout and the committed one a drag caches in.
+  const fitsCanvas = layoutsFitCanvas([exportLayout, exportFitLayout]);
   const full = fullDetail && fitsCanvas;
   const source = full ? image.full : image.preview;
   const layers = full ? fullLayers : previewLayers;

@@ -14,11 +14,13 @@ import {
   FULL_RECT,
   baseImageShift,
   imageLayoutsEqual,
+  layoutsFitCanvas,
   quarterTurns,
   redactionCellSize,
   redoImageState,
   resolveExportBackground,
   rotationFromQuarterTurns,
+  SAFE_CANVAS_PIXELS,
   scaleToFitArea,
   scaleToFitEdge,
   suggestedFrameSize,
@@ -197,6 +199,37 @@ describe("baseImageShift", () => {
     expect(baseImageShift(base, cropped)).toBeNull();
     expect(baseImageShift(base, smaller)).toBeNull();
     expect(baseImageShift(base, { ...base, baseRadius: 6 })).toBeNull();
+  });
+});
+
+describe("layoutsFitCanvas", () => {
+  // 5000×3400 cropped to 3000×3000, frame off.
+  const source = { width: 5000, height: 3400 };
+  const geometry: ImageGeometry = {
+    rotation: 0,
+    flipX: false,
+    crop: { x: 0, y: 0, width: 3000 / 5000, height: 3000 / 3400 },
+  };
+  const at = (bounds: { x: number; y: number; width: number; height: number }) =>
+    computeImageLayout({ source, geometry, frame: DEFAULT_FRAME_CONFIG, bounds });
+
+  it("fits only when every layout the stage sizes a canvas for fits SAFE_CANVAS_PIXELS", () => {
+    // Committed: a layer grows the output to 6000×3000, 18M px, past the cap.
+    const committed = at({ x: 0, y: 0, width: 2, height: 1 });
+    // Live: the layer dragged back over the base image, 3000×3000.
+    const live = at({ x: 0, y: 0, width: 1, height: 1 });
+    expect(committed.output).toEqual({ width: 6000, height: 3000 });
+    expect(live.output).toEqual({ width: 3000, height: 3000 });
+    expect(layoutsFitCanvas([live])).toBe(true);
+    // The drag still caches canvases in the committed layout, so full detail must stay off.
+    expect(layoutsFitCanvas([live, committed])).toBe(false);
+    expect(layoutsFitCanvas([committed, live])).toBe(false);
+  });
+
+  it("allows exactly SAFE_CANVAS_PIXELS and nothing past it", () => {
+    const edge = Math.sqrt(SAFE_CANVAS_PIXELS);
+    expect(layoutsFitCanvas([{ output: { width: edge, height: edge } }])).toBe(true);
+    expect(layoutsFitCanvas([{ output: { width: edge + 1, height: edge } }])).toBe(false);
   });
 });
 

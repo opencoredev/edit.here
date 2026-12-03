@@ -285,6 +285,14 @@ export function scaleLayoutToFitArea(args: {
 /** Largest canvas area iOS Safari will allocate. Desktop browsers allow far more. */
 export const SAFE_CANVAS_PIXELS = 16_777_216;
 
+/**
+ * Whether every layout fits a canvas of `SAFE_CANVAS_PIXELS`. Pass every layout a render sizes
+ * canvases from: during a drag the stage caches canvases in the layout the drag started from.
+ */
+export function layoutsFitCanvas(layouts: readonly Pick<ImageLayout, "output">[]): boolean {
+  return layouts.every(({ output }) => output.width * output.height <= SAFE_CANVAS_PIXELS);
+}
+
 /** Frame defaults sized to the image, so a 4K screenshot and a small crop both look framed. */
 export function suggestedFrameSize(source: ImageSize): Pick<FrameConfig, "padding" | "radius"> {
   const longest = Math.max(source.width, source.height);
