@@ -488,6 +488,28 @@ describe("running out of quota", () => {
     expect(ids.toSorted()).toEqual(["a", "b"]);
   });
 
+  it("gives up when dropping as many bytes as the save puts still doesn't make room", async () => {
+    quota = limitBlobQuota(200_000);
+    await inTab(await openTab(), async (s) => {
+      await s.saveWorkspace(record({ id: "old", bytes: 10_000 }), { activate: true });
+      await s.saveWorkspace(record({ id: "mid", bytes: 150_000 }), { activate: true });
+    });
+    // "old" records far more bytes than it holds, so dropping it frees less than counted.
+    await patchLegacyHeader("old", (header) => {
+      header["bytes"] = 300_000;
+    });
+    const reasons: string[] = [];
+    const onUnsaved = (reason: string) => reasons.push(reason);
+    expect(
+      await inTab(await openTab(), (s) =>
+        s.saveWorkspace(record({ id: "big", bytes: 100_000 }), { activate: true, onUnsaved }),
+      ),
+    ).toBe(false);
+    expect(reasons).toEqual(["full"]);
+    const ids = (await inTab(await openTab(), (s) => s.listRecentWorkspaces())).map((r) => r.id);
+    expect(ids).toEqual(["mid"]);
+  });
+
   it("makes room by dropping an unopened project saved before sizes were recorded", async () => {
     quota = limitBlobQuota(200_000);
     await inTab(await openTab(), async (s) => {

@@ -904,7 +904,10 @@ async function freeSpaceFor(
           })
         : [];
     const entries = stored.map(({ id, updatedAt, bytes }) => ({ id, updatedAt, bytes }));
-    const sure = recentToEvict({ entries, keep: record.id, need: incoming - freed });
+    // Once this save dropped as many recorded bytes as it puts and still doesn't fit, dropping
+    // more is guesswork (a file read back elsewhere can keep its space charged): it is full.
+    const sure =
+      freed < incoming ? recentToEvict({ entries, keep: record.id, need: incoming - freed }) : null;
     const missing =
       estimate !== null && estimate.usage + incoming > estimate.quota
         ? estimate.usage + incoming - estimate.quota
