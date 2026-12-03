@@ -51,6 +51,7 @@ import {
   type RedactionRepaintPlan,
 } from "@edit-here/core";
 import { paintCanvasBackground } from "./paint-background";
+import { withoutColorProfile } from "./color-profile";
 import { encodePngCompact, PNG_COMPACT_MAX_PIXELS } from "./png-encode";
 
 export type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
@@ -885,9 +886,11 @@ async function canvasToBlob(
   if (isPageCanvas(canvas)) {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
     if (blob === null) throw new Error("The browser could not encode the image.");
-    return blob;
+    return withoutColorProfile(blob);
   }
-  return canvas.convertToBlob(quality === undefined ? { type } : { type, quality });
+  return withoutColorProfile(
+    await canvas.convertToBlob(quality === undefined ? { type } : { type, quality }),
+  );
 }
 
 /** The layout for `state`, with the composition grown to hold its image layers. */

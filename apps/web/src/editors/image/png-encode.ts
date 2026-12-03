@@ -81,7 +81,8 @@ function chunk(type: string, data: Bytes): readonly Bytes[] {
 }
 
 function isOpaque(data: Uint8ClampedArray): boolean {
-  for (let i = 3; i < data.length; i += 4) if (data[i] !== 255) return false;
+  const words = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+  for (let i = 0; i < words.length; i++) if (words[i]! < 0xff000000) return false;
   return true;
 }
 
@@ -135,10 +136,12 @@ function writeRow(
         out.set(data.subarray(start, end), o);
         return;
       }
-      for (let i = start; i < end; i += 4) {
-        out[o] = data[i]!;
-        out[o + 1] = data[i + 1]!;
-        out[o + 2] = data[i + 2]!;
+      const words = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+      for (let i = start >> 2, last = end >> 2; i < last; i++) {
+        const word = words[i]!;
+        out[o] = word;
+        out[o + 1] = word >>> 8;
+        out[o + 2] = word >>> 16;
         o += 3;
       }
       return;
