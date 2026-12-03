@@ -1,0 +1,369 @@
+{
+  "note": "Holdout scenarios for crash-fuzz.mjs. Never run while climbing; report HOLDOUT once at the end.",
+  "scenarios": [
+    {
+      "id": "h-extras-churn",
+      "tabs": ["A"],
+      "kill": "A",
+      "steps": [
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p1",
+          "rev": 1,
+          "t": 1,
+          "size": 153600,
+          "extras": [["e1", "v1", 81920]]
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p2",
+          "rev": 1,
+          "t": 2,
+          "size": 153600
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p1",
+          "rev": 2,
+          "t": 3,
+          "size": 153600,
+          "extras": [
+            ["e1", "v2", 92160],
+            ["e3", "v1", 40960]
+          ],
+          "kill": true
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p2",
+          "rev": 2,
+          "t": 4,
+          "size": 153600,
+          "extras": [["e9", "v1", 61440]],
+          "activate": false,
+          "kill": true
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p1",
+          "rev": 3,
+          "t": 5,
+          "size": 153600,
+          "extras": [["e3", "v1", 40960]],
+          "kill": true
+        }
+      ]
+    },
+    {
+      "id": "h-stale-save-after-delete",
+      "tabs": ["A", "B"],
+      "kill": "B",
+      "steps": [
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p1",
+          "rev": 1,
+          "t": 1,
+          "size": 204800
+        },
+        {
+          "tab": "B",
+          "op": "open",
+          "id": "p1"
+        },
+        {
+          "tab": "A",
+          "op": "delete",
+          "id": "p1"
+        },
+        {
+          "tab": "B",
+          "op": "save",
+          "id": "p1",
+          "rev": 2,
+          "t": 2,
+          "size": 204800,
+          "kill": true
+        },
+        {
+          "tab": "B",
+          "op": "save",
+          "id": "p2",
+          "rev": 1,
+          "t": 3,
+          "size": 204800,
+          "kill": true
+        }
+      ]
+    },
+    {
+      "id": "h-stale-save-after-clear",
+      "tabs": ["A", "B"],
+      "kill": "B",
+      "steps": [
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p1",
+          "rev": 1,
+          "t": 1,
+          "size": 204800
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p2",
+          "rev": 1,
+          "t": 2,
+          "size": 204800
+        },
+        {
+          "tab": "B",
+          "op": "open",
+          "id": "p2"
+        },
+        {
+          "tab": "A",
+          "op": "clear"
+        },
+        {
+          "tab": "B",
+          "op": "save",
+          "id": "p2",
+          "rev": 2,
+          "t": 3,
+          "size": 204800,
+          "kill": true
+        },
+        {
+          "tab": "B",
+          "op": "home",
+          "kill": true
+        }
+      ]
+    },
+    {
+      "id": "h-quota-borrow-two",
+      "tabs": ["A"],
+      "kill": "A",
+      "quota": 5242880,
+      "steps": [
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p1",
+          "rev": 1,
+          "t": 1,
+          "size": 1572864
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p2",
+          "rev": 1,
+          "t": 2,
+          "size": 1572864
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p3",
+          "rev": 1,
+          "t": 3,
+          "size": 1048576
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p4",
+          "rev": 1,
+          "t": 4,
+          "size": 2621440,
+          "kill": true
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p3",
+          "rev": 2,
+          "t": 5,
+          "size": 1048576,
+          "extras": [["e1", "v1", 524288]],
+          "kill": true
+        }
+      ]
+    },
+    {
+      "id": "h-prune-from-home",
+      "tabs": ["A"],
+      "kill": "A",
+      "steps": [
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p1",
+          "rev": 1,
+          "t": 1,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p2",
+          "rev": 1,
+          "t": 2,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p3",
+          "rev": 1,
+          "t": 3,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p4",
+          "rev": 1,
+          "t": 4,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p5",
+          "rev": 1,
+          "t": 5,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p6",
+          "rev": 1,
+          "t": 6,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p7",
+          "rev": 1,
+          "t": 7,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p8",
+          "rev": 1,
+          "t": 8,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p9",
+          "rev": 1,
+          "t": 9,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p10",
+          "rev": 1,
+          "t": 10,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p11",
+          "rev": 1,
+          "t": 11,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p12",
+          "rev": 1,
+          "t": 12,
+          "size": 4096
+        },
+        {
+          "tab": "A",
+          "op": "home"
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p13",
+          "rev": 1,
+          "t": 13,
+          "size": 4096,
+          "activate": false,
+          "kill": true
+        },
+        {
+          "tab": "A",
+          "op": "open",
+          "id": "p13",
+          "kill": true
+        }
+      ]
+    },
+    {
+      "id": "h-open-races-delete",
+      "tabs": ["A", "B"],
+      "kill": "A",
+      "steps": [
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p1",
+          "rev": 1,
+          "t": 1,
+          "size": 204800
+        },
+        {
+          "tab": "A",
+          "op": "save",
+          "id": "p2",
+          "rev": 1,
+          "t": 2,
+          "size": 204800
+        },
+        {
+          "tab": "A",
+          "op": "home"
+        },
+        {
+          "tab": "B",
+          "op": "open",
+          "id": "p1"
+        },
+        {
+          "tab": "A",
+          "op": "open",
+          "id": "p1",
+          "kill": true
+        }
+      ],
+      "race": {
+        "tab": "B",
+        "op": "delete",
+        "id": "p1"
+      }
+    }
+  ]
+}
