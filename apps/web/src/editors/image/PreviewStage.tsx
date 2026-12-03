@@ -519,25 +519,55 @@ export function PreviewStage({
     pixels.width > 0 ? Math.round(((viewport.zoom * fitDisplay.width) / pixels.width) * 100) : 100;
   const atFit = isFitViewport(viewport);
   const shifted = shift.x !== 0 || shift.y !== 0;
+  // One export pixel per device pixel: the stage then lands every canvas pixel on a whole device
+  // pixel, so the screen shows exactly what the export writes.
+  const devicePixelsPerOutputPixel = viewport.zoom * k * scale * window.devicePixelRatio;
+  const pixelExact = Math.abs(devicePixelsPerOutputPixel - 1) < 1e-6;
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (content === null) return;
+    content.style.translate = "";
+    if (!pixelExact) return;
+    const ratio = window.devicePixelRatio;
+    const at = content.getBoundingClientRect();
+    const dx = Math.round(at.left * ratio) / ratio - at.left;
+    const dy = Math.round(at.top * ratio) / ratio - at.top;
+    if (dx !== 0 || dy !== 0) content.style.translate = `${dx}px ${dy}px`;
+  });
+  // At one export pixel per device pixel the zoom goes into the layout instead of a CSS scale, so
+  // nothing resamples the canvas: same place on screen, unscaled boxes. `ek` is CSS pixels per
+  // output pixel in the content box, and `cssZoom` what is left for the transform.
+  const ek = pixelExact ? k * viewport.zoom : k;
+  const cssZoom = pixelExact ? 1 : viewport.zoom;
   // `--stage-zoom` lets overlays keep handles and outlines at a constant on-screen size.
-  const contentStyle: CSSProperties & Record<"--stage-zoom", number> = {
-    width: display.width,
-    height: display.height,
-    left: shifted ? shift.x : undefined,
-    top: shifted ? shift.y : undefined,
-    transform: atFit
-      ? undefined
-      : `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
-    // Zoom about where the fitted composition's center is, which a growing drag moves off center.
-    transformOrigin: shifted
-      ? `${display.width / 2 - shift.x}px ${display.height / 2 - shift.y}px`
-      : "center center",
-    willChange: dragging ? "transform" : undefined,
-    "--stage-zoom": viewport.zoom,
-  };
+  const contentStyle: CSSProperties & Record<"--stage-zoom", number> = pixelExact
+    ? {
+        width: layout.output.width * ek,
+        height: layout.output.height * ek,
+        left: shifted ? shift.x * viewport.zoom : undefined,
+        top: shifted ? shift.y * viewport.zoom : undefined,
+        transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0)`,
+        willChange: dragging ? "transform" : undefined,
+        "--stage-zoom": cssZoom,
+      }
+    : {
+        width: display.width,
+        height: display.height,
+        left: shifted ? shift.x : undefined,
+        top: shifted ? shift.y : undefined,
+        transform: atFit
+          ? undefined
+          : `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
+        // Zoom about where the fitted composition's center is, which a growing drag moves off center.
+        transformOrigin: shifted
+          ? `${display.width / 2 - shift.x}px ${display.height / 2 - shift.y}px`
+          : "center center",
+        willChange: dragging ? "transform" : undefined,
+        "--stage-zoom": cssZoom,
+      };
   const contentBox = {
     ...placeRect(layout.content, layout.output),
-    borderRadius: layout.radius * k,
+    borderRadius: layout.radius * ek,
   };
   // A drafting dot grid behind the canvas that pans and zooms with it.
   const spacing = dotGridSpacing(viewport.zoom);
@@ -560,7 +590,7 @@ export function PreviewStage({
             className={`absolute inset-0 overflow-hidden ${background.kind === "transparent" ? "checkerboard" : ""}`}
             style={backgroundStyle(background)}
           >
-            <FrameShadowShapes layout={layout} k={k} />
+            <FrameShadowShapes layout={layout} k={ek} />
             <div className="absolute overflow-hidden" style={contentBox}>
               <canvas ref={canvasRef} role="img" aria-label={label} className="block size-full" />
             </div>
@@ -570,7 +600,7 @@ export function PreviewStage({
                 className="pointer-events-none absolute"
                 style={{
                   ...contentBox,
-                  boxShadow: `inset 0 0 0 ${layout.hairline * k}px ${HAIRLINE_COLOR}`,
+                  boxShadow: `inset 0 0 0 ${layout.hairline * ek}px ${HAIRLINE_COLOR}`,
                 }}
               />
             ) : null}
