@@ -9,3 +9,4 @@ coverage
 .DS_Store
 .vercel
 .env*
+apps/web/bench/fixtures/generated/

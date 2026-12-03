@@ -872,10 +872,11 @@ async function canvasToBlob(
   type: ImageExportFormat,
   quality: number | undefined,
 ): Promise<Blob> {
-  // The compact encoder runs only in the export worker, where its work can't hold up the page.
+  // The compact encoder runs only in the export worker (no document), where its work can't hold
+  // up the page; the page's own export, on whatever canvas, keeps the browser's encoder.
   if (
     type === "image/png" &&
-    !isPageCanvas(canvas) &&
+    typeof document === "undefined" &&
     canvas.width * canvas.height <= PNG_COMPACT_MAX_PIXELS
   ) {
     const blob = await encodePngCompact(
