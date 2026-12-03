@@ -23,14 +23,15 @@
  *     beep where none should be, costs 10 (100 ms).
  * A case that fails to run (timeout, no download, a barcode the page can't read) costs 1000.
  *
- * Scorer extension. Ten more cases cover what the frozen 29 never reach; the frozen cases,
+ * Scorer extension. Eleven more cases cover what the frozen 29 never reach; the frozen cases,
  * their expected outputs and every threshold are unchanged. The "copy" script runs trim-key with
  * MP4 picked in the Export menu, so an H.264 trim takes the packet-copy path next to B-frames.
  * Fixtures in fixtures/frames-ext/ (make-frame-extension.mjs, its own frames.json) add a fixed
  * I B B P file cut where the next P frame decodes first, a keyframe 56 microseconds before the
  * next frame, and one second of picture under six seconds of sound, with the sound running on
  * after the picture or starting a second before it. ["seek", s] clicks the timeline at s seconds;
- * a mark there is on the indexed frame under the playhead, not the barcode Chromium shows.
+ * a mark there is on the indexed frame under the playhead, and a barcode on screen that isn't that
+ * frame costs the frames between them. "dense-step" steps onto that frame with the arrows.
  * Where no picture covers s, the truth is s itself: I, O and S cut there, the kept audio is scored
  * by its beeps, and a playhead that doesn't stay within half a frame of s costs the frames it moved.
  *
@@ -186,6 +187,13 @@ const EXTENSION_SCRIPTS = {
     ["seek", 1.035],
     ["key", "i"],
   ],
+  // Right from frame 29 onto 30 and 31, each shown on screen, then in on 31.
+  "dense-step": [
+    ["format", "MP4"],
+    ["seek", 0.98],
+    ["step", 2 / 30],
+    ["key", "i"],
+  ],
   "audio-out": [
     ["seek", 4.5],
     ["key", "o"],
@@ -208,6 +216,7 @@ const EXTENSION_CASES = [
   ...[
     ["h264-bframes.mp4", "copy-out"],
     ["h264-dense.mp4", "copy-in"],
+    ["h264-dense.mp4", "dense-step"],
     ["h264-tail.mp4", "audio-out"],
     ["h264-tail.mp4", "audio-split"],
     ["h264-lead.mp4", "audio-in"],
@@ -215,9 +224,10 @@ const EXTENSION_CASES = [
 ];
 const EXTENSION_IDS =
   "h264-30.mp4 copy|h264-2997.mp4 copy|h264-23976.mp4 copy|h264-5994.mp4 copy|h264-vfr.mp4 copy|" +
-  "h264-bframes.mp4 copy-out|h264-dense.mp4 copy-in|h264-tail.mp4 audio-out|" +
+  "h264-bframes.mp4 copy-out|h264-dense.mp4 copy-in|h264-dense.mp4 dense-step|" +
+  "h264-tail.mp4 audio-out|" +
   "h264-tail.mp4 audio-split|h264-lead.mp4 audio-in";
-const EXPECTED_EXTENSION_CASES = 10;
+const EXPECTED_EXTENSION_CASES = 11;
 
 // ---------------------------------------------------------------------------------------------
 // The edit as the user saw it, in frames
@@ -942,6 +952,10 @@ async function runCase(env, c) {
         const pictureEnd = table.pictureEnd ?? table.end;
         if (a >= table.times[0] && a < pictureEnd) {
           seekFrame = table.times.findLastIndex((t) => t <= now + 5e-4);
+          if (shown !== seekFrame) {
+            stepError += Math.abs(shown - seekFrame);
+            if (stepNotes.length < 4) stepNotes.push("seek " + a + "→" + shown + "≠" + seekFrame);
+          }
         } else {
           audioOnlyAt = a;
           const moved = Math.round(Math.abs(now - a) * fps);
