@@ -580,6 +580,52 @@ describe("running out of quota", () => {
     expect(ids).toEqual(["c", "b"]);
   });
 
+  it("keeps projects whose files another tab holds when dropping them can't free space", async () => {
+    const held = new Set(["a", "b"]);
+    quota = limitBlobQuota(200_000, { heldElsewhere: (key) => held.has(key.split(":")[0]!) });
+    const saving = await openTab();
+    await inTab(saving, async (s) => {
+      await s.saveWorkspace(record({ id: "a", bytes: 80_000 }), { activate: true });
+      await s.saveWorkspace(record({ id: "b", bytes: 80_000 }), { activate: true });
+    });
+    const holding = await openTab();
+    const open = await inTab(holding, async (s) => [
+      await s.loadWorkspaceById("a"),
+      await s.loadWorkspaceById("b"),
+    ]);
+    expect(open.map((p) => p?.file.size)).toEqual([80_000, 80_000]);
+    const reasons: string[] = [];
+    const onUnsaved = (reason: string) => reasons.push(reason);
+    expect(
+      await inTab(saving, (s) =>
+        s.saveWorkspace(record({ id: "c", bytes: 100_000 }), { activate: true, onUnsaved }),
+      ),
+    ).toBe(false);
+    expect(reasons).toEqual(["full"]);
+    const ids = (await inTab(await openTab(), (s) => s.listRecentWorkspaces())).map((r) => r.id);
+    expect(ids.toSorted()).toEqual(["a", "b"]);
+    expect(open).toHaveLength(2);
+  });
+
+  it("drops a project no tab holds instead of an older one another tab holds", async () => {
+    quota = limitBlobQuota(200_000, { heldElsewhere: (key) => key.startsWith("a:") });
+    const saving = await openTab();
+    await inTab(saving, async (s) => {
+      await s.saveWorkspace(record({ id: "a", bytes: 60_000 }), { activate: true });
+      await s.saveWorkspace(record({ id: "b", bytes: 120_000 }), { activate: true });
+    });
+    const a = await inTab(await openTab(), (s) => s.loadWorkspaceById("a"));
+    expect(a?.file.size).toBe(60_000);
+    expect(
+      await inTab(saving, (s) =>
+        s.saveWorkspace(record({ id: "c", bytes: 80_000 }), { activate: true }),
+      ),
+    ).toBe(true);
+    const ids = (await inTab(await openTab(), (s) => s.listRecentWorkspaces())).map((r) => r.id);
+    expect(ids).toEqual(["c", "a"]);
+    expect(a?.id).toBe("a");
+  });
+
   it("waits for a save that frees space before clearing, and brings nothing back", async () => {
     const a = await openTab();
     const b = await openTab();
