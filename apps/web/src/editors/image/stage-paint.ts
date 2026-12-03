@@ -33,6 +33,7 @@ import {
   annotationPaintRect,
   context2d,
   createCanvas,
+  emptyCanvas,
   HAIRLINE_STROKE,
   paintComposition,
   roundedPath,
@@ -289,8 +290,21 @@ function drawEdged(edged: AnyCanvas, source: AnyCanvas, r: PixelRect, edge: Stag
 const RELEASE_AFTER_MS = 2000;
 
 export type StagePainter = {
-  /** Brings `display` to `next`, sizing it to the composition. */
-  readonly paint: (display: HTMLCanvasElement, next: StagePaint, edge: StageEdge | null) => void;
+  /**
+   * Brings `display` to `next`, sizing it to the composition. The work canvas it draws on holds
+   * at most `workPixels` pixels, or exactly the composition when that is larger.
+   */
+  readonly paint: (
+    display: HTMLCanvasElement,
+    next: StagePaint,
+    edge: StageEdge | null,
+    workPixels: number,
+  ) => void;
+  /**
+   * Empties the offscreen canvases the painter keeps and forgets what they held, so switching
+   * between preview and full pixels never holds both. The display keeps its pixels.
+   */
+  readonly retire: () => void;
 };
 
 export function createStagePainter(): StagePainter {
@@ -324,6 +338,7 @@ export function createStagePainter(): StagePainter {
     let target = edged;
     let r = rect;
     if (target === null || target.width !== width || target.height !== height) {
+      if (target !== null) emptyCanvas(target);
       target = createCanvas(width, height);
       edged = target;
       r = { x: 0, y: 0, width: display.width, height: display.height };
@@ -332,10 +347,28 @@ export function createStagePainter(): StagePainter {
     copyRect(display, target, r, edge.at);
   };
 
+  const dropWork = (): void => {
+    if (release !== null) {
+      clearTimeout(release);
+      release = null;
+    }
+    if (work !== null) emptyCanvas(work);
+    work = null;
+    workPaint = null;
+  };
+
   return {
-    paint(display, next, edge) {
+    retire() {
+      dropWork();
+      if (edged !== null) emptyCanvas(edged);
+      edged = null;
+    },
+    paint(display, next, edge, workPixels) {
       // Only 1:1 draws the edge; leaving it lets go of the full-resolution copy at once.
-      if (edge === null) edged = null;
+      if (edge === null && edged !== null) {
+        emptyCanvas(edged);
+        edged = null;
+      }
       const size = next.layout.content;
       const { width, height } = size;
       if (
@@ -357,11 +390,7 @@ export function createStagePainter(): StagePainter {
         show(display, next.under, toDisplay, edge);
         // Nothing is drawn over the cache at rest. Keep the work canvas a little in case another
         // gesture follows, then let it go rather than hold a composition-sized buffer.
-        release ??= setTimeout(() => {
-          release = null;
-          work = null;
-          workPaint = null;
-        }, RELEASE_AFTER_MS);
+        release ??= setTimeout(dropWork, RELEASE_AFTER_MS);
         return;
       }
       if (release !== null) {
@@ -371,17 +400,19 @@ export function createStagePainter(): StagePainter {
       // A picture is redacted again by sampling the work canvas, and a downsample's result depends
       // on the whole canvas it reads (its mipmaps), not only on the pixels it covers. So with
       // that to do, the work canvas is exactly the composition, like the export's; otherwise it
-      // only grows, within the canvas size every browser allocates.
+      // only grows, within the canvas size every browser allocates and `workPixels`.
       const exact = next.redactions.length > 0 && next.extras.some(isImageLayer);
       if (
         work === null ||
         work.width < width ||
         work.height < height ||
+        (work.width * work.height > workPixels &&
+          (work.width !== width || work.height !== height)) ||
         (exact && (work.width !== width || work.height !== height))
       ) {
-        const grown = exact ? size : grownCanvasSize(work, size);
+        const grown = exact ? size : grownCanvasSize(work, size, workPixels);
+        dropWork();
         work = createCanvas(grown.width, grown.height);
-        workPaint = null;
       }
       const changed = workPaint === null ? FULL : changedPixels(workPaint, next);
       const onWork = changed.kind === "region" ? closeOver(changed.rect, next) : changed;

@@ -78,6 +78,15 @@ export function createCanvas(width: number, height: number): AnyCanvas {
   return canvas;
 }
 
+/**
+ * Lets go of a canvas's pixels now: a 0×0 canvas has no backing store, where dropping the last
+ * reference frees it only once the garbage collector runs. Nothing may draw from it afterwards.
+ */
+export function emptyCanvas(canvas: AnyCanvas): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 /** True for a page canvas; false for an OffscreenCanvas, including in a worker (no DOM there). */
 function isPageCanvas(canvas: AnyCanvas): canvas is HTMLCanvasElement {
   return typeof HTMLCanvasElement !== "undefined" && canvas instanceof HTMLCanvasElement;
@@ -294,6 +303,11 @@ export type RedactedCanvasCache = {
    * pixels of the one it keeps.
    */
   readonly retain: (canvas: AnyCanvas) => void;
+  /**
+   * Empties every canvas the cache holds and forgets them. Call it only once nothing will draw
+   * from a canvas it returned: the next `render` starts over.
+   */
+  readonly retire: () => void;
 };
 
 /**
@@ -318,6 +332,17 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
   return {
     retain(canvas) {
       retained = canvas;
+    },
+    retire() {
+      // The canvas on screen or returned last may be a buffer already dropped from the list.
+      for (const canvas of [base, last, retained, ...buffers.map((b) => b.canvas)]) {
+        if (canvas !== null) emptyCanvas(canvas);
+      }
+      baseSource = null;
+      base = null;
+      buffers = [];
+      last = null;
+      retained = null;
     },
     render(args) {
       const { layout, geometry, sourceSize } = args;

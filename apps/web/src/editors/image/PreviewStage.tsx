@@ -8,6 +8,7 @@ import {
   fullDetailFits,
   isFitViewport,
   resolveExportBackground,
+  SAFE_CANVAS_PIXELS,
   sameRect,
   stageMaxZoom,
   type AnnotationListChange,
@@ -40,6 +41,7 @@ import {
   createCanvas,
   createRedactedCanvasCache,
   drawAnnotations,
+  emptyCanvas,
   layoutForState,
   NO_DRAFTS,
   paintFrame,
@@ -176,12 +178,50 @@ function FrameCanvas({
     canvas.height = layout.output.height;
     paintFrame(context2d(canvas), layout, background);
   }, [layout, background]);
+  // Leaving 1:1 lets go of the full-resolution frame at once rather than when it is collected.
+  useLayoutEffect(() => {
+    const canvas = ref.current;
+    return () => {
+      painted.current = null;
+      if (canvas !== null) emptyCanvas(canvas);
+    };
+  }, []);
   return <canvas ref={ref} aria-hidden="true" className="absolute inset-0 size-full" />;
 }
 
 const NO_ANNOTATIONS: readonly ImageAnnotation[] = [];
 const OTHER_CHANGE: AnnotationListChange = { kind: "other" };
 const NO_SHIFT: PixelOffset = { x: 0, y: 0 };
+
+type DrawnFrom = {
+  /**
+   * Notes the bitmap this render draws from. When it is another than the last one's, empties the
+   * held copies and calls `retire` for the other canvases drawn from the old one, before anything
+   * is drawn from the new one.
+   */
+  readonly switchTo: (source: ImageBitmap, retire: () => void) => void;
+  /** The composition copies on screen (call it from a layout effect). */
+  readonly hold: (copies: readonly AnyCanvas[]) => void;
+};
+
+function createDrawnFrom(): DrawnFrom {
+  let drawnFrom: ImageBitmap | null = null;
+  let held: readonly AnyCanvas[] = [];
+  return {
+    switchTo(source, retire) {
+      if (source === drawnFrom) return;
+      if (drawnFrom !== null) {
+        for (const copy of held) emptyCanvas(copy);
+        held = [];
+        retire();
+      }
+      drawnFrom = source;
+    },
+    hold(copies) {
+      held = copies;
+    },
+  };
+}
 
 /** A cached composition and the `textFontGeneration()` its text was drawn against. */
 type TextRaster = { readonly canvas: AnyCanvas; readonly fonts: number };
@@ -265,6 +305,24 @@ export function PreviewStage({
   const source = full ? image.full : image.preview;
   const layers = full ? fullLayers : previewLayers;
   const scale = source.width / image.size.width;
+  // The work canvas is counted at the largest layout, so at 1:1 it never grows past that.
+  const workPixels = full
+    ? Math.max(
+        exportLayout.output.width * exportLayout.output.height,
+        exportFitLayout.output.width * exportFitLayout.output.height,
+      )
+    : SAFE_CANVAS_PIXELS;
+
+  // The stage never holds canvases at both resolutions: switching empties those drawn from the
+  // other bitmap before any is drawn from this one. The display already shows their last paint,
+  // and every cache that drew from them starts over, since `source` changed.
+  const [painter] = useState(createStagePainter);
+  const [redactionCache] = useState(createRedactedCanvasCache);
+  const [drawnFrom] = useState(createDrawnFrom);
+  drawnFrom.switchTo(source, () => {
+    painter.retire();
+    redactionCache.retire();
+  });
 
   const layout = useMemo(
     () =>
@@ -366,7 +424,6 @@ export function PreviewStage({
     return moved.length === 0 ? NO_DRAFTS : new Set(moved);
   }, [redactions, savedRedactions]);
   // Repaints only what a redaction change reaches; a new canvas object means new pixels.
-  const [redactionCache] = useState(createRedactedCanvasCache);
   const redactedCanvas = useMemo(
     () =>
       redactionCache.render({
@@ -615,14 +672,20 @@ export function PreviewStage({
   // The display canvas keeps what it last painted, so a drag repaints only where it moved. At
   // 1:1 it also draws the rounded edge and hairline the way the export does, where CSS would
   // antialias the corners its own way.
-  const [painter] = useState(createStagePainter);
   const edge =
     pixelExact && (layout.radius > 0 || layout.hairline > 0)
       ? { radius: layout.radius, hairline: layout.hairline, at: layout.content }
       : null;
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
-    if (canvas !== null) painter.paint(canvas, paint, edge);
+    if (canvas !== null) painter.paint(canvas, paint, edge, workPixels);
+  });
+  useLayoutEffect(() => {
+    drawnFrom.hold(
+      underReplaced === null
+        ? [committedImage.canvas]
+        : [committedImage.canvas, underReplaced.canvas],
+    );
   });
   // This effect owns the content's `left` and `top`: the shift a growing drag adds and, at one
   // export pixel per device pixel, the nudge onto a whole device pixel. An odd size centered in

@@ -311,23 +311,28 @@ export function layoutsFitCanvas(layouts: readonly Pick<ImageLayout, "output">[]
 
 /**
  * The size of a canvas that a gesture only grows, so it holds `needed`: large enough for what it
- * already holds too, unless that would pass `SAFE_CANVAS_EDGE` or `SAFE_CANVAS_PIXELS`, and
- * then exactly `needed`.
+ * already holds too, unless that would pass `SAFE_CANVAS_EDGE`, `SAFE_CANVAS_PIXELS` or
+ * `maxPixels`, and then exactly `needed`.
  */
-export function grownCanvasSize(retained: ImageSize | null, needed: ImageSize): ImageSize {
+export function grownCanvasSize(
+  retained: ImageSize | null,
+  needed: ImageSize,
+  maxPixels: number = SAFE_CANVAS_PIXELS,
+): ImageSize {
   if (retained === null) return needed;
   const grown = {
     width: Math.max(retained.width, needed.width),
     height: Math.max(retained.height, needed.height),
   };
-  return fitsCanvas(grown) ? grown : needed;
+  return fitsCanvas(grown) && grown.width * grown.height <= maxPixels ? grown : needed;
 }
 
 /**
- * Most memory the stage may hold in full-resolution canvases at 1:1: 128 MiB. iOS Safari stops
- * allocating canvases once a tab's canvases pass a fixed total (384 MB from iOS 15, less on
- * older devices), shared with the decoded image, the previews and an export in flight, so the
- * stage keeps to a third of it. Larger compositions show the preview, as they always did.
+ * Most memory the stage may hold in full-resolution canvases at 1:1: 128 MiB, a conservative
+ * policy rather than a browser constant. iOS Safari refuses canvas allocations once a page's
+ * canvases pass a device-dependent total (reported around 384 MB on recent iPhones, less on older
+ * ones), and an export in flight allocates its own; a third of the commonly reported total
+ * leaves it room. Larger compositions show the preview, as they always did.
  */
 export const FULL_DETAIL_CANVAS_BUDGET = 128 * 1024 * 1024;
 

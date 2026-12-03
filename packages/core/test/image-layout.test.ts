@@ -280,6 +280,16 @@ describe("grownCanvasSize", () => {
     expect(20_000 * 200).toBeLessThanOrEqual(SAFE_CANVAS_PIXELS);
     expect(grownCanvasSize(strip, small)).toEqual(small);
   });
+
+  it("drops the retained size when keeping it would pass the pixels it may hold", () => {
+    // At 1:1 the work canvas is budgeted at the largest layout, 6000×1000. A drag through a
+    // 6000×1000 and then a 3000×2000 composition would grow it to 6000×2000, twice that.
+    const wide = { width: 6000, height: 1000 };
+    const tall = { width: 3000, height: 2000 };
+    expect(grownCanvasSize(wide, tall, 6000 * 1000)).toEqual(tall);
+    expect(grownCanvasSize({ width: 3000, height: 1000 }, wide, 6000 * 1000)).toEqual(wide);
+    expect(grownCanvasSize(wide, tall)).toEqual({ width: 6000, height: 2000 });
+  });
 });
 
 const NOTHING = { frame: false, edge: false, redactions: false, annotations: false };
