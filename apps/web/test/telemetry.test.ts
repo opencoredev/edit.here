@@ -147,6 +147,7 @@ describe("copy (settleCopy + video frame copy)", () => {
       toItem: () => "item",
       fallback: { label: "Download PNG", run: () => {} },
       signal: new AbortController().signal,
+      onHandOff: () => {},
       onStatus: (message, tone) => statuses.push(`${tone}:${message}`),
     });
     const events: string[] = [];
@@ -169,6 +170,7 @@ describe("copy (settleCopy + video frame copy)", () => {
       toItem: () => "item",
       fallback,
       signal: new AbortController().signal,
+      onHandOff: () => {},
       onStatus: (message, tone, action) =>
         statuses.push(`${tone}:${message}:${action === fallback ? "fallback" : "none"}`),
     });
@@ -205,6 +207,7 @@ describe("writeFrameToClipboard: cancel", () => {
         },
         fallback: { label: "Download PNG", run: () => {} },
         signal: job.signal,
+        onHandOff: () => statuses.push("handed off"),
         onStatus: (message, tone) => statuses.push(`${tone}:${message}`),
       });
       job.abort(new DOMException("Cancelled.", "AbortError"));

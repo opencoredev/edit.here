@@ -764,7 +764,7 @@ function VideoWorkspace({
 
   // --- copy and export --------------------------------------------------------------------------
   /** Resolves once the frame is on the clipboard; rejects (after its toast) when it isn't. */
-  const copyFrame = (signal: AbortSignal): Promise<void> | undefined => {
+  const copyFrame = (signal: AbortSignal, handOff: () => void): Promise<void> | undefined => {
     const video = videoRef.current;
     if (video === null || !frameReadyToCopy(video)) {
       onStatus("The video isn't ready to copy yet.", "error");
@@ -793,6 +793,7 @@ function VideoWorkspace({
       fallback,
       onStatus,
       signal,
+      onHandOff: handOff,
     });
   };
 
@@ -853,7 +854,7 @@ function VideoWorkspace({
   });
   const stableActions = useMemo(
     () => ({
-      copy: (signal: AbortSignal) => latest.current.copyFrame(signal),
+      copy: (signal: AbortSignal, handOff: () => void) => latest.current.copyFrame(signal, handOff),
       exportFile: (format: string | undefined, signal: AbortSignal) =>
         latest.current.exportFile(format, signal),
       undo: () => setHistory((h) => keepVideoTool(h, undoHistory(h))),

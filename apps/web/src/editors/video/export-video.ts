@@ -151,8 +151,11 @@ async function keyframesAround(track: InputVideoTrack, time: number): Promise<nu
  */
 async function videoSpan(
   buffer: ArrayBuffer,
+  signal: AbortSignal,
 ): Promise<{ start: number; end: number; lastStart: number } | null> {
   const input = new Input({ source: new BlobSource(new Blob([buffer])), formats: ALL_FORMATS });
+  const dispose = () => input.dispose();
+  signal.addEventListener("abort", dispose, { once: true });
   try {
     const track = await input.getPrimaryVideoTrack();
     if (track === null) return null;
@@ -160,10 +163,12 @@ async function videoSpan(
     let lastStart = -Infinity;
     const sink = new EncodedPacketSink(track);
     for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+      signal.throwIfAborted();
       lastStart = Math.max(lastStart, packet.timestamp);
     }
     return { start, end, lastStart };
   } finally {
+    signal.removeEventListener("abort", dispose);
     input.dispose();
   }
 }
@@ -426,7 +431,7 @@ async function tryCopyTrim(args: {
     if (copied.encodedMetadata.track === "audio") throw new AudioNotCopyable();
     return null;
   }
-  const span = await videoSpan(copied.buffer);
+  const span = await videoSpan(copied.buffer, exportArgs.signal);
   exportArgs.signal.throwIfAborted();
   const exact =
     span !== null &&

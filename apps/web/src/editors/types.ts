@@ -17,9 +17,10 @@ export type EditorToolbarActions = {
    * Copy the current result to the clipboard. The editor reports errors itself. Return a
    * promise that resolves once the copy landed to show "Copied" on a `copy` main button.
    * When `signal` aborts (the person cancelled), stop at once, put nothing on the clipboard and
-   * say nothing.
+   * say nothing. Call `handOff` the moment the clipboard gets the data: the browser can't take
+   * it back after that, so the shell stops offering to cancel.
    */
-  copy?: (signal: AbortSignal) => void | Promise<void>;
+  copy?: (signal: AbortSignal, handOff: () => void) => void | Promise<void>;
   /**
    * Render and download the result, in `format` (an `exportFormats` option id) when given, else
    * in the selected format. The shell shows progress while the promise is pending and then the

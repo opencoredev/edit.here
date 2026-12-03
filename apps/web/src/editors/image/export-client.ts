@@ -52,6 +52,8 @@ function startWorker(): Worker | null {
     });
     // The script did not load or threw on start: hand everything to the page.
     const fail = () => {
+      // A stopped worker's error can still arrive; it says nothing about the one running now.
+      if (state.kind !== "running" || state.worker !== worker) return;
       worker.terminate();
       state = { kind: "broken" };
       for (const [id, resolve] of pending) resolve({ id, kind: "unsupported" });

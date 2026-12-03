@@ -68,6 +68,7 @@ import {
   encodableImageFormats,
   imageExportOutput,
 } from "../../lib/image-encoders";
+import { handOffUnlessAborted } from "../../lib/abortable";
 import { randomId } from "../../lib/new-id";
 import { capturedPngAction } from "../../lib/png-fallback";
 import { detectPlatform, isEditableTarget } from "../../lib/platform";
@@ -606,7 +607,7 @@ function ImageWorkspace({
 
   /** Copies the result as a PNG; settles when the clipboard took it (the header then says so). */
   const copy = useCallback(
-    (signal: AbortSignal): Promise<void> => {
+    (signal: AbortSignal, handOff: () => void): Promise<void> => {
       const encode: Parameters<typeof exportImage>[0] = {
         source: image.full,
         sourceSize: image.size,
@@ -631,7 +632,7 @@ function ImageWorkspace({
         return Promise.reject(new Error("Clipboard images are not supported."));
       }
       return navigator.clipboard
-        .write([new ClipboardItem({ "image/png": png })])
+        .write([new ClipboardItem({ "image/png": handOffUnlessAborted(png, signal, handOff) })])
         .catch((cause: unknown) => {
           if (!signal.aborted) onStatus(CLIPBOARD_REFUSED, "error", fallback);
           throw cause;

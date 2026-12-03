@@ -6,7 +6,7 @@ import {
   type ToastAction,
   type VideoDocumentState,
 } from "@edit-here/core";
-import { untilAborted } from "../../lib/abortable";
+import { handOffUnlessAborted } from "../../lib/abortable";
 
 const HAVE_CURRENT_DATA = 2;
 
@@ -67,9 +67,12 @@ export function writeFrameToClipboard<Item>(args: {
   readonly fallback: ToastAction;
   readonly onStatus: (message: string, tone: "success" | "error", action?: ToastAction) => void;
   readonly signal: AbortSignal;
+  /** Called as the PNG goes to the clipboard, when the copy can no longer be cancelled. */
+  readonly onHandOff: () => void;
 }): Promise<void> {
   const { signal } = args;
-  return args.clipboard.write([args.toItem(untilAborted(args.png, signal))]).then(
+  const png = handOffUnlessAborted(args.png, signal, args.onHandOff);
+  return args.clipboard.write([args.toItem(png)]).then(
     () => {
       signal.throwIfAborted();
       args.onStatus("Frame copied as PNG.", "success");

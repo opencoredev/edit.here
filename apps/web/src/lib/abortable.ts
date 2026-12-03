@@ -30,3 +30,20 @@ export function untilAborted<T>(
     );
   });
 }
+
+/**
+ * Passes `work`'s result on (to the clipboard, say) unless `signal` aborted first, calling
+ * `onHandOff` as it goes: from then on nothing can take the result back, so the job can no
+ * longer be cancelled.
+ */
+export function handOffUnlessAborted<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+  onHandOff: () => void,
+): Promise<T> {
+  return untilAborted(work, signal).then((value) => {
+    signal.throwIfAborted();
+    onHandOff();
+    return value;
+  });
+}

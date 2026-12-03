@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { untilAborted } from "../src/lib/abortable";
+import { handOffUnlessAborted, untilAborted } from "../src/lib/abortable";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -43,5 +43,27 @@ describe("untilAborted", () => {
     await expect(pending).rejects.toBeInstanceOf(DOMException);
     work.reject(new Error("late"));
     await work.promise.catch(() => undefined);
+  });
+});
+
+describe("handOffUnlessAborted", () => {
+  it("hands the result off once it is ready", async () => {
+    const controller = new AbortController();
+    const onHandOff = vi.fn<() => void>();
+    await expect(
+      handOffUnlessAborted(Promise.resolve(5), controller.signal, onHandOff),
+    ).resolves.toBe(5);
+    expect(onHandOff).toHaveBeenCalledOnce();
+  });
+
+  it("never hands off after an abort", async () => {
+    const controller = new AbortController();
+    const work = deferred<number>();
+    const onHandOff = vi.fn<() => void>();
+    const pending = handOffUnlessAborted(work.promise, controller.signal, onHandOff);
+    controller.abort(new DOMException("Cancelled", "AbortError"));
+    work.resolve(1);
+    await expect(pending).rejects.toBeInstanceOf(DOMException);
+    expect(onHandOff).not.toHaveBeenCalled();
   });
 });

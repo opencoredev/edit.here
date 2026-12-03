@@ -153,6 +153,9 @@ type Restore = {
  */
 type Boot = "checking" | "restoring" | "ready";
 
+/** A running export or copy. */
+type Job = { readonly controller: AbortController; handedOff: boolean };
+
 export function App() {
   const [colorMode, setColorMode] = useState<ColorMode>(readStoredColorMode);
   const [platform] = useState(detectPlatform);
@@ -267,8 +270,35 @@ export function App() {
   /** How each pending open started, by session id; read once its editor has loaded the file. */
   const pendingOpens = useRef(new PendingOpens());
 
+  /** The running export or copy. Aborting it cancels the job; a later result is dropped. */
+  const jobRef = useRef<Job | null>(null);
+  /** The running copy's PNG reached the clipboard, which can't take it back. */
+  const [handedOff, setHandedOff] = useState(false);
+  const startJob = useCallback((): Job => {
+    const job = { controller: new AbortController(), handedOff: false };
+    jobRef.current = job;
+    setHandedOff(false);
+    return job;
+  }, []);
+  /** Ends the running job, if any, and goes back to editing without a word. */
+  const dropJob = useCallback(() => {
+    const job = jobRef.current;
+    if (job === null) return;
+    jobRef.current = null;
+    job.controller.abort(new DOMException("The export was cancelled.", "AbortError"));
+    send({ type: "export.cancel" });
+  }, [send]);
+  /** The person's cancel, refused once a copy was handed to the clipboard. */
+  const cancelJob = useCallback((): boolean => {
+    if (jobRef.current === null || jobRef.current.handedOff) return false;
+    dropJob();
+    return true;
+  }, [dropJob]);
+
   const openFile = useCallback(
     (file: File, id: string = randomId(), source: OpenSource = "file"): string => {
+      // A file opened over a running export replaces it; the machine takes no open while exporting.
+      dropJob();
       sampleTicket.current += 1;
       setLoadingSample(null);
       pendingOpens.current.begin({ id, source, openId: sessionIdRef.current });
@@ -284,7 +314,7 @@ export function App() {
       send({ type: "file.open", id, file });
       return id;
     },
-    [send],
+    [dropJob, send],
   );
 
   /** Opens the first file; the editor then adds the others it accepts (more pictures). */
@@ -584,18 +614,6 @@ export function App() {
     if (accepted.length > 0) appendFiles(accepted);
   }, [actions, sessionId]);
 
-  /** The running export or copy. Aborting it cancels the job; a later result is dropped. */
-  const jobRef = useRef<AbortController | null>(null);
-  /** Stops the running job, if any, and goes back to editing without a word. */
-  const cancelJob = useCallback((): boolean => {
-    const job = jobRef.current;
-    if (job === null) return false;
-    jobRef.current = null;
-    job.abort(new DOMException("The export was cancelled.", "AbortError"));
-    send({ type: "export.cancel" });
-    return true;
-  }, [send]);
-
   // The error toast's "Export <format>" runs after later renders, so it reads the newest one.
   const runExportRef = useRef<((format?: string) => Promise<void>) | null>(null);
   const runExport = useCallback(
@@ -617,19 +635,19 @@ export function App() {
           ? undefined
           : actions.exportFormats?.options.find((option) => option.id === format)?.label;
       const label = formatLabel === undefined ? actions.exportLabel : `Export ${formatLabel}`;
-      const job = new AbortController();
-      jobRef.current = job;
+      const job = startJob();
+      const { signal } = job.controller;
       send(label === undefined ? { type: "export.start" } : { type: "export.start", label });
       try {
-        const exported = await exportFile(format, job.signal);
-        if (job.signal.aborted) return;
+        const exported = await exportFile(format, signal);
+        if (signal.aborted) return;
         send({ type: "export.done", message: exportDoneMessage(exported) });
         const writtenFormat = resolveExportFormat(exported.format, undefined);
         if (writtenFormat !== undefined) {
           trackEvent("export_completed", { kind, format: writtenFormat });
         }
       } catch (cause) {
-        if (job.signal.aborted) return;
+        if (signal.aborted) return;
         const message = errorMessage(cause, "Export failed.");
         const other =
           cause instanceof TryOtherFormatError
@@ -656,7 +674,7 @@ export function App() {
         if (jobRef.current === job) jobRef.current = null;
       }
     },
-    [actions, send, session, snapshot],
+    [actions, send, session, snapshot, startJob],
   );
   useLayoutEffect(() => {
     runExportRef.current = runExport;
@@ -668,8 +686,7 @@ export function App() {
       const copy = actions.copy;
       if (copy === undefined || actions.busy === true || !snapshot.matches("editing")) return;
       const kind = session?.kind;
-      const job = new AbortController();
-      jobRef.current = job;
+      const job = startJob();
       send({ type: "export.start", kind: "copy", label: actions.copyLabel ?? "Copying…" });
       /** False when the copy was cancelled, so its result is dropped. */
       const end = (): boolean => {
@@ -678,7 +695,11 @@ export function App() {
         send({ type: "export.end" });
         return true;
       };
-      const result = copy(job.signal);
+      const result = copy(job.controller.signal, () => {
+        if (jobRef.current !== job) return;
+        job.handedOff = true;
+        setHandedOff(true);
+      });
       if (!(result instanceof Promise)) {
         end();
         return;
@@ -698,7 +719,7 @@ export function App() {
         },
       });
     },
-    [actions, send, session?.kind, snapshot],
+    [actions, send, session?.kind, snapshot, startJob],
   );
 
   useEffect(() => {
@@ -708,18 +729,22 @@ export function App() {
   }, [copied]);
 
   const closeFile = useCallback(() => {
-    cancelJob();
+    dropJob();
     pendingAppend.current = null;
     setCopied(false);
     send({ type: "session.close" });
     // Home stays home after a reload; the project stays in the recent list.
     void clearActivePointer();
-  }, [cancelJob, send]);
+  }, [dropJob, send]);
 
-  // Escape cancels a running export or copy before anything else on the page sees the key.
+  // Escape cancels a running export or copy before the editor sees the key. An open dialog or
+  // menu closes first.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || !cancelJob()) return;
+      if (event.key !== "Escape" || event.isComposing) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("[role=dialog], [role=alertdialog], [role=menu]")) return;
+      if (!cancelJob()) return;
       event.preventDefault();
       event.stopPropagation();
     };
@@ -857,7 +882,7 @@ export function App() {
                 actions={actions}
                 exporting={exporting}
                 exportKind={exportKind}
-                onCancel={cancelJob}
+                onCancel={handedOff ? undefined : cancelJob}
                 copied={copied}
                 colorMode={colorMode}
                 platform={platform}

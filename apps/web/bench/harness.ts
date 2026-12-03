@@ -314,6 +314,7 @@ async function runFrame(args: { readonly name: string }): Promise<CaseResult> {
       toItem: (data) => new ClipboardItem({ "image/png": data }),
       fallback: { label: "Download PNG", run: () => undefined },
       signal: new AbortController().signal,
+      onHandOff: () => undefined,
       onStatus: () => undefined,
     });
     const pasted = await readClipboardPng();

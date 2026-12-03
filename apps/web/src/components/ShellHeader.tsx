@@ -46,8 +46,8 @@ type ShellHeaderProps = {
   exporting: boolean;
   /** What the running job writes while `exporting`. */
   exportKind: ExportKind | null;
-  /** Stops the running export or copy. */
-  onCancel: () => void;
+  /** Stops the running export or copy; undefined once it can't be stopped. */
+  onCancel: (() => void) | undefined;
   /** The last copy landed a moment ago; a `copy` main button says so. */
   copied: boolean;
   colorMode: "dark" | "light";
@@ -288,7 +288,7 @@ export function ShellHeader({
             />
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {cancelShown ? (
+            {cancelShown && onCancel !== undefined ? (
               <HintButton
                 label={exportKind === "copy" ? "Cancel copy" : "Cancel export"}
                 icon={<Icon icon={Cancel01Icon} className="size-4 max-sm:size-5" />}
