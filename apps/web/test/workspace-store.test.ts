@@ -467,6 +467,46 @@ describe("running out of quota", () => {
     expect(ids).toEqual(["d", "c"]);
   });
 
+  it("drops nothing when the oldest projects can't cover a save the estimate says won't fit", async () => {
+    quota = limitBlobQuota(200_000, { reportedQuota: 310_000 });
+    const tab = await openTab();
+    const reasons: string[] = [];
+    const onUnsaved = (reason: string) => reasons.push(reason);
+    await inTab(tab, async (s) => {
+      await s.saveWorkspace(record({ id: "a", bytes: 60_000 }), { activate: true });
+      await s.saveWorkspace(record({ id: "b", bytes: 60_000 }), { activate: true });
+      expect(
+        await s.saveWorkspace(record({ id: "big", bytes: 210_000 }), {
+          activate: true,
+          onUnsaved,
+        }),
+      ).toBe(false);
+    });
+    expect(reasons).toEqual(["full"]);
+    expect(quota.used()).toBe(120_000);
+    const ids = (await inTab(await openTab(), (s) => s.listRecentWorkspaces())).map((r) => r.id);
+    expect(ids.toSorted()).toEqual(["a", "b"]);
+  });
+
+  it("makes room by dropping an unopened project saved before sizes were recorded", async () => {
+    quota = limitBlobQuota(200_000);
+    await inTab(await openTab(), async (s) => {
+      await s.saveWorkspace(record({ id: "old", bytes: 80_000 }), { activate: true });
+      await s.saveWorkspace(record({ id: "mid", bytes: 80_000 }), { activate: true });
+    });
+    await patchLegacyHeader("old", (header) => {
+      delete header["bytes"];
+    });
+    const tab = await openTab();
+    expect(
+      await inTab(tab, (s) =>
+        s.saveWorkspace(record({ id: "big", bytes: 100_000 }), { activate: true }),
+      ),
+    ).toBe(true);
+    const ids = (await inTab(await openTab(), (s) => s.listRecentWorkspaces())).map((r) => r.id);
+    expect(ids).toEqual(["big", "mid"]);
+  });
+
   it("saves again a project another tab dropped for space while this tab still edits it", async () => {
     quota = limitBlobQuota(200_000);
     const editing = await openTab();
@@ -598,14 +638,15 @@ describe("running out of quota", () => {
     await inTab(a, async (s) => {
       await s.saveWorkspace(record({ id: "old", bytes: 80_000 }), { activate: true });
       await s.saveWorkspace(record({ id: "mid", bytes: 80_000 }), { activate: true });
+      // With "old" gone, dropping "mid" alone is not sure to make room, so nothing more goes.
       expect(await s.saveWorkspace(record({ id: "big", bytes: 150_000 }), { activate: true })).toBe(
-        true,
+        false,
       );
     });
     expect(deleted).not.toBeNull();
     await deleted;
     const ids = (await inTab(await openTab(), (s) => s.listRecentWorkspaces())).map((r) => r.id);
-    expect(ids).toEqual(["big"]);
+    expect(ids).toEqual(["mid"]);
   });
 
   it("drops a restored pre-writeId project when an over-limit save fails", async () => {

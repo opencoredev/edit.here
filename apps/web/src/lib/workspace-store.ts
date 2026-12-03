@@ -356,12 +356,47 @@ function openDatabase(): Promise<IDBDatabase | null> {
     } catch {
       settle(null);
     }
-  }).then((db) => {
+  }).then(async (db) => {
     // A failed open is retried next time instead of being remembered.
     if (db === null) opening = null;
+    else await recordMissingSizes(db);
     return db;
   });
   return opening;
+}
+
+/**
+ * Records the size of each project saved before sizes were counted, so freeing space can count
+ * on dropping it without reading its files once space runs out. One transaction per open; it
+ * writes only headers that lack a size and changes nothing else in them.
+ */
+async function recordMissingSizes(db: IDBDatabase): Promise<void> {
+  try {
+    const tx = db.transaction([PROJECTS, BLOBS], "readwrite");
+    const done = transactionDone(tx);
+    const projects = tx.objectStore(PROJECTS);
+    const blobs = tx.objectStore(BLOBS);
+    const keys = await requestValue(projects.getAllKeys());
+    const values = await requestValue(projects.getAll());
+    if (Array.isArray(keys) && Array.isArray(values) && keys.length === values.length) {
+      for (const [index, key] of keys.entries()) {
+        const value: unknown = values[index];
+        if (typeof key !== "string" || !isFields(value) || isFiniteNumber(value.bytes)) continue;
+        const header = decodeHeader(value);
+        const file = header === null ? null : await requestValue(blobs.get(fileKey(key)));
+        if (header === null || !isBlob(file)) continue;
+        let bytes = file.size;
+        for (const extraId of header.extraFileIds) {
+          const extra = decodeExtra(await requestValue(blobs.get(extraKey(key, extraId))));
+          if (extra !== null) bytes += extra.blob.size;
+        }
+        projects.put({ ...value, bytes }, key);
+      }
+    }
+    await done;
+  } catch {
+    // Out of space or read-only: those projects stay uncounted and freeing space skips them.
+  }
 }
 
 function requestValue(request: IDBRequest): Promise<unknown> {
@@ -492,31 +527,39 @@ async function readHeaders(db: IDBDatabase): Promise<Header[]> {
 }
 
 /**
- * Every stored project key for storage cleanup (quota eviction and pruning), including
- * unsupported records such as legacy PDFs. Unsupported entries get `Number.MIN_SAFE_INTEGER`
- * so they are always evicted and pruned ahead of visible image/video projects.
+ * Drops the oldest projects past `MAX_RECENT_PROJECTS`, never `keep`, reading their ages and
+ * deleting in one transaction, so a project another tab saved since can't be dropped as old.
+ * Unsupported records (legacy PDFs) count as the oldest. A failure leaves them for the next save.
  */
-async function readStoredEntries(
-  db: IDBDatabase,
-): Promise<{ readonly id: string; readonly updatedAt: number }[]> {
-  const tx = db.transaction(PROJECTS, "readonly");
-  const store = tx.objectStore(PROJECTS);
-  const [keys, values] = await Promise.all([
-    requestValue(store.getAllKeys()),
-    requestValue(store.getAll()),
-  ]);
-  if (!Array.isArray(keys) || !Array.isArray(values) || keys.length !== values.length) return [];
-  const entries: { readonly id: string; readonly updatedAt: number }[] = [];
-  for (let index = 0; index < keys.length; index += 1) {
-    const key = keys[index];
-    if (typeof key !== "string") continue;
-    const header = decodeHeader(values[index]);
-    entries.push({
-      id: key,
-      updatedAt: header?.updatedAt ?? Number.MIN_SAFE_INTEGER,
-    });
+async function pruneProjects(db: IDBDatabase, keep: string): Promise<void> {
+  try {
+    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
+    const done = transactionDone(tx);
+    const projects = tx.objectStore(PROJECTS);
+    const keys = await requestValue(projects.getAllKeys());
+    const values = await requestValue(projects.getAll());
+    const entries =
+      Array.isArray(keys) && Array.isArray(values) && keys.length === values.length
+        ? keys.flatMap((key: IDBValidKey, index) =>
+            typeof key === "string"
+              ? [
+                  {
+                    id: key,
+                    updatedAt: decodeHeader(values[index])?.updatedAt ?? Number.MIN_SAFE_INTEGER,
+                  },
+                ]
+              : [],
+          )
+        : [];
+    const pruned = recentToPrune({ entries, max: MAX_RECENT_PROJECTS, keep });
+    if (pruned.length > 0) {
+      const pointer = await requestValue(tx.objectStore(POINTERS).get(ACTIVE_POINTER));
+      for (const id of pruned) deleteInTransaction(tx, id, pointer);
+    }
+    await done;
+  } catch {
+    // Nothing more to do; the next save prunes again.
   }
-  return entries;
 }
 
 type ReadProjectResult =
@@ -721,22 +764,6 @@ function deleteInTransaction(tx: IDBTransaction, id: string, pointer: unknown): 
   if (pointer === id) tx.objectStore(POINTERS).delete(ACTIVE_POINTER);
 }
 
-/** Deletes projects `ids`; resolves to whether that committed. */
-async function deleteProjects(db: IDBDatabase, ids: readonly string[]): Promise<boolean> {
-  if (ids.length === 0) return true;
-  try {
-    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-    const done = transactionDone(tx);
-    const pointer = await requestValue(tx.objectStore(POINTERS).get(ACTIVE_POINTER));
-    for (const id of ids) deleteInTransaction(tx, id, pointer);
-    await done;
-    return true;
-  } catch {
-    // Nothing more to do; the next save or delete tries again.
-    return false;
-  }
-}
-
 /**
  * Drops this tab's own project after a save of it failed, so a reload doesn't bring back stale
  * work. It deletes only the revision this tab last wrote or loaded, in the same transaction that
@@ -815,28 +842,36 @@ async function estimateStorage(): Promise<{
 }
 
 /**
- * What freeing space for a save did: dropped projects, found the save may fit now (the estimate
- * says so, or another tab freed space), or why it didn't.
+ * What freeing space for a save did: dropped projects holding `bytes`, found the save may fit
+ * now (another tab freed space), or why it didn't.
  */
-type Eviction = "freed" | "fits" | "deleted" | "full";
+type Eviction =
+  | { readonly kind: "freed"; readonly bytes: number }
+  | { readonly kind: "fits" | "deleted" | "full" };
 
 /**
- * Frees space for `record` after its write ran out of quota: in one transaction, drops the
- * oldest other projects whose recorded bytes cover what the storage estimate says is missing.
- * Where there is no estimate, or it says the save fits although the write just failed, it
- * covers every byte the save puts. It never reads their files, since a file read back stays
- * charged against the quota until it is garbage-collected, so their space is free once this
- * commits. When even every other project can't make room, it drops nothing ("full"); a project
- * deleted since this tab saw it stored is "deleted".
+ * Frees space for `record` after its write ran out of quota, in one transaction that reads
+ * headers only. It never reads files: a file read back stays charged against the quota until it
+ * is garbage-collected, so dropping it would free nothing.
+ *
+ * It drops projects only when that is sure to make room: when the recorded bytes of the oldest
+ * others, with the `freed` bytes earlier rounds of this save dropped, cover every byte the save
+ * puts. Otherwise it drops nothing ("full"), since a save that still failed would have cost the
+ * user those projects for nothing. Within that, where the storage estimate agrees the save
+ * doesn't fit, it drops just the oldest that cover what the estimate says is missing; the save
+ * retries, and a later round drops more if that was short. A project deleted since this tab saw
+ * it stored is "deleted".
  */
 async function freeSpaceFor(
   db: IDBDatabase,
   {
     record,
     thumbnail,
+    freed,
   }: {
     readonly record: WorkspaceRecord;
     readonly thumbnail: string | null;
+    readonly freed: number;
   },
 ): Promise<Eviction> {
   const estimate = await estimateStorage();
@@ -852,14 +887,10 @@ async function freeSpaceFor(
     const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
     if (deletedSinceSeen(record.id, raw, now)) {
       await done;
-      return "deleted";
+      return { kind: "deleted" };
     }
     const incoming =
       unstoredBytes(decodeHeader(raw), record) + (thumbnail?.length ?? 0) * 2 + HEADER_ROOM;
-    const missing =
-      estimate !== null && estimate.usage + incoming > estimate.quota
-        ? estimate.usage + incoming - estimate.quota
-        : incoming;
     const stored =
       Array.isArray(keys) && Array.isArray(values) && keys.length === values.length
         ? keys.flatMap((key: IDBValidKey, index) => {
@@ -873,19 +904,33 @@ async function freeSpaceFor(
           })
         : [];
     const entries = stored.map(({ id, updatedAt, bytes }) => ({ id, updatedAt, bytes }));
+    const sure = recentToEvict({ entries, keep: record.id, need: incoming - freed });
+    const missing =
+      estimate !== null && estimate.usage + incoming > estimate.quota
+        ? estimate.usage + incoming - estimate.quota
+        : null;
+    const planned =
+      sure === null || missing === null
+        ? sure
+        : (recentToEvict({ entries, keep: record.id, need: missing }) ?? sure);
     // Headers that don't decode (projects of earlier builds the app no longer opens) never show
-    // in the list and may not know their size: when the plan falls short, they go first.
+    // in the list and may not know their size: when nothing else is sure to make room, they go.
     const junk = stored.filter((e) => e.header === null && e.id !== record.id).map((e) => e.id);
-    const evict =
-      recentToEvict({ entries, keep: record.id, need: missing }) ?? (junk.length > 0 ? junk : null);
+    const evict = planned ?? (junk.length > 0 ? junk : null);
     if (evict !== null) for (const id of evict) deleteInTransaction(tx, id, pointer);
     await done;
-    if (evict !== null) return "freed";
+    if (evict !== null) {
+      const dropped = new Set(evict);
+      const bytes = entries.reduce((sum, e) => (dropped.has(e.id) ? sum + e.bytes : sum), 0);
+      return { kind: "freed", bytes };
+    }
     // Another tab may have freed space since the estimate, so the save may fit after all.
     const later = await estimateStorage();
-    return estimate !== null && later !== null && later.usage < estimate.usage ? "fits" : "full";
+    return estimate !== null && later !== null && later.usage < estimate.usage
+      ? { kind: "fits" }
+      : { kind: "full" };
   } catch {
-    return "full";
+    return { kind: "full" };
   }
 }
 
@@ -1049,6 +1094,8 @@ async function writeQueuedSave({ record, activate, onUnsaved }: QueuedSave): Pro
     onUnsaved?.("too-large");
     return false;
   }
+  // Bytes dropped for this save so far; they stay free for it.
+  let freed = 0;
   for (;;) {
     try {
       if ((await writeProject(db, record, thumbnail, activate)) === "deleted") return false;
@@ -1057,21 +1104,19 @@ async function writeQueuedSave({ record, activate, onUnsaved }: QueuedSave): Pro
       // Out of quota: drop the oldest other projects that make room and try again. Anything else
       // (a database that stopped taking writes, a state that can't be cloned) gives up at once,
       // and the write rolled back, so this project's last saved revision stays.
-      const freed = isQuotaError(cause)
-        ? await freeSpaceFor(db, { record, thumbnail })
-        : "unavailable";
-      if (freed === "freed" || freed === "fits") continue;
-      if (freed !== "deleted") onUnsaved?.(freed);
+      if (!isQuotaError(cause)) {
+        onUnsaved?.("unavailable");
+        return false;
+      }
+      const eviction = await freeSpaceFor(db, { record, thumbnail, freed });
+      if (eviction.kind === "freed") freed += eviction.bytes;
+      if (eviction.kind === "freed" || eviction.kind === "fits") continue;
+      if (eviction.kind === "full") onUnsaved?.("full");
       return false;
     }
   }
   // Any projects dropped for space were the oldest, so pruning agrees.
-  const pruned = recentToPrune({
-    entries: await readStoredEntries(db),
-    max: MAX_RECENT_PROJECTS,
-    keep: record.id,
-  });
-  await deleteProjects(db, pruned);
+  await pruneProjects(db, record.id);
   return true;
 }
 
