@@ -23,6 +23,17 @@
  *     beep where none should be, costs 10 (100 ms).
  * A case that fails to run (timeout, no download, a barcode the page can't read) costs 1000.
  *
+ * Scorer extension. Ten more cases cover what the frozen 29 never reach; the frozen cases,
+ * their expected outputs and every threshold are unchanged. The "copy" script runs trim-key with
+ * MP4 picked in the Export menu, so an H.264 trim takes the packet-copy path next to B-frames.
+ * Fixtures in fixtures/frames-ext/ (make-frame-extension.mjs, its own frames.json) add a fixed
+ * I B B P file cut where the next P frame decodes first, a keyframe 56 microseconds before the
+ * next frame, and one second of picture under six seconds of sound, with the sound running on
+ * after the picture or starting a second before it. ["seek", s] clicks the timeline at s seconds;
+ * a mark there is on the indexed frame under the playhead, not the barcode Chromium shows.
+ * Where no picture covers s, the truth is s itself: I, O and S cut there, the kept audio is scored
+ * by its beeps, and a playhead that doesn't stay within half a frame of s costs the frames it moved.
+ *
  * Before any browser starts, the bench scores two ffmpeg-made exports of a known edit: an exact
  * one must score 0 and one that is a frame late with audio 20 ms early must not. The fixtures
  * must match the SHA-256 in fixtures/frames/frames.json and the case list must match the frozen
@@ -56,6 +67,7 @@ import { resolveServedPath, servedFileInside } from "./serve-path.mjs";
 const here = path.dirname(new URL(import.meta.url).pathname);
 const webRoot = path.resolve(here, "..");
 const corpusDir = path.join(here, "fixtures", "frames");
+const extensionDir = path.join(here, "fixtures", "frames-ext");
 const fixturesArg = process.argv.indexOf("--fixtures");
 /** --fixtures <dir> runs the four scripts on another set of fixtures (a holdout) made by make-frame-fixtures.mjs --holdout. */
 const fixtureDir = fixturesArg < 0 ? corpusDir : path.resolve(process.argv[fixturesArg + 1] ?? ".");
@@ -151,6 +163,63 @@ const FROZEN_IDS =
 const EXPECTED_CASES = 29;
 
 // ---------------------------------------------------------------------------------------------
+// Scorer extension: packet-copy exports, B-frames, clustered VFR keyframes, audio-only spans
+
+const EXTENSION_FIXTURES = {
+  "h264-bframes.mp4": 30,
+  "h264-dense.mp4": 30,
+  "h264-tail.mp4": 30,
+  "h264-lead.mp4": 30,
+};
+
+const EXTENSION_SCRIPTS = {
+  copy: [["format", "MP4"], ...SCRIPTS["trim-key"]],
+  // Out on frame 62: frame 63 is a P frame, decoded before the B frames 61 and 62.
+  "copy-out": [
+    ["format", "MP4"],
+    ["step", 62 / 30],
+    ["key", "o"],
+  ],
+  // In on frame 31, 56 microseconds after keyframe 30.
+  "copy-in": [
+    ["format", "MP4"],
+    ["seek", 1.035],
+    ["key", "i"],
+  ],
+  "audio-out": [
+    ["seek", 4.5],
+    ["key", "o"],
+  ],
+  "audio-split": [
+    ["seek", 4.5],
+    ["key", "s"],
+    ["key", "x"],
+  ],
+  "audio-in": [
+    ["seek", 0.5],
+    ["key", "i"],
+  ],
+};
+
+const EXTENSION_CASES = [
+  ...["h264-30.mp4", "h264-2997.mp4", "h264-23976.mp4", "h264-5994.mp4", "h264-vfr.mp4"].map(
+    (name) => ({ id: name + " copy", name, script: "copy", dir: corpusDir }),
+  ),
+  ...[
+    ["h264-bframes.mp4", "copy-out"],
+    ["h264-dense.mp4", "copy-in"],
+    ["h264-tail.mp4", "audio-out"],
+    ["h264-tail.mp4", "audio-split"],
+    ["h264-lead.mp4", "audio-in"],
+  ].map(([name, script]) => ({ id: name + " " + script, name, script, dir: extensionDir })),
+];
+const EXTENSION_IDS =
+  "h264-30.mp4 copy|h264-2997.mp4 copy|h264-23976.mp4 copy|h264-5994.mp4 copy|h264-vfr.mp4 copy|" +
+  "h264-bframes.mp4 copy-out|h264-dense.mp4 copy-in|h264-tail.mp4 audio-out|" +
+  "h264-tail.mp4 audio-split|h264-lead.mp4 audio-in";
+const EXPECTED_EXTENSION_CASES = 10;
+
+// ---------------------------------------------------------------------------------------------
 // The edit as the user saw it, in frames
 
 /** Kept clips after the moves, as frame ranges [start, end) with their speed, in output order. */
@@ -185,6 +254,54 @@ function expectedClips(frameCount, marks) {
     }
   }
   return clips.filter((c) => !c.deleted);
+}
+
+/**
+ * expectedClips in seconds, for scripts whose marks can fall where no picture is. A mark with a
+ * time (a seek into audio-only media) cuts at that time; one on a frame cuts at the frame's edges.
+ * Each kept clip carries its frame range and, as from/to, its edges in seconds.
+ */
+function expectedSpans(table, marks) {
+  const pictureEnd = table.pictureEnd ?? table.end;
+  const startOf = (m) => m.time ?? table.times[m.frame];
+  const endOf = (m) =>
+    m.time ?? (m.frame + 1 < table.frames ? table.times[m.frame + 1] : pictureEnd);
+  let clips = [{ from: 0, to: table.end, deleted: false, speed: 1 }];
+  const at = (t) => clips.findIndex((c) => t >= c.from && t < c.to);
+  const split = (t) => {
+    const index = at(t);
+    const clip = clips[index];
+    if (clip === undefined || t === clip.from) return;
+    clips = [
+      ...clips.slice(0, index),
+      { ...clip, to: t },
+      { ...clip, from: t },
+      ...clips.slice(index + 1),
+    ];
+  };
+  for (const m of marks) {
+    if (m.key === "s") split(startOf(m));
+    else if (m.key === "i") {
+      const t = startOf(m);
+      split(t);
+      clips = clips.map((c) => (c.to <= t ? { ...c, deleted: true } : c));
+    } else if (m.key === "o") {
+      const t = endOf(m);
+      split(t);
+      clips = clips.map((c) => (c.from >= t ? { ...c, deleted: true } : c));
+    } else if (m.key === "x") {
+      const index = at(startOf(m));
+      clips = clips.map((c, i) => (i === index ? { ...c, deleted: !c.deleted } : c));
+    }
+  }
+  const firstFrameFrom = (t) => {
+    let frame = 0;
+    while (frame < table.frames && table.times[frame] < t - 1e-9) frame += 1;
+    return frame;
+  };
+  return clips
+    .filter((c) => !c.deleted)
+    .map((c) => ({ ...c, start: firstFrameFrom(c.from), end: firstFrameFrom(c.to) }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -348,15 +465,16 @@ function scoreExport({ table, clips, frames, beeps }) {
     notes.push("no audio track");
   }
   const end = (frame) => (frame < table.frames ? table.times[frame] : table.end);
+  // Clips from expectedSpans carry their edges in seconds; the frozen cases' clips don't.
+  const from = (clip) => clip.from ?? end(clip.start);
+  const to = (clip) => clip.to ?? end(clip.end);
   for (let k = 0; k < Math.ceil(table.end); k++) {
-    const clip = clips.find((c) => k + BEEP_SECONDS > end(c.start) && k < end(c.end));
+    const clip = clips.find((c) => k + BEEP_SECONDS > from(c) && k < to(c));
     if (clip === undefined) continue;
     let frame = 0;
     while (frame + 1 < table.frames && table.times[frame + 1] <= k + 1e-9) frame += 1;
     const whole =
-      k >= end(clip.start) - 1e-9 &&
-      k + BEEP_SECONDS <= end(clip.end) + 1e-9 &&
-      frame >= clip.start;
+      k >= from(clip) - 1e-9 && k + BEEP_SECONDS <= to(clip) + 1e-9 && frame >= clip.start;
     const anchor = frame >= clip.start ? frame : clip.start;
     const out = frames.find((f) => f.code === anchor);
     if (out === undefined) {
@@ -715,7 +833,10 @@ async function openCase(env, c) {
     return nodeId || null;
   }, 30_000);
   if (input === null) throw new Error("Home never showed a file input");
-  await send("DOM.setFileInputFiles", { files: [path.join(fixtureDir, c.name)], nodeId: input });
+  await send("DOM.setFileInputFiles", {
+    files: [path.join(c.dir ?? fixtureDir, c.name)],
+    nodeId: input,
+  });
   if (!(await waitFor(() => fa("ready()").catch(() => false), 60_000)))
     throw new Error("the video editor never showed a readable frame");
   await fa("blur()");
@@ -727,9 +848,23 @@ async function openCase(env, c) {
     });
     await send("Input.dispatchKeyEvent", { type: "keyUp", ...event, text: undefined });
   };
+  /** A left click at a point in CSS pixels, as a mouse sends it. */
+  const click = async (x, y) => {
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
+      await send("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y,
+        button: type === "mouseMoved" ? "none" : "left",
+        buttons: type === "mousePressed" ? 1 : 0,
+        clickCount: type === "mouseMoved" ? 0 : 1,
+      });
+  };
   return {
     press,
+    click,
     fa,
+    evaluate,
     downloads,
     downloadDir,
     close: async () => {
@@ -741,7 +876,7 @@ async function openCase(env, c) {
 async function runCase(env, c) {
   const table = env.table[c.name];
   const [num, den = "1"] = table.rate.split("/");
-  const fps = FIXTURES[c.name] ?? Number(num) / Number(den);
+  const fps = FIXTURES[c.name] ?? EXTENSION_FIXTURES[c.name] ?? Number(num) / Number(den);
   const s = await openCase(env, c);
   try {
     let shown = await s.fa("shown()");
@@ -749,7 +884,15 @@ async function runCase(env, c) {
     let stepError = 0;
     const stepNotes = [];
     const marks = [];
+    // Seconds clicked on the timeline where no picture is, until the next step moves off it.
+    let audioOnlyAt = null;
+    // The indexed frame under the playhead after a timeline click, until the next step. Chromium
+    // can keep showing a picture that lasts microseconds past its end, so a click marks the frame
+    // the editor's playhead is in rather than the barcode on screen.
+    let seekFrame = null;
     const step = async (direction) => {
+      audioOnlyAt = null;
+      seekFrame = null;
       await s.press(direction > 0 ? "ArrowRight" : "ArrowLeft");
       const now = await s.fa("shown()");
       if (now < 0) throw new Error("no readable frame after a step from " + shown);
@@ -760,7 +903,7 @@ async function runCase(env, c) {
       }
       shown = now;
     };
-    for (const move of SCRIPTS[c.script]) {
+    for (const move of SCRIPTS[c.script] ?? EXTENSION_SCRIPTS[c.script]) {
       const [kind, a, b] = move;
       if (kind === "step") {
         const n = Math.round(Math.abs(a) * fps);
@@ -774,7 +917,64 @@ async function runCase(env, c) {
       } else if (kind === "key") {
         await s.press(a);
         await sleep(150);
-        marks.push({ key: a === "5" || a === "c" ? "tool" : a, frame: shown });
+        marks.push({
+          key: a === "5" || a === "c" ? "tool" : a,
+          frame: seekFrame ?? shown,
+          time: audioOnlyAt,
+        });
+      } else if (kind === "seek") {
+        const box = await s.evaluate(
+          "(() => { const t = document.querySelector('[role=slider][aria-label=Timeline]');" +
+            " if (!t) return null; const r = t.getBoundingClientRect();" +
+            " return { left: r.left, top: r.top, width: r.width, height: r.height," +
+            " duration: Number(t.getAttribute('aria-valuemax')) }; })()",
+        );
+        if (box === null) throw new Error("no timeline to click");
+        await s.click(box.left + (a / box.duration) * box.width, box.top + box.height / 2);
+        await sleep(150);
+        await s.fa("blur()");
+        shown = await s.fa("shown()");
+        if (shown < 0) throw new Error("no readable frame after a seek to " + a + " s");
+        const now = await s.evaluate(
+          "Number(document.querySelector('[role=slider][aria-label=Timeline]')" +
+            ".getAttribute('aria-valuenow'))",
+        );
+        const pictureEnd = table.pictureEnd ?? table.end;
+        if (a >= table.times[0] && a < pictureEnd) {
+          seekFrame = table.times.findLastIndex((t) => t <= now + 5e-4);
+        } else {
+          audioOnlyAt = a;
+          const moved = Math.round(Math.abs(now - a) * fps);
+          if (moved > 0) {
+            stepError += moved;
+            stepNotes.push("seek " + a + "→" + now);
+          }
+        }
+      } else if (kind === "format") {
+        const center = (selector, text) =>
+          s.evaluate(
+            "(() => { const el = [...document.querySelectorAll(" +
+              JSON.stringify(selector) +
+              ")].find((e) => " +
+              JSON.stringify(text ?? "") +
+              " === '' || e.textContent.trim() === " +
+              JSON.stringify(text ?? "") +
+              "); if (!el) return null; const r = el.getBoundingClientRect();" +
+              " return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()",
+          );
+        const chevron = await center('[aria-label="Export format"]');
+        if (chevron === null) throw new Error("no Export format menu");
+        await s.click(chevron.x, chevron.y);
+        const item = await waitFor(() => center('[role="menuitemradio"]', a), 5_000);
+        if (item === null) throw new Error("no " + a + " in the Export format menu");
+        await s.click(item.x, item.y);
+        const picked = await waitFor(
+          () => s.evaluate("Boolean(document.querySelector('[aria-label=\"Export " + a + "\"]'))"),
+          5_000,
+        );
+        if (!picked) throw new Error("the Export button never switched to " + a);
+        await sleep(150);
+        await s.fa("blur()");
       } else if (kind === "pick") {
         let active = null;
         for (let i = 0; i < 80; i++) {
@@ -802,7 +1002,9 @@ async function runCase(env, c) {
     const download = await waitFor(() => s.downloads.find((d) => d.done), 150_000);
     if (!download) throw new Error("the export never downloaded");
     const file = path.join(s.downloadDir, download.guid);
-    const clips = expectedClips(table.frames, marks);
+    const clips = c.script.startsWith("audio-")
+      ? expectedSpans(table, marks)
+      : expectedClips(table.frames, marks);
     const scored = scoreExport({
       table,
       clips,
@@ -817,7 +1019,7 @@ async function runCase(env, c) {
         "marks " +
         marks
           .filter((m) => m.key !== "tool")
-          .map((m) => m.key + "@" + m.frame)
+          .map((m) => m.key + "@" + (typeof m.time === "number" ? m.time + "s" : m.frame))
           .join(" ") +
         ", " +
         path.extname(download.name).slice(1),
@@ -836,19 +1038,35 @@ const arg = (name) => {
 
 async function main() {
   const holdout = fixtureDir !== corpusDir;
-  if (CASES.map((c) => c.id).join("|") !== FROZEN_IDS || CASES.length !== EXPECTED_CASES) {
-    process.stdout.write("SCORE " + EXPECTED_CASES * FAILED_CASE + " (CASE LIST CHANGED)\n");
+  if (
+    CASES.map((c) => c.id).join("|") !== FROZEN_IDS ||
+    CASES.length !== EXPECTED_CASES ||
+    EXTENSION_CASES.map((c) => c.id).join("|") !== EXTENSION_IDS ||
+    EXTENSION_CASES.length !== EXPECTED_EXTENSION_CASES
+  ) {
+    process.stdout.write(
+      "SCORE " +
+        (EXPECTED_CASES + EXPECTED_EXTENSION_CASES) * FAILED_CASE +
+        " (CASE LIST CHANGED)\n",
+    );
     return 2;
   }
   const corpus = JSON.parse(readFileSync(path.join(corpusDir, "frames.json"), "utf8"));
+  const extension = JSON.parse(readFileSync(path.join(extensionDir, "frames.json"), "utf8"));
   const table = holdout
     ? JSON.parse(readFileSync(path.join(fixtureDir, "frames.json"), "utf8"))
-    : corpus;
-  const cases = holdout ? casesFor(Object.keys(table)) : CASES;
+    : { ...corpus, ...extension };
+  const cases = holdout ? casesFor(Object.keys(table)) : [...CASES, ...EXTENSION_CASES];
   if (cases.length === 0) throw new Error("No fixtures in " + fixtureDir);
-  for (const name of holdout ? Object.keys(table) : Object.keys(FIXTURES)) {
+  const fixtureFiles = holdout
+    ? Object.keys(table).map((name) => [fixtureDir, name])
+    : [
+        ...Object.keys(FIXTURES).map((name) => [corpusDir, name]),
+        ...Object.keys(EXTENSION_FIXTURES).map((name) => [extensionDir, name]),
+      ];
+  for (const [dir, name] of fixtureFiles) {
     const sha = createHash("sha256")
-      .update(readFileSync(path.join(fixtureDir, name)))
+      .update(readFileSync(path.join(dir, name)))
       .digest("hex");
     if (table[name]?.sha256 !== sha)
       throw new Error("Fixture " + name + " does not match frames.json");
