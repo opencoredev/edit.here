@@ -38,7 +38,9 @@
  * out of quota first works out how much space it lacks (the storage estimate against the bytes
  * each header records), then drops just enough of the oldest others and tries again. A save that
  * couldn't fit even with every other project gone drops nothing, so it never costs the user
- * their other projects. Every call fails soft: private windows, a full disk, a blocked
+ * their other projects. Saves, deletes and "Clear all" hold one Web Lock across tabs, so a
+ * delete in another tab lands before or after a whole save, never between dropping projects for
+ * space and the retry. Every call fails soft: private windows, a full disk, a blocked
  * database or a file over `MAX_STORED_BYTES` mean the project is not saved; editing goes on as
  * before.
  */
@@ -441,6 +443,35 @@ function enqueue<T>(work: () => Promise<T>, fallback: T): Promise<T> {
   const run = queue.then(work).catch(() => fallback);
   queue = run;
   return run;
+}
+
+/**
+ * Name of the Web Lock every tab of the origin takes for a save (its writes, and the room it frees
+ * on running out of quota) and for an explicit delete or Clear all. Another tab's delete then
+ * waits until a save that dropped old projects for space has landed, instead of slipping in
+ * between the drop and the retry and leaving both gone.
+ */
+const STORE_LOCK = "edit-here-db:writes";
+
+/**
+ * Runs `work` holding `STORE_LOCK`. Where Web Locks are missing or refused (older browsers, opaque
+ * origins), it runs without them: queued work in one tab is still ordered, but a delete in another
+ * tab can land between a save's drop for space and its retry.
+ */
+async function withStoreLock<T>(work: () => Promise<T>): Promise<T> {
+  const locks: LockManager | undefined =
+    typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (locks === undefined) return work();
+  let started = false;
+  try {
+    return await locks.request(STORE_LOCK, () => {
+      started = true;
+      return work();
+    });
+  } catch (cause) {
+    if (started) throw cause;
+    return work();
+  }
 }
 
 /** `enqueue` for work on the open database; `fallback` when it can't be opened. */
@@ -1097,27 +1128,31 @@ async function writeQueuedSave({ record, activate, onUnsaved }: QueuedSave): Pro
     onUnsaved?.("too-large");
     return false;
   }
-  // Bytes dropped for this save so far; they stay free for it.
-  let freed = 0;
-  for (;;) {
-    try {
-      if ((await writeProject(db, record, thumbnail, activate)) === "deleted") return false;
-      break;
-    } catch (cause) {
-      // Out of quota: drop the oldest other projects that make room and try again. Anything else
-      // (a database that stopped taking writes, a state that can't be cloned) gives up at once,
-      // and the write rolled back, so this project's last saved revision stays.
-      if (!isQuotaError(cause)) {
-        onUnsaved?.("unavailable");
+  // Under the lock, so no tab's delete or Clear all lands between dropping projects for space and
+  // the retry that uses the room.
+  const saved = await withStoreLock(async () => {
+    // Bytes dropped for this save so far; they stay free for it.
+    let freed = 0;
+    for (;;) {
+      try {
+        return (await writeProject(db, record, thumbnail, activate)) === "saved";
+      } catch (cause) {
+        // Out of quota: drop the oldest other projects that make room and try again. Anything
+        // else (a database that stopped taking writes, a state that can't be cloned) gives up at
+        // once, and the write rolled back, so this project's last saved revision stays.
+        if (!isQuotaError(cause)) {
+          onUnsaved?.("unavailable");
+          return false;
+        }
+        const eviction = await freeSpaceFor(db, { record, thumbnail, freed });
+        if (eviction.kind === "freed") freed += eviction.bytes;
+        if (eviction.kind === "freed" || eviction.kind === "fits") continue;
+        if (eviction.kind === "full") onUnsaved?.("full");
         return false;
       }
-      const eviction = await freeSpaceFor(db, { record, thumbnail, freed });
-      if (eviction.kind === "freed") freed += eviction.bytes;
-      if (eviction.kind === "freed" || eviction.kind === "fits") continue;
-      if (eviction.kind === "full") onUnsaved?.("full");
-      return false;
     }
-  }
+  });
+  if (!saved) return false;
   // Any projects dropped for space were the oldest, so pruning agrees.
   await pruneProjects(db, record.id);
   return true;
@@ -1160,31 +1195,39 @@ export const clearActivePointer = (): Promise<void> => writeActivePointer(null);
 export function deleteWorkspaceById(id: string): Promise<void> {
   deleteGeneration += 1;
   // A failure is dropped by the queue; the next save or delete tries again.
-  return enqueueOnDb(async (db) => {
-    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-    const done = transactionDone(tx);
-    const pointers = tx.objectStore(POINTERS);
-    const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
-    const marker = await readCounter(pointers, deleteMarkerKey(id));
-    deleteInTransaction(tx, id, pointer);
-    // Mark the delete so an in-flight quota rollback in another tab doesn't put this project back.
-    pointers.put(marker + 1, deleteMarkerKey(id));
-    await done;
-  }, undefined);
+  return enqueueOnDb(
+    (db) =>
+      withStoreLock(async () => {
+        const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
+        const done = transactionDone(tx);
+        const pointers = tx.objectStore(POINTERS);
+        const pointer = await requestValue(pointers.get(ACTIVE_POINTER));
+        const marker = await readCounter(pointers, deleteMarkerKey(id));
+        deleteInTransaction(tx, id, pointer);
+        // Mark the delete so another tab still editing this project doesn't save it again.
+        pointers.put(marker + 1, deleteMarkerKey(id));
+        await done;
+      }),
+    undefined,
+  );
 }
 
 /** Forgets every saved project. */
 export function clearAllWorkspaces(): Promise<void> {
   writeTabPointer(null);
   deleteGeneration += 1;
-  return enqueueOnDb(async (db) => {
-    const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
-    const done = transactionDone(tx);
-    const pointers = tx.objectStore(POINTERS);
-    // A tab still editing a cleared project sees the epoch move on and stops saving it.
-    const epoch = await readCounter(pointers, CLEAR_EPOCH);
-    for (const name of [PROJECTS, BLOBS, POINTERS]) tx.objectStore(name).clear();
-    pointers.put(epoch + 1, CLEAR_EPOCH);
-    await done;
-  }, undefined);
+  return enqueueOnDb(
+    (db) =>
+      withStoreLock(async () => {
+        const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
+        const done = transactionDone(tx);
+        const pointers = tx.objectStore(POINTERS);
+        // A tab still editing a cleared project sees the epoch move on and stops saving it.
+        const epoch = await readCounter(pointers, CLEAR_EPOCH);
+        for (const name of [PROJECTS, BLOBS, POINTERS]) tx.objectStore(name).clear();
+        pointers.put(epoch + 1, CLEAR_EPOCH);
+        await done;
+      }),
+    undefined,
+  );
 }

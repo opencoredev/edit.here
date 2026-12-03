@@ -166,3 +166,48 @@ export function limitBlobQuota(
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Web Locks
+
+type LockCallback<T> = (lock: { readonly name: string; readonly mode: "exclusive" }) => Promise<T>;
+
+/**
+ * Replaces `navigator.locks` for every tab. `granted`: one exclusive lock per name for the whole
+ * origin, handed out in request order and released when the holder's callback settles, as
+ * browsers do. `refused`: every request rejects before running its callback (an opaque origin).
+ * `absent`: a browser without Web Locks. Returns how many requests it saw, and an undo.
+ */
+export function fakeWebLocks(mode: "granted" | "refused" | "absent"): {
+  readonly requests: () => number;
+  readonly restore: () => void;
+} {
+  const own = Object.getOwnPropertyDescriptor(navigator, "locks");
+  const tails = new Map<string, Promise<unknown>>();
+  let requests = 0;
+  const request = <T>(name: string, callback: LockCallback<T>): Promise<T> => {
+    requests += 1;
+    if (mode === "refused") {
+      return Promise.reject(new DOMException("Web Locks refused", "SecurityError"));
+    }
+    const run = (tails.get(name) ?? Promise.resolve()).then(() =>
+      callback({ name, mode: "exclusive" }),
+    );
+    tails.set(
+      name,
+      run.catch(() => undefined),
+    );
+    return run;
+  };
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: mode === "absent" ? undefined : { request },
+  });
+  return {
+    requests: () => requests,
+    restore: () => {
+      if (own === undefined) Reflect.deleteProperty(navigator, "locks");
+      else Object.defineProperty(navigator, "locks", own);
+    },
+  };
+}

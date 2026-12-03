@@ -1,7 +1,8 @@
-import { IDBObjectStore } from "fake-indexeddb";
+import { IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceRecord } from "../src/lib/workspace-store";
 import {
+  fakeWebLocks,
   inTab,
   limitBlobQuota,
   MemoryStorage,
@@ -135,12 +136,23 @@ function putRawProject(id: string, value: unknown): Promise<void> {
   });
 }
 
+/** Web Locks as a browser grants them, whatever the Node version provides; tests may swap it. */
+let locks: ReturnType<typeof fakeWebLocks>;
+
+function useWebLocks(mode: Parameters<typeof fakeWebLocks>[0]): ReturnType<typeof fakeWebLocks> {
+  locks.restore();
+  locks = fakeWebLocks(mode);
+  return locks;
+}
+
 beforeEach(() => {
   resetDatabase();
+  locks = fakeWebLocks("granted");
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  locks.restore();
 });
 
 describe("a deleted project stays deleted", () => {
@@ -568,7 +580,33 @@ describe("running out of quota", () => {
     expect(ids).toEqual(["c", "b"]);
   });
 
-  it("does not bring back projects another tab cleared while a save frees space", async () => {
+  it("waits for a save that frees space before clearing, and brings nothing back", async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await inTab(b, (s) => s.listRecentWorkspaces());
+    let cleared: Promise<void> | null = null;
+    quota = limitBlobQuota(200_000, {
+      onQuotaExceeded: (count) => {
+        if (count === 1) cleared = meanwhile(b, a, (s) => s.clearAllWorkspaces());
+      },
+    });
+    await inTab(a, async (s) => {
+      await s.saveWorkspace(record({ id: "old", bytes: 80_000 }), { activate: true });
+      await s.saveWorkspace(record({ id: "mid", bytes: 80_000 }), { activate: true });
+      // The clear waits for the save, which can't be sure dropping both makes room.
+      expect(await s.saveWorkspace(record({ id: "big", bytes: 150_000 }), { activate: true })).toBe(
+        false,
+      );
+    });
+    expect(cleared).not.toBeNull();
+    await cleared;
+    expect(await inTab(await openTab(), (s) => s.listRecentWorkspaces())).toEqual([]);
+    expect(quota.used()).toBe(0);
+  });
+
+  it("does not bring back projects another tab cleared while a save frees space without Web Locks", async () => {
+    // Only without the lock can the clear land between the failed write and freeing space.
+    useWebLocks("absent");
     const a = await openTab();
     const b = await openTab();
     await inTab(b, (s) => s.listRecentWorkspaces());
@@ -646,7 +684,9 @@ describe("running out of quota", () => {
     expect((await inTab(fresh, (s) => s.loadWorkspaceById("q")))?.file.size).toBe(60_000);
   });
 
-  it("does not bring back a project another tab explicitly deleted while a save frees space", async () => {
+  it("does not bring back a project another tab explicitly deleted while a save frees space without Web Locks", async () => {
+    // Only without the lock can the delete land between the failed write and freeing space.
+    useWebLocks("absent");
     const a = await openTab();
     const b = await openTab();
     await inTab(b, (s) => s.listRecentWorkspaces());
@@ -1004,6 +1044,89 @@ function deleteRawBlob(key: string): Promise<void> {
   });
 }
 
+describe("a save that frees space while another tab deletes the project it saves", () => {
+  let quota: ReturnType<typeof limitBlobQuota> | null = null;
+  let deleteSpy: { readonly mockRestore: () => void } | null = null;
+  afterEach(() => {
+    deleteSpy?.mockRestore();
+    deleteSpy = null;
+    quota?.restore();
+    quota = null;
+  });
+
+  /**
+   * Tab A stores "old" (100 KB) and "p" (60 KB) under a 200 KB quota, then saves a 70 KB edit of
+   * "p" that doesn't fit. The moment its save drops "old" for space, tab B deletes "p" from Home.
+   */
+  async function raceDeleteWithEviction(): Promise<{
+    readonly saved: boolean;
+    readonly unsaved: readonly string[];
+    readonly ids: readonly string[];
+  }> {
+    const a = await openTab();
+    const b = await openTab();
+    await inTab(b, (s) => s.listRecentWorkspaces());
+    quota = limitBlobQuota(200_000);
+    await inTab(a, async (s) => {
+      await s.saveWorkspace(record({ id: "old", bytes: 100_000 }), { activate: false });
+      await s.saveWorkspace(record({ id: "p", bytes: 60_000 }), { activate: true });
+    });
+    let deleted: Promise<void> | null = null;
+    const remove = IDBObjectStore.prototype.delete;
+    deleteSpy = vi.spyOn(IDBObjectStore.prototype, "delete").mockImplementation(function (
+      this: IDBObjectStore,
+      query: IDBValidKey | IDBKeyRange,
+    ) {
+      const request = remove.call(this, query);
+      if (this.name === "blobs" && query instanceof IDBKeyRange && query.includes("old:file")) {
+        deleted ??= meanwhile(b, a, (s) => s.deleteWorkspaceById("p"));
+      }
+      return request;
+    });
+    const unsaved: string[] = [];
+    const saved = await inTab(a, (s) =>
+      s.saveWorkspace(record({ id: "p", bytes: 70_000 }), {
+        activate: true,
+        onUnsaved: (reason) => unsaved.push(reason),
+      }),
+    );
+    expect(deleted).not.toBeNull();
+    await deleted;
+    const ids = (await inTab(await openTab(), (s) => s.listRecentWorkspaces())).map((r) => r.id);
+    return { saved, unsaved, ids };
+  }
+
+  it("lands the save before the delete, so the project dropped for it bought a save", async () => {
+    // The delete waits for the save's lock: the edit lands in the room "old" left, then "p" goes.
+    expect(await raceDeleteWithEviction()).toEqual({ saved: true, unsaved: [], ids: [] });
+    expect(locks.requests()).toBeGreaterThan(0);
+  });
+
+  it("falls back to unlocked saves where Web Locks are refused", async () => {
+    const refused = useWebLocks("refused");
+    expect(await raceDeleteWithEviction()).toEqual({ saved: false, unsaved: [], ids: [] });
+    expect(refused.requests()).toBeGreaterThan(0);
+  });
+
+  it("falls back to unlocked saves where the browser has no Web Locks", async () => {
+    useWebLocks("absent");
+    // Without the lock the delete lands between the drop and the retry: the documented race.
+    expect(await raceDeleteWithEviction()).toEqual({ saved: false, unsaved: [], ids: [] });
+  });
+
+  it("still saves, deletes and clears where the browser has no Web Locks", async () => {
+    useWebLocks("absent");
+    const tab = await openTab();
+    await inTab(tab, async (s) => {
+      expect(await s.saveWorkspace(record({ id: "a" }), { activate: true })).toBe(true);
+      expect(await s.saveWorkspace(record({ id: "b" }), { activate: true })).toBe(true);
+      await s.deleteWorkspaceById("a");
+      expect((await s.listRecentWorkspaces()).map((r) => r.id)).toEqual(["b"]);
+      await s.clearAllWorkspaces();
+      expect(await s.listRecentWorkspaces()).toEqual([]);
+    });
+  });
+});
 describe("a reload whose project can't be reopened", () => {
   it("says the header is damaged, with the file's name", async () => {
     const seed = await openTab();
