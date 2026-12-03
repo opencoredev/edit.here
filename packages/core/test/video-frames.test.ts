@@ -142,11 +142,13 @@ describe("frame lookups", () => {
     let t = frameMidpoint(vfr, 0);
     const seen: number[] = [];
     for (let i = 0; i < 5; i++) {
-      t = stepFrameTime({ frames: vfr, time: t, direction: 1 });
+      t = stepFrameTime({ frames: vfr, time: t, direction: 1, duration: vfr.end });
       seen.push(frameAt(vfr, t));
     }
     expect(seen).toEqual([1, 2, 3, 4, 4]);
-    expect(frameAt(vfr, stepFrameTime({ frames: vfr, time: 0, direction: -1 }))).toBe(0);
+    expect(
+      frameAt(vfr, stepFrameTime({ frames: vfr, time: 0, direction: -1, duration: vfr.end })),
+    ).toBe(0);
   });
 
   it("falls back to a constant rate from 0", () => {
@@ -307,9 +309,10 @@ describe("audio-only spans", () => {
     expect(cutAtPlayhead({ frames: lead, time: 1.99, edge: "end" })).toBe(2);
   });
 
+  const step = (frames: FrameTimes, time: number, direction: 1 | -1, duration = 6) =>
+    stepFrameTime({ frames, time, direction, duration });
+
   it("steps a frame's length through sound, onto the nearest picture", () => {
-    const step = (frames: FrameTimes, time: number, direction: 1 | -1) =>
-      stepFrameTime({ frames, time, direction });
     expect(step(tail, 4.5, 1)).toBeCloseTo(4.5 + 1 / fps, 9);
     expect(step(tail, 4.5, -1)).toBeCloseTo(4.5 - 1 / fps, 9);
     expect(frameAt(tail, step(tail, 1.02, -1))).toBe(29);
@@ -317,6 +320,23 @@ describe("audio-only spans", () => {
     expect(step(lead, 0.25, 1)).toBeCloseTo(0.25 + 1 / fps, 9);
     expect(frameAt(lead, step(lead, 0.99, 1))).toBe(0);
     expect(step(lead, 0.01, -1)).toBe(0);
+  });
+
+  it("steps out of the edge picture into the sound beyond it", () => {
+    const right = step(tail, frameMidpoint(tail, 29), 1);
+    expect(right).toBeCloseTo(1 + 0.5 / fps, 9);
+    expect(hasPictureAt(tail, right)).toBe(false);
+    expect(step(tail, right, 1)).toBeCloseTo(1 + 1.5 / fps, 9);
+    const left = step(lead, frameMidpoint(lead, 0), -1);
+    expect(left).toBeCloseTo(1 - 0.5 / fps, 9);
+    expect(hasPictureAt(lead, left)).toBe(false);
+    expect(step(lead, left, -1)).toBeCloseTo(1 - 1.5 / fps, 9);
+  });
+
+  it("stays on the edge picture when no sound runs past it", () => {
+    const last = frameMidpoint(tail, 29);
+    expect(step(tail, last, 1, 1)).toBe(last);
+    expect(step(tail, frameMidpoint(tail, 0), -1)).toBe(frameMidpoint(tail, 0));
   });
 
   it("drags a trim handle to any time in sound before the first picture", () => {

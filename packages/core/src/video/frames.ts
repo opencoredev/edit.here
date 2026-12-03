@@ -123,26 +123,34 @@ export function cutAtPlayhead(args: {
 /**
  * The middle of the frame one before or after the one shown at `time`, kept inside the video.
  * Where only sound plays, before the first picture or after the last, a step moves by the nearest
- * frame's length and lands on that frame once it reaches the picture.
+ * frame's length: it leaves the edge picture into that sound while `duration` runs on past it,
+ * and lands on the edge picture once it reaches it again.
  */
 export function stepFrameTime(args: {
   readonly frames: FrameTimes;
   readonly time: number;
   readonly direction: 1 | -1;
+  /** How long the media runs, sound included. */
+  readonly duration: number;
 }): number {
-  const { frames } = args;
+  const { frames, direction, duration } = args;
+  const last = frames.starts.length - 1;
+  const length = (index: number): number => frameEnd(frames, index) - frameStart(frames, index);
   if (!hasPictureAt(frames, args.time)) {
     const before = args.time < frames.starts[0];
-    const edge = before ? 0 : frames.starts.length - 1;
-    const next = Math.max(
-      0,
-      args.time + args.direction * (frameEnd(frames, edge) - frameStart(frames, edge)),
-    );
+    const edge = before ? 0 : last;
+    const next = Math.max(0, args.time + direction * length(edge));
     const reached = before ? next >= frames.starts[0] - EPSILON : next < frames.end - EPSILON;
     return reached ? frameMidpoint(frames, edge) : next;
   }
-  const target = clamp(frameAt(frames, args.time) + args.direction, 0, frames.starts.length - 1);
-  return frameMidpoint(frames, target);
+  const target = frameAt(frames, args.time) + direction;
+  if (target < 0 && frames.starts[0] > EPSILON) {
+    return (Math.max(0, frames.starts[0] - length(0)) + frames.starts[0]) / 2;
+  }
+  if (target > last && duration > frames.end + EPSILON) {
+    return (frames.end + Math.min(duration, frames.end + length(last))) / 2;
+  }
+  return frameMidpoint(frames, clamp(target, 0, last));
 }
 
 /** Index of the last of `sorted` at or before `time`, or -1 when `time` is before them all. */

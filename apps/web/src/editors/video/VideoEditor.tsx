@@ -641,7 +641,7 @@ function VideoWorkspace({
       },
       step: (direction: 1 | -1) => {
         setShuttle(SHUTTLE_PAUSED);
-        seek(stepFrameTime({ frames, time: playhead.get(), direction }));
+        seek(stepFrameTime({ frames, time: playhead.get(), direction, duration }));
       },
       split: () =>
         editAt(
