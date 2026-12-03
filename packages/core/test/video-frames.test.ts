@@ -319,6 +319,14 @@ describe("audio-only spans", () => {
     expect(step(lead, 0.01, -1)).toBe(0);
   });
 
+  it("drags a trim handle to any time in sound before the first picture", () => {
+    const trim = { in: 0, out: 6 };
+    const at = (edge: "in" | "out", time: number) =>
+      snapTrimEdge({ edge, time, trim, duration: 6, fps, frames: lead });
+    expect(at("out", 0.25)).toBeCloseTo(0.25, 9);
+    expect(at("in", 0.75)).toBeCloseTo(0.75, 9);
+    expect(at("in", 1.51)).toBeCloseTo(1.5, 9);
+  });
 });
 
 describe("frames microseconds apart", () => {

@@ -439,9 +439,12 @@ export function snapTrimEdge(args: {
   const toward = args.toward ?? 0;
   const gap = minTrimSpan(fps);
   const frames = args.frames ?? uniformFrameTimes({ fps, duration });
-  // Past the last picture (audio that runs longer) there are no frames to land on.
+  // Before the first picture or past the last (sound that runs longer) there are no frames to
+  // land on.
   const snap = (t: number, to: -1 | 0 | 1): number =>
-    t > frames.end + FRAME_EPSILON ? t : snapToCut({ frames, time: t, toward: to });
+    t > frames.end + FRAME_EPSILON || t < frames.starts[0] - FRAME_EPSILON
+      ? t
+      : snapToCut({ frames, time: t, toward: to });
   const toFrame = (t: number): number => snap(t, toward);
 
   if (edge === "in") {
