@@ -11,6 +11,7 @@ import {
   frameEnd,
   frameMidpoint,
   frameStart,
+  hasPictureAt,
   snapToCut,
   stepCut,
   uniformFrameTimes,
@@ -618,11 +619,42 @@ export function nudgeTrimEdge(args: {
 }
 
 /**
- * Where to park the preview after a trim lands, so it shows a kept frame at that edge: the
- * middle of the first kept frame for the in point, of the last kept frame for the out point.
- * When the kept segment covers only part of that frame, the middle of the part it covers, so
- * the time stays strictly inside the segment and never inside a neighbouring cut. 0 when
- * nothing is kept.
+ * How far inside its kept side the playhead parks at a trim edge where only sound plays: closer to
+ * the edge than any edit tells apart (`FRAME_EPSILON`), so marking I or O there keeps the cut.
+ */
+const SOUND_EDGE_INSET = FRAME_EPSILON / 2;
+
+/**
+ * Where to show a trim edge whose kept side is `kept`: the middle of the first frame an in point
+ * keeps or of the last frame an out point keeps. When `kept` covers only part of that frame, the
+ * middle of the part it covers, so the time stays strictly inside `kept` and never inside a
+ * neighbouring cut. Where only sound plays on the kept side of the edge, before the first picture
+ * or past the last, `SOUND_EDGE_INSET` inside the edge.
+ */
+export function edgePreviewTime(args: {
+  readonly frames: FrameTimes;
+  readonly edge: TrimEdge;
+  readonly kept: { readonly start: number; readonly end: number };
+}): number {
+  const { frames, edge, kept } = args;
+  const soundOnly =
+    edge === "in"
+      ? !hasPictureAt(frames, kept.start)
+      : kept.end <= frames.starts[0] + FRAME_EPSILON || kept.end > frames.end + FRAME_EPSILON;
+  if (soundOnly) return edge === "in" ? kept.start + SOUND_EDGE_INSET : kept.end - SOUND_EDGE_INSET;
+  // The frame holding the first instant (in) or last instant (out) of `kept`.
+  const first = frameAt(frames, kept.start);
+  const frame = edge === "in" ? first : Math.max(first, frameBefore(frames, kept.end));
+  const mid = frameMidpoint(frames, frame);
+  if (mid >= kept.start && mid < kept.end) return mid;
+  const lo = Math.max(kept.start, frameStart(frames, frame));
+  const hi = Math.min(kept.end, frameEnd(frames, frame));
+  return (lo + hi) / 2;
+}
+
+/**
+ * Where to park the preview after a trim lands, so it shows the kept media at that edge
+ * (`edgePreviewTime` on the first or last kept segment). 0 when nothing is kept.
  */
 export function trimPreviewTime(args: {
   readonly edge: TrimEdge;
@@ -637,14 +669,5 @@ export function trimPreviewTime(args: {
   const kept =
     edge === "in" ? segments.find((s) => !s.deleted) : segments.findLast((s) => !s.deleted);
   if (kept === undefined) return 0;
-  // The frame holding the segment's first instant (in) or last instant (out).
-  const first = frameAt(frames, kept.start);
-  const frame = edge === "in" ? first : Math.max(first, frameBefore(frames, kept.end));
-  const mid = frameMidpoint(frames, frame);
-  if (mid >= kept.start && mid < kept.end) return clamp(mid, 0, duration);
-  const lo = Math.max(kept.start, frameStart(frames, frame));
-  const hi = Math.min(kept.end, frameEnd(frames, frame));
-  // A segment that starts past the last picture (audio that runs longer) has no frame of its own.
-  if (hi <= lo) return clamp((kept.start + kept.end) / 2, 0, duration);
-  return clamp((lo + hi) / 2, 0, duration);
+  return clamp(edgePreviewTime({ frames, edge, kept }), 0, duration);
 }

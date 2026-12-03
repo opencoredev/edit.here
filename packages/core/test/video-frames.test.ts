@@ -7,6 +7,7 @@ import {
   frameMidpoint,
   frameStart,
   correctFrameSeek,
+  findSegmentAt,
   frameTimesFromTimestamps,
   hasPictureAt,
   nudgeTrimEdge,
@@ -21,6 +22,7 @@ import {
   stepFrameTime,
   trimPreviewTime,
   uniformFrameTimes,
+  videoSegmentsEqual,
   type FrameSeek,
   type FrameTimes,
 } from "../src/index";
@@ -352,6 +354,25 @@ describe("audio-only spans", () => {
     const last = frameMidpoint(tail, 29);
     expect(step(tail, last, 1, 1)).toBe(last);
     expect(step(tail, frameMidpoint(tail, 0), -1)).toBe(frameMidpoint(tail, 0));
+  });
+
+  it("parks a trim edge in sound where marking it again keeps the cut", () => {
+    const cases = [
+      { frames: tail, edge: "out", time: 4.5 },
+      { frames: tail, edge: "in", time: 4.5 },
+      { frames: lead, edge: "out", time: 0.25 },
+      { frames: lead, edge: "in", time: 0.75 },
+    ] as const;
+    for (const { frames, edge, time } of cases) {
+      const segments = setEdge(edge)({ segments: whole, time, newId: "b" });
+      const shown = trimPreviewTime({ edge, segments, fps, duration: 6, frames });
+      expect(hasPictureAt(frames, shown)).toBe(false);
+      expect(Math.abs(shown - time)).toBeLessThan(1e-6);
+      expect(findSegmentAt(segments, shown)?.deleted).toBe(false);
+      const cut = cutAtPlayhead({ frames, time: shown, edge: edge === "in" ? "start" : "end" });
+      const marked = setEdge(edge)({ segments, time: cut, newId: "c" });
+      expect(videoSegmentsEqual(marked, segments)).toBe(true);
+    }
   });
 
   it("nudges a trim edge one frame through sound, stopping at the picture's edge", () => {
