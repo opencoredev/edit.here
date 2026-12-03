@@ -51,7 +51,7 @@ import {
   type RedactionRepaintPlan,
 } from "@edit-here/core";
 import { paintCanvasBackground } from "./paint-background";
-import { encodePng } from "./png-encode";
+import { encodePngCompact, PNG_COMPACT_MAX_PIXELS } from "./png-encode";
 
 export type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -871,8 +871,16 @@ async function canvasToBlob(
   type: ImageExportFormat,
   quality: number | undefined,
 ): Promise<Blob> {
-  if (type === "image/png") {
-    return encodePng(context2d(canvas).getImageData(0, 0, canvas.width, canvas.height));
+  // The compact encoder runs only in the export worker, where its work can't hold up the page.
+  if (
+    type === "image/png" &&
+    !isPageCanvas(canvas) &&
+    canvas.width * canvas.height <= PNG_COMPACT_MAX_PIXELS
+  ) {
+    const blob = await encodePngCompact(
+      context2d(canvas).getImageData(0, 0, canvas.width, canvas.height),
+    );
+    if (blob !== null) return blob;
   }
   if (isPageCanvas(canvas)) {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
