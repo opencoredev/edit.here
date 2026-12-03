@@ -72,34 +72,34 @@
             "mainEntity": [
               {
                 "@type": "Question",
-                "name": "Is my video uploaded when I trim it?",
+                "name": "Is edit.here free?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. edit.here opens, trims and exports the video inside your browser, so the file never leaves your device and there is no account."
+                  "text": "Yes. It is free, adds no watermark, needs no account, and the code is MIT-licensed open source on GitHub."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Does edit.here add a watermark?",
+                "name": "Will my MOV or MKV file open?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. Exports have no watermark, and edit.here is free and MIT-licensed open source."
+                  "text": "edit.here accepts MOV, MKV and M4V files, but playing them depends on the codecs inside and on your browser. If a file won't open, try a different browser."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Which video files can I trim?",
+                "name": "Can I trim a video on my phone?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "edit.here accepts MP4, WebM, MOV, MKV and M4V files. Whether a file plays depends on the codecs your browser can decode, and the trimmed video is saved as MP4 (H.264 with AAC audio) or WebM using your browser's own encoders."
+                  "text": "The editor opens in mobile browsers, but it is built mainly for desktop, where placing the playhead on an exact frame is easier."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Can I remove a section from the middle of a video?",
+                "name": "Can I stop an export that is taking too long?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. Split the video at the start and end of the section with S, move the playhead into that section and press X to cut it. The export joins the parts you kept."
+                  "text": "Yes. Press Esc while it runs, or click Cancel export once it appears. Your edits stay as they were."
                 }
               }
             ]
@@ -148,12 +148,14 @@
           either end of the timeline.
         </li>
         <li>
-          Fine-tune with the arrow keys, which step one frame at a time, and play the result with
-          <kbd>Space</kbd>. The trim bar shows the kept range and how many seconds are left.
+          To fine-tune, move the playhead a frame at a time with the arrow keys and press
+          <kbd>I</kbd> or <kbd>O</kbd> again, or click a trim handle and nudge it with the arrow
+          keys. The trim bar shows the kept range and how many seconds are left. To watch the
+          result, move the playhead to the start of the kept range and press <kbd>Space</kbd>.
         </li>
         <li>
-          Export with <kbd>Ctrl</kbd>+<kbd>E</kbd> (<kbd>Cmd</kbd>+<kbd>E</kbd> on a Mac). Pick MP4
-          or WebM in the menu next to the Export button.
+          Pick MP4 or WebM in the menu next to the Export button, then export with
+          <kbd>Ctrl</kbd>+<kbd>E</kbd> (<kbd>Cmd</kbd>+<kbd>E</kbd> on a Mac) or the Export button.
         </li>
       </ol>
       <p>
@@ -188,9 +190,9 @@
         trim as soon as your browser has opened it.
       </p>
       <p>
-        You can check this yourself. Load the editor once, turn off your Wi-Fi, and trim and export
-        a video: it still works, because after the first visit the app is cached in your browser.
-        The code is
+        You can check this yourself. Open the editor once and give it a moment to finish caching,
+        then turn off your Wi-Fi and trim and export a video: it still works, because the app is now
+        stored in your browser. The code is
         <a href="https://github.com/opencoredev/edit.here">open source on GitHub</a> if you want to
         read exactly what it does.
       </p>
@@ -212,12 +214,12 @@
         <tbody>
           <tr>
             <td>MP4</td>
-            <td>H.264 video with AAC audio.</td>
+            <td>H.264 video, with AAC audio when the clip has sound.</td>
             <td>You want the file to play almost anywhere, including phones and chat apps.</td>
           </tr>
           <tr>
             <td>WebM</td>
-            <td>VP9, VP8 or AV1 video with Opus audio.</td>
+            <td>VP9, VP8 or AV1 video, with Opus audio when the clip has sound.</td>
             <td>You are posting to the web or your browser can't write MP4.</td>
           </tr>
         </tbody>
@@ -225,13 +227,15 @@
       <p>
         Both formats use your browser's own encoders, so what you can export depends on the browser.
         MP4 is preselected when your browser can write it. If an MP4 needs AAC audio and your
-        browser can't encode it, edit.here saves a WebM instead and tells you.
+        browser can't encode it, edit.here saves a WebM instead and tells you, as long as your
+        browser can write WebM.
       </p>
       <p>
-        When you only trim and the in point falls on a keyframe, edit.here can reuse the original
-        encoded frames instead of re-encoding them, which is faster and keeps the quality exactly as
-        it was. Otherwise the video is re-encoded so the cut still starts on the frame you chose.
-        Exports leave out the source file's metadata tags.
+        When you keep one continuous range and change nothing else, edit.here tries to copy the
+        original encoded frames instead of re-encoding them, which is faster and keeps the picture
+        exactly as it was. It only keeps that copy when it starts and ends on the frames you chose;
+        otherwise the video is re-encoded so the cut is exact. Exports leave out the source file's
+        metadata tags.
       </p>
 
       <h2>What else can you do to the clip?</h2>
