@@ -14,6 +14,7 @@ import {
   FULL_RECT,
   baseImageShift,
   imageLayoutsEqual,
+  grownCanvasSize,
   layoutsFitCanvas,
   quarterTurns,
   redactionCellSize,
@@ -230,6 +231,25 @@ describe("layoutsFitCanvas", () => {
     const edge = Math.sqrt(SAFE_CANVAS_PIXELS);
     expect(layoutsFitCanvas([{ output: { width: edge, height: edge } }])).toBe(true);
     expect(layoutsFitCanvas([{ output: { width: edge + 1, height: edge } }])).toBe(false);
+  });
+});
+
+describe("grownCanvasSize", () => {
+  it("grows to hold both the retained and the needed size", () => {
+    expect(grownCanvasSize(null, { width: 300, height: 200 })).toEqual({ width: 300, height: 200 });
+    expect(grownCanvasSize({ width: 400, height: 100 }, { width: 300, height: 200 })).toEqual({
+      width: 400,
+      height: 200,
+    });
+  });
+
+  it("drops the retained size when keeping it would pass SAFE_CANVAS_PIXELS", () => {
+    // A layer on a 3200×3200 image dragged 1000 px right, then 1000 px down in one gesture: each
+    // composition fits, but the larger of each edge would be 4200×4200, 17.64M px.
+    const wide = { width: 4200, height: 3200 };
+    const tall = { width: 3200, height: 4200 };
+    expect(layoutsFitCanvas([{ output: wide }, { output: tall }])).toBe(true);
+    expect(grownCanvasSize(wide, tall)).toEqual(tall);
   });
 });
 

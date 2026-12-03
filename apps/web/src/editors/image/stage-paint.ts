@@ -15,6 +15,7 @@
  */
 import {
   annotationChangeRegion,
+  grownCanvasSize,
   isImageLayer,
   planRedactionRepaint,
   unionPixelRects,
@@ -369,7 +370,7 @@ export function createStagePainter(): StagePainter {
       // A picture is redacted again by sampling the work canvas, and a downsample's result depends
       // on the whole canvas it reads (its mipmaps), not only on the pixels it covers. So with
       // that to do, the work canvas is exactly the composition, like the export's; otherwise it
-      // only grows.
+      // only grows, within the canvas area every browser allocates.
       const exact = next.redactions.length > 0 && next.extras.some(isImageLayer);
       if (
         work === null ||
@@ -377,9 +378,8 @@ export function createStagePainter(): StagePainter {
         work.height < height ||
         (exact && (work.width !== width || work.height !== height))
       ) {
-        work = exact
-          ? createCanvas(width, height)
-          : createCanvas(Math.max(width, work?.width ?? 0), Math.max(height, work?.height ?? 0));
+        const grown = exact ? size : grownCanvasSize(work, size);
+        work = createCanvas(grown.width, grown.height);
         workPaint = null;
       }
       const changed = workPaint === null ? FULL : changedPixels(workPaint, next);

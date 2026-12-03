@@ -293,6 +293,17 @@ export function layoutsFitCanvas(layouts: readonly Pick<ImageLayout, "output">[]
   return layouts.every(({ output }) => output.width * output.height <= SAFE_CANVAS_PIXELS);
 }
 
+/**
+ * The size of a canvas that a gesture only grows, so it holds `needed`: large enough for what it
+ * already holds too, unless that would pass `SAFE_CANVAS_PIXELS`, and then exactly `needed`.
+ */
+export function grownCanvasSize(retained: ImageSize | null, needed: ImageSize): ImageSize {
+  if (retained === null) return needed;
+  const width = Math.max(retained.width, needed.width);
+  const height = Math.max(retained.height, needed.height);
+  return width * height <= SAFE_CANVAS_PIXELS ? { width, height } : needed;
+}
+
 /** Frame defaults sized to the image, so a 4K screenshot and a small crop both look framed. */
 export function suggestedFrameSize(source: ImageSize): Pick<FrameConfig, "padding" | "radius"> {
   const longest = Math.max(source.width, source.height);
