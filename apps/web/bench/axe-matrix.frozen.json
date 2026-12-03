@@ -182,7 +182,19 @@
     "video-toast@390-light",
     "video-toast@390-dark",
     "video-toast@1440-light",
-    "video-toast@1440-dark"
+    "video-toast@1440-dark",
+    "video-clips-speed@320-light",
+    "video-clips-speed@320-dark",
+    "video-clips-speed@390-light",
+    "video-clips-speed@390-dark",
+    "video-clips-speed@1440-light",
+    "video-clips-speed@1440-dark",
+    "video-clips-audio@320-light",
+    "video-clips-audio@320-dark",
+    "video-clips-audio@390-light",
+    "video-clips-audio@390-dark",
+    "video-clips-audio@1440-light",
+    "video-clips-audio@1440-dark"
   ],
   "holdout": [
     "home@768-light",
@@ -198,5 +210,5 @@
     "video-tool-speed@768-light",
     "video-tool-speed@768-dark"
   ],
-  "scorerSha256": "edc13a6b66393d3af0b00b874b753a49acdde42627ff4a0dfc03fb231bbbf877"
+  "scorerSha256": "2fcce5259478fc9da597780f9c42212cec88a3a419c4720dc2213ec3df3fee47"
 }

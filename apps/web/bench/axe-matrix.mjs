@@ -511,12 +511,17 @@ async function chooseFile(s, file) {
  * A tool button. Phones name it "<one-word label>, <label>" when the word isn't in the label,
  * and video tools rename themselves "Close <label>" while open.
  */
-const tool = (label) => async (s) => {
+const tool = (label, tray) => async (s) => {
   const re = new RegExp("^(?:\\w+, )?" + label + "$", "i");
   const open = new RegExp("^(?:\\w+, )?(?:Close )?" + label + "$", "i");
   await s.click("[aria-pressed]", re, label + " tool");
   await s.waitFor(() => s.present('[aria-pressed="true"]', open), 5_000, label + " tool pressed");
+  if (tray) await s.waitFor(() => s.present(tray[0], tray[1]), 5_000, label + " options");
 };
+
+/** A tool's options row, named by its group label. */
+const group = (re) => ["[role=toolbar],[role=group],[role=radiogroup]", re];
+const COLOR = group(/^Color$/);
 
 /** The document changed: Undo is enabled. */
 async function edited(s, what) {
@@ -535,8 +540,8 @@ function stageCenter(s) {
   return s.locate('section[aria-label="Image"]', /.*/, "stage");
 }
 
-async function drawBox(s, label) {
-  await tool(label)(s);
+async function drawBox(s, label, tray) {
+  await tool(label, tray)(s);
   const c = await stageCenter(s);
   const dx = Math.min(60, c.w / 5);
   const dy = Math.min(40, c.h / 5);
@@ -559,7 +564,24 @@ const tooltip = (re) => async (s) => {
 
 const copyToast = async (s) => {
   await s.press("Ctrl+c");
-  await s.waitFor(() => s.present("[role=status],[role=alert]", /./), 10_000, "toast");
+  await s.waitFor(() => s.present("[role=status]", /^Frame copied as PNG\.$/), 10_000, "toast");
+  await s.settle();
+};
+
+async function split(s) {
+  await s.click("[role=slider]", /^Timeline$/);
+  await s.click(BUTTON + ",[aria-pressed]", /^Split at playhead$/);
+  await edited(s, "split");
+}
+
+const SPEED = group(/^Playback speed$/);
+const FADE_IN = group(/^Fade in$/);
+
+/** A video tool on two clips, where its tray names the clip and adds the clip-or-all switch. */
+const clips = (label) => async (s) => {
+  await split(s);
+  await tool(label, ["section", new RegExp("^" + label + " options$")])(s);
+  await s.waitFor(() => s.present(group(/^Apply to$/)[0], /^Apply to$/), 5_000, "Apply to");
   await s.settle();
 };
 
@@ -604,28 +626,32 @@ const STATES = [
     kind: "home",
     run: async (s) => {
       await chooseFile(s, frozenPath);
-      await s.waitFor(() => s.present("[role=alert],[role=status]", /./), 10_000, "error");
+      await s.waitFor(
+        () => s.present("[role=alert]", /is not a supported image or video\.$/),
+        10_000,
+        "error",
+      );
       await s.settle();
     },
   },
   { id: "image", kind: "image", run: async () => {} },
   ...[
     ["select", "Select and move"],
-    ["pen", "Pen"],
-    ["highlighter", "Highlighter"],
-    ["arrow", "Arrow"],
-    ["rectangle", "Rectangle"],
-    ["text", "Text"],
-    ["redact", "Redact"],
-    ["crop", "Crop"],
-    ["frame", "Frame and background"],
-  ].map(([id, label]) => ({ id: "image-tool-" + id, kind: "image", run: tool(label) })),
-  { id: "image-rectangle-drawn", kind: "image", run: (s) => drawBox(s, "Rectangle") },
+    ["pen", "Pen", COLOR],
+    ["highlighter", "Highlighter", COLOR],
+    ["arrow", "Arrow", COLOR],
+    ["rectangle", "Rectangle", COLOR],
+    ["text", "Text", COLOR],
+    ["redact", "Redact", group(/^Redaction style$/)],
+    ["crop", "Crop", group(/^Aspect ratio$/)],
+    ["frame", "Frame and background", group(/^Background$/)],
+  ].map(([id, label, tray]) => ({ id: "image-tool-" + id, kind: "image", run: tool(label, tray) })),
+  { id: "image-rectangle-drawn", kind: "image", run: (s) => drawBox(s, "Rectangle", COLOR) },
   {
     id: "image-redact-box",
     kind: "image",
     run: async (s) => {
-      await drawBox(s, "Redact");
+      await drawBox(s, "Redact", group(/^Redaction style$/));
       await s.waitFor(
         () => s.present('[aria-pressed="true"]', /, selected$/),
         5_000,
@@ -637,7 +663,7 @@ const STATES = [
     id: "image-frame-custom",
     kind: "image",
     run: async (s) => {
-      await tool("Frame and background")(s);
+      await tool("Frame and background", group(/^Background$/))(s);
       await s.click(BUTTON, /^Custom background$/);
       await s.waitFor(
         () => s.present("[role=dialog]", /Custom background/),
@@ -656,21 +682,23 @@ const STATES = [
     kind: "image",
     run: async (s) => {
       await s.press("Ctrl+e");
-      await s.waitFor(() => s.present("[role=status],[role=alert]", /./), 10_000, "toast");
+      await s.waitFor(() => s.present("[role=status]", /^Exported .+\.png$/), 10_000, "toast");
       await s.settle();
     },
   },
   { id: "video", kind: "video", run: async () => {} },
   ...[
-    ["trim", "Trim"],
-    ["crop", "Crop and transform"],
-    ["speed", "Speed"],
-    ["audio", "Audio"],
-  ].map(([id, label]) => ({ id: "video-tool-" + id, kind: "video", run: tool(label) })),
+    ["trim", "Trim", [BUTTON, /^Set in$/]],
+    ["crop", "Crop and transform", group(/^Crop aspect ratio$/)],
+    ["speed", "Speed", SPEED],
+    ["audio", "Audio", FADE_IN],
+  ].map(([id, label, tray]) => ({ id: "video-tool-" + id, kind: "video", run: tool(label, tray) })),
   { id: "video-more-menu", kind: "video", run: menu(/^More$/) },
   { id: "video-export-menu", kind: "video", run: menu(/^Export format$/) },
   { id: "video-tooltip", kind: "video", desktop: true, run: tooltip(/^Split at playhead$/) },
   { id: "video-toast", kind: "video", run: copyToast },
+  { id: "video-clips-speed", kind: "video", run: clips("Speed") },
+  { id: "video-clips-audio", kind: "video", run: clips("Audio") },
 ];
 
 const HOLDOUT_STATES = [
@@ -679,7 +707,7 @@ const HOLDOUT_STATES = [
     id: "image-text-editing",
     kind: "image",
     run: async (s) => {
-      await tool("Text")(s);
+      await tool("Text", COLOR)(s);
       const c = await stageCenter(s);
       await s.drag(c, c);
       await s.waitFor(
@@ -690,19 +718,21 @@ const HOLDOUT_STATES = [
       await s.settle();
     },
   },
-  { id: "image-arrow-drawn", kind: "image", run: (s) => drawBox(s, "Arrow") },
-  { id: "image-tool-frame", kind: "image", run: tool("Frame and background") },
+  { id: "image-arrow-drawn", kind: "image", run: (s) => drawBox(s, "Arrow", COLOR) },
+  {
+    id: "image-tool-frame",
+    kind: "image",
+    run: tool("Frame and background", group(/^Background$/)),
+  },
   {
     id: "video-split",
     kind: "video",
     run: async (s) => {
-      await s.click("[role=slider]", /^Timeline$/);
-      await s.click(BUTTON + ",[aria-pressed]", /^Split at playhead$/);
-      await edited(s, "split");
+      await split(s);
       await s.settle();
     },
   },
-  { id: "video-tool-speed", kind: "video", run: tool("Speed") },
+  { id: "video-tool-speed", kind: "video", run: tool("Speed", SPEED) },
 ];
 
 function matrix(states, viewports) {
