@@ -1,0 +1,15 @@
+{
+  "browser": "HeadlessChrome/159.0.8154.6",
+  "outputs": {
+    "control/image-worker-png": ".png c5805b405b2a560a",
+    "control/image-worker-jpeg": ".jpg 60a07b68d36d0869",
+    "control/image-page-png": ".png c5805b405b2a560a",
+    "control/image-page-webp": ".webp aac08bbcc3cb9ef9",
+    "control/video-encode-mp4": ".mp4 69c1920ea14f6cfa",
+    "control/video-copy-mp4": ".mp4 c9c8de50725d8db6",
+    "control/copy-image": "image/png 800x1200 9ec2cba4ef7f97fc",
+    "control/copy-frame": "image/png 360x640 573793f3a247e0bf",
+    "control/image-worker-webp": ".webp aac08bbcc3cb9ef9",
+    "control/video-encode-webm": ".webm 45e6806ae04a383b"
+  }
+}
