@@ -68,6 +68,8 @@ type PreviewStageProps = {
   savedRedactions: readonly RedactionBox[];
   /** Preview-sized pictures for the image layers. */
   layers: LayerSources;
+  /** Full-resolution pictures for the image layers, drawn at one export pixel per device pixel. */
+  fullLayers: LayerSources;
   label: string;
   /** Rendered over the base image (not the frame padding), sized to it. */
   overlay?: ReactNode;
@@ -164,7 +166,8 @@ export function PreviewStage({
   state: committed,
   canvasDraft,
   savedRedactions,
-  layers,
+  layers: previewLayers,
+  fullLayers,
   label,
   overlay,
   platform,
@@ -179,7 +182,12 @@ export function PreviewStage({
   const state = drafted ?? committed;
   const fitState = drafted === null ? null : committed;
 
-  const scale = image.preview.width / image.size.width;
+  // At one export pixel per device pixel the stage draws from the full-resolution pixels the
+  // export draws from; elsewhere from the downscaled preview, which redraws faster.
+  const [fullDetail, setFullDetail] = useState(false);
+  const source = fullDetail ? image.full : image.preview;
+  const layers = fullDetail ? fullLayers : previewLayers;
+  const scale = source.width / image.size.width;
   const { crop, rotation, flipX, redactions, annotations, frame, transparent, exportFormat } =
     state;
 
@@ -287,14 +295,14 @@ export function PreviewStage({
   const redactedCanvas = useMemo(
     () =>
       redactionCache.render({
-        source: image.preview,
+        source,
         sourceSize: image.size,
         geometry: { crop, rotation, flipX },
         redactions,
         layout: noFrameLayout,
         drafts,
       }),
-    [redactionCache, image, crop, rotation, flipX, redactions, noFrameLayout, drafts],
+    [redactionCache, source, image.size, crop, rotation, flipX, redactions, noFrameLayout, drafts],
   );
   // React may run a render and throw it away; the cache must not draw over what is on screen,
   // which this memo hands back as is whenever its inputs come back.
@@ -521,8 +529,14 @@ export function PreviewStage({
   const shifted = shift.x !== 0 || shift.y !== 0;
   // One export pixel per device pixel: the stage then lands every canvas pixel on a whole device
   // pixel, so the screen shows exactly what the export writes.
+  // The tolerance covers the preview's rounded size: 100% set against the preview lands this close
+  // to 1:1 once the stage switches to the full-resolution pixels.
   const devicePixelsPerOutputPixel = viewport.zoom * k * scale * window.devicePixelRatio;
-  const pixelExact = Math.abs(devicePixelsPerOutputPixel - 1) < 1e-6;
+  const pixelExact = Math.abs(devicePixelsPerOutputPixel - 1) < 1e-3;
+  const wantFullDetail = pixelExact && image.full !== image.preview;
+  useLayoutEffect(() => {
+    if (wantFullDetail !== fullDetail) setFullDetail(wantFullDetail);
+  }, [wantFullDetail, fullDetail]);
   // This effect owns the content's `left` and `top`: the shift a growing drag adds and, at one
   // export pixel per device pixel, the nudge onto a whole device pixel. An odd size centered in
   // the stage lands on a half pixel, which the browser would resample the canvas to draw.
