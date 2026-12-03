@@ -352,8 +352,10 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
         baseKey: key,
         boxes: placed.map((p) => redactionFootprint(p, size)),
       };
-      // Nothing to redact: the base is the result, and nothing ever draws on it.
+      // Nothing to redact: the base is the result, and nothing ever draws on it. The buffers go
+      // too, so a document without boxes holds no redacted copies of the image.
       if (content.boxes.length === 0) {
+        buffers = [];
         last = base;
         return base;
       }

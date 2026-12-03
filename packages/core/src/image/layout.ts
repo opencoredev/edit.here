@@ -323,6 +323,56 @@ export function grownCanvasSize(retained: ImageSize | null, needed: ImageSize): 
   return fitsCanvas(grown) ? grown : needed;
 }
 
+/**
+ * Most memory the stage may hold in full-resolution canvases at 1:1: 128 MiB. iOS Safari stops
+ * allocating canvases once a tab's canvases pass a fixed total (384 MB from iOS 15, less on
+ * older devices), shared with the decoded image, the previews and an export in flight, so the
+ * stage keeps to a third of it. Larger compositions show the preview, as they always did.
+ */
+export const FULL_DETAIL_CANVAS_BUDGET = 128 * 1024 * 1024;
+
+/** What the document holds that makes the stage keep more full-resolution canvases at 1:1. */
+export type FullDetailContents = {
+  /** A background or shadow, painted on a canvas of the output's size. */
+  readonly frame: boolean;
+  /** A rounded edge or hairline, drawn on an offscreen copy of the display canvas. */
+  readonly edge: boolean;
+  /** Redaction boxes, redacted into up to three buffers beside the unredacted base. */
+  readonly redactions: boolean;
+  /**
+   * Drawings or layers: the committed composition, the one under a dragged drawing, and the
+   * painter's work canvas.
+   */
+  readonly annotations: boolean;
+};
+
+/** The most full-resolution canvases the stage holds at once at 1:1 for `contents`. */
+export function fullDetailCanvasCount(contents: FullDetailContents): number {
+  // The display canvas and the redaction cache's unredacted base are always there.
+  return (
+    2 +
+    (contents.frame ? 1 : 0) +
+    (contents.edge ? 1 : 0) +
+    (contents.redactions ? 3 : 0) +
+    (contents.annotations ? 3 : 0)
+  );
+}
+
+/**
+ * Whether the stage may draw at full resolution: every layout fits a canvas every browser
+ * allocates, and the canvases it holds for `contents`, each counted at the largest layout's
+ * output (4 bytes a pixel), stay within `FULL_DETAIL_CANVAS_BUDGET`. Pass every layout a render
+ * sizes canvases from, as for `layoutsFitCanvas`.
+ */
+export function fullDetailFits(args: {
+  readonly layouts: readonly Pick<ImageLayout, "output">[];
+  readonly contents: FullDetailContents;
+}): boolean {
+  if (!layoutsFitCanvas(args.layouts)) return false;
+  const largest = Math.max(0, ...args.layouts.map(({ output }) => output.width * output.height));
+  return fullDetailCanvasCount(args.contents) * largest * 4 <= FULL_DETAIL_CANVAS_BUDGET;
+}
+
 /** Frame defaults sized to the image, so a 4K screenshot and a small crop both look framed. */
 export function suggestedFrameSize(source: ImageSize): Pick<FrameConfig, "padding" | "radius"> {
   const longest = Math.max(source.width, source.height);

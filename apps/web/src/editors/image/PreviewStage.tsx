@@ -5,8 +5,8 @@ import {
   DEFAULT_FRAME_CONFIG,
   dotGridSpacing,
   imageLayoutsEqual,
+  fullDetailFits,
   isFitViewport,
-  layoutsFitCanvas,
   resolveExportBackground,
   sameRect,
   stageMaxZoom,
@@ -237,11 +237,31 @@ export function PreviewStage({
         : layoutForState({ sourceSize: image.size, state: fitState, scale: fullScale }),
     [fitState, exportLayout, image.size, fullScale],
   );
+  const background = useMemo(
+    () => resolveExportBackground({ frame, transparent, format: exportFormat }),
+    [frame, transparent, exportFormat],
+  );
   // Full-resolution canvases only up to the size every browser allocates (iOS caps the area, every
-  // engine an edge), checked before this render sizes any canvas: the live layout and the
-  // committed one a drag caches in.
-  const fitsCanvas = layoutsFitCanvas([exportLayout, exportFitLayout]);
-  const full = fullDetail && fitsCanvas;
+  // engine an edge) and within a total for all of them at once, checked before this render sizes
+  // any canvas: the live layout and the committed one a drag caches in. What the document holds
+  // counts in either state, so a gesture doesn't switch pixels back and forth.
+  const fullFits = fullDetailFits({
+    layouts: [exportLayout, exportFitLayout],
+    contents: {
+      frame:
+        background.kind !== "transparent" ||
+        exportLayout.shadow !== null ||
+        exportFitLayout.shadow !== null,
+      edge:
+        exportLayout.radius > 0 ||
+        exportLayout.hairline > 0 ||
+        exportFitLayout.radius > 0 ||
+        exportFitLayout.hairline > 0,
+      redactions: redactions.length > 0 || committed.redactions.length > 0,
+      annotations: annotations.length > 0 || committed.annotations.length > 0,
+    },
+  });
+  const full = fullDetail && fullFits;
   const source = full ? image.full : image.preview;
   const layers = full ? fullLayers : previewLayers;
   const scale = source.width / image.size.width;
@@ -497,11 +517,6 @@ export function PreviewStage({
     }
   })();
 
-  const background = useMemo(
-    () => resolveExportBackground({ frame, transparent, format: exportFormat }),
-    [frame, transparent, exportFormat],
-  );
-
   // The full-resolution fit sets the zoom, its ceiling and 100%, so they read the same whichever
   // bitmap is painted. `fitK` is screen pixels per full-resolution pixel at fit.
   const exportFit = fitInside(exportFitLayout.output, box);
@@ -549,7 +564,7 @@ export function PreviewStage({
   // One export pixel per device pixel: the stage then lands every canvas pixel on a whole device
   // pixel, so the screen shows exactly what the export writes.
   const dpr = useDevicePixelRatio();
-  const pixelExact = Math.abs(viewport.zoom * unit * dpr - 1) < 1e-3 && fitsCanvas;
+  const pixelExact = Math.abs(viewport.zoom * unit * dpr - 1) < 1e-3 && fullFits;
   // Switching the source changes `scale`, so React renders again at once with the new pixels.
   // Layers switch too, even where the base image has no smaller preview.
   if (pixelExact !== fullDetail) setFullDetail(pixelExact);

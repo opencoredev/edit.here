@@ -11,7 +11,10 @@ import {
   DEFAULT_FRAME_CONFIG,
   enterFrameTool,
   exportFileName,
+  FULL_DETAIL_CANVAS_BUDGET,
   FULL_RECT,
+  fullDetailCanvasCount,
+  fullDetailFits,
   baseImageShift,
   imageLayoutsEqual,
   grownCanvasSize,
@@ -276,6 +279,74 @@ describe("grownCanvasSize", () => {
     const small = { width: 200, height: 200 };
     expect(20_000 * 200).toBeLessThanOrEqual(SAFE_CANVAS_PIXELS);
     expect(grownCanvasSize(strip, small)).toEqual(small);
+  });
+});
+
+const NOTHING = { frame: false, edge: false, redactions: false, annotations: false };
+const EVERYTHING = { frame: true, edge: true, redactions: true, annotations: true };
+const output = (width: number, height: number) => ({ output: { width, height } });
+
+describe("fullDetailFits", () => {
+  it("counts the full-resolution canvases each part of the document adds", () => {
+    // The display canvas and the redaction cache's unredacted base.
+    expect(fullDetailCanvasCount(NOTHING)).toBe(2);
+    expect(fullDetailCanvasCount({ ...NOTHING, frame: true })).toBe(3);
+    expect(fullDetailCanvasCount({ ...NOTHING, edge: true })).toBe(3);
+    expect(fullDetailCanvasCount({ ...NOTHING, redactions: true })).toBe(5);
+    expect(fullDetailCanvasCount({ ...NOTHING, annotations: true })).toBe(5);
+    expect(fullDetailCanvasCount(EVERYTHING)).toBe(10);
+  });
+
+  it("refuses a 4000×4000 framed image with drawings and redactions", () => {
+    // Ten canvases of 16M px each would be about 610 MiB.
+    expect(fullDetailFits({ layouts: [output(4000, 4000)], contents: EVERYTHING })).toBe(false);
+    expect(fullDetailFits({ layouts: [output(4000, 4000)], contents: NOTHING })).toBe(true);
+    expect(
+      fullDetailFits({ layouts: [output(4000, 4000)], contents: { ...NOTHING, frame: true } }),
+    ).toBe(false);
+  });
+
+  it("allows exactly the budget and nothing past it", () => {
+    // Ten canvases of 4 bytes a pixel: the budget allows 3,355,443 px each.
+    expect(Math.floor(FULL_DETAIL_CANVAS_BUDGET / 4 / 10)).toBe(3_355_443);
+    expect(1832 * 1831).toBeLessThanOrEqual(3_355_443);
+    expect(1832 * 1832).toBeGreaterThan(3_355_443);
+    expect(fullDetailFits({ layouts: [output(1832, 1831)], contents: EVERYTHING })).toBe(true);
+    expect(fullDetailFits({ layouts: [output(1832, 1832)], contents: EVERYTHING })).toBe(false);
+  });
+
+  it("keeps a 1080p screenshot exact with everything on, and a framed 4K one off", () => {
+    // 1920×1080 framed with 64 px padding: 2048×1208, about 94 MiB across ten canvases.
+    expect(fullDetailFits({ layouts: [output(2048, 1208)], contents: EVERYTHING })).toBe(true);
+    // 3840×2160 framed: about 139 MiB in four canvases (display, base, frame, edge).
+    expect(
+      fullDetailFits({
+        layouts: [output(3968, 2288)],
+        contents: { ...NOTHING, frame: true, edge: true },
+      }),
+    ).toBe(false);
+  });
+
+  it("budgets for the largest layout the render sizes canvases from", () => {
+    // During a drag the stage caches in the committed layout, here the larger one.
+    const live = output(1500, 1500);
+    const committed = output(2500, 1500);
+    expect(fullDetailFits({ layouts: [live], contents: EVERYTHING })).toBe(true);
+    expect(fullDetailFits({ layouts: [live, committed], contents: EVERYTHING })).toBe(false);
+    expect(fullDetailFits({ layouts: [committed, live], contents: EVERYTHING })).toBe(false);
+  });
+
+  it("still refuses an edge past SAFE_CANVAS_EDGE well under the budget", () => {
+    expect(fullDetailFits({ layouts: [output(20_000, 100)], contents: NOTHING })).toBe(false);
+    expect(fullDetailFits({ layouts: [output(SAFE_CANVAS_EDGE, 100)], contents: NOTHING })).toBe(
+      true,
+    );
+  });
+
+  it("is never looser than SAFE_CANVAS_PIXELS", () => {
+    const edge = Math.sqrt(SAFE_CANVAS_PIXELS);
+    expect(fullDetailFits({ layouts: [output(edge, edge)], contents: NOTHING })).toBe(true);
+    expect(fullDetailFits({ layouts: [output(edge + 1, edge)], contents: NOTHING })).toBe(false);
   });
 });
 

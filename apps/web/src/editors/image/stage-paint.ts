@@ -316,7 +316,6 @@ export function createStagePainter(): StagePainter {
     const rect = regionRect(display, repaint);
     if (rect === null) return;
     if (edge === null) {
-      edged = null;
       copyRect(display, source, rect, ORIGIN);
       return;
     }
@@ -335,6 +334,8 @@ export function createStagePainter(): StagePainter {
 
   return {
     paint(display, next, edge) {
+      // Only 1:1 draws the edge; leaving it lets go of the full-resolution copy at once.
+      if (edge === null) edged = null;
       const size = next.layout.content;
       const { width, height } = size;
       if (
