@@ -59,17 +59,36 @@ import {
   clearAllWorkspaces,
   deleteWorkspaceById,
   listRecentWorkspaces,
-  loadActiveWorkspace,
   loadWorkspaceById,
+  openActiveWorkspace,
   saveWorkspace,
   saveWorkspaceThumbnail,
   setActivePointer,
+  type ActiveWorkspace,
   type RecentWorkspace,
   type RestoredWorkspace,
+  type UnreadableReason,
   type UnsavedReason,
 } from "./lib/workspace-store";
 
 const COLOR_MODE_KEY = "edit-here:color-mode";
+
+/** Said on Home when the project a reload should reopen can't be. */
+function unreadableMessage(name: string | null, reason: UnreadableReason): string {
+  const project = name === null ? "Your last project" : `"${name}"`;
+  switch (reason) {
+    case "damaged":
+      return `${project} couldn't be reopened because its saved data is damaged.`;
+    case "file-missing":
+      return `${project} couldn't be reopened because its file is missing from this browser's storage.`;
+    case "unsupported":
+      return `${project} couldn't be reopened because edit.here no longer opens this kind of file.`;
+    default: {
+      const _exhaustive: never = reason;
+      return _exhaustive;
+    }
+  }
+}
 
 const UNSAVED_MESSAGES: Readonly<Record<UnsavedReason, { message: string; tone: ToastTone }>> = {
   full: {
@@ -466,21 +485,35 @@ export function App() {
     [openFile],
   );
 
+  // One read per page load: StrictMode runs this effect twice, and the first read already cleans
+  // up a project whose file is missing, so a second read would find nothing to report.
+  const bootRead = useRef<Promise<ActiveWorkspace> | null>(null);
+  const bootHandled = useRef(false);
   useEffect(() => {
     let cancelled = false;
-    void loadActiveWorkspace().then((record) => {
-      if (cancelled) return;
-      if (record === null) {
-        setBoot("ready");
+    bootRead.current ??= openActiveWorkspace();
+    void bootRead.current.then((active) => {
+      if (cancelled || bootHandled.current) return;
+      bootHandled.current = true;
+      if (active.kind === "restored") {
+        setBoot("restoring");
+        reopen(active.workspace, "restore");
         return;
       }
-      setBoot("restoring");
-      reopen(record, "restore");
+      setBoot("ready");
+      if (active.kind === "unreadable") {
+        send({
+          type: "toast.show",
+          message: unreadableMessage(active.name, active.reason),
+          tone: "error",
+          sticky: true,
+        });
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [reopen]);
+  }, [reopen, send]);
 
   const openRecent = useCallback(
     async (id: string) => {

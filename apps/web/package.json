@@ -11,7 +11,8 @@
     "test": "vitest run",
     "bench:frames": "node bench/frame-accuracy.mjs",
     "bench:keyboard": "node bench/keyboard-tasks.mjs",
-    "bench:metadata": "node bench/metadata-leak.mjs"
+    "bench:metadata": "node bench/metadata-leak.mjs",
+    "bench:upgrade": "node bench/project-upgrade.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

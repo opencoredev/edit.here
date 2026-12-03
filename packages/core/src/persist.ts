@@ -1,8 +1,8 @@
 /**
  * Parsers for editor state read back from local storage after a reload. Stored state is
  * untrusted: it may come from an older build with a different shape, or be cut short by a full
- * disk. Each parser returns the typed state, or null when anything is off, and the editor then
- * starts fresh instead of crashing.
+ * disk. Each parser returns the typed state, or null when anything is off. The restore functions
+ * at the end keep what still reads and count what doesn't, so the editor can say so.
  */
 import { clampNormalizedRect, createInitialVideoState, FULL_RECT } from "./operations";
 import { clampVideoFade, clampVideoSpeed, clampVideoVolume } from "./video/adjust";
@@ -390,4 +390,178 @@ export function parseVideoDocumentState(
   }
   if (state.crop.width <= 0 || state.crop.height <= 0) return null;
   return { ...state, crop: clampNormalizedRect(state.crop) };
+}
+
+/** A stored document read back as far as it goes, and how many edits it left out. */
+export type RestoredDocument<S> = { readonly state: S; readonly lost: number };
+
+const isImageAnnotationKind = oneOf(["pen", "highlighter", "arrow", "rectangle", "text", "image"]);
+
+/** Tallies the edits a restore leaves out. */
+function createLossCounter() {
+  let lost = 0;
+  return {
+    get lost() {
+      return lost;
+    },
+    /** `value`, or `fallback` counted as a lost edit when `value` didn't read. */
+    keep<T>(value: T | Invalid, fallback: T): T {
+      if (value !== INVALID) return value;
+      lost += 1;
+      return fallback;
+    },
+    /** The items that read; one that didn't counts as lost when `counts` says so. */
+    items<T>(
+      input: unknown,
+      decode: (item: unknown) => T | Invalid,
+      counts: (item: unknown) => boolean,
+    ): readonly T[] {
+      if (!Array.isArray(input)) {
+        lost += 1;
+        return [];
+      }
+      const out: T[] = [];
+      for (const item of input) {
+        const decoded = decode(item);
+        if (decoded !== INVALID) out.push(decoded);
+        else if (counts(item)) lost += 1;
+      }
+      return out;
+    },
+  };
+}
+
+const checked = <T>(value: unknown, check: (input: unknown) => input is T): T | Invalid =>
+  check(value) ? value : INVALID;
+
+/**
+ * A stored image document read back as far as it goes, with `fresh` standing in for the parts
+ * that don't read, or null when the stored value isn't a document at all. `lost` counts the
+ * edits left out: unreadable fields, annotations and redactions, and picture layers whose file
+ * was not stored. A tool or annotation kind this build doesn't know (a newer build saved it) is
+ * skipped without counting, as are the selection and the style for new marks.
+ */
+export function restoreImageDocumentState(
+  input: unknown,
+  assetIds: ReadonlySet<string>,
+  fresh: ImageDocumentState,
+): RestoredDocument<ImageDocumentState> | null {
+  if (!isFields(input)) return null;
+  const counter = createLossCounter();
+  const annotations = counter.items(
+    input.annotations,
+    decodeAnnotation,
+    (item) => !(isFields(item) && isString(item.kind) && !isImageAnnotationKind(item.kind)),
+  );
+  const missingLayers = annotations.filter(
+    (a) => a.kind === "image" && !assetIds.has(a.assetId),
+  ).length;
+  const strict = parseImageDocumentState(input, assetIds);
+  if (strict !== null) return { state: strict, lost: missingLayers };
+  const crop = decodeRect(input.crop);
+  const annotationStyle = decodeAnnotationStyle(input.annotationStyle);
+  const state: ImageDocumentState = {
+    tool: isImageTool(input.tool) ? input.tool : fresh.tool,
+    crop: counter.keep(
+      crop !== INVALID && crop.width > 0 && crop.height > 0 ? crop : INVALID,
+      fresh.crop,
+    ),
+    rotation: counter.keep(checked(input.rotation, isRotation), fresh.rotation),
+    flipX: counter.keep(checked(input.flipX, isBoolean), fresh.flipX),
+    redactions: counter.items(input.redactions, decodeRedaction, () => true),
+    selectedRedactionId: null,
+    redactionStyle: isRedactionStyle(input.redactionStyle)
+      ? input.redactionStyle
+      : fresh.redactionStyle,
+    annotations,
+    selectedAnnotationId: null,
+    annotationStyle: annotationStyle === INVALID ? fresh.annotationStyle : annotationStyle,
+    frame: counter.keep(decodeFrame(input.frame), fresh.frame),
+    transparent: counter.keep(checked(input.transparent, isBoolean), fresh.transparent),
+    exportFormat: counter.keep(
+      checked(input.exportFormat, isImageExportFormat),
+      fresh.exportFormat,
+    ),
+  };
+  const restored = parseImageDocumentState(state, assetIds);
+  return restored === null ? null : { state: restored, lost: counter.lost + missingLayers };
+}
+
+const CLIP_SETTINGS: readonly (readonly [string, (value: unknown) => boolean])[] = [
+  ["volume", isFinite],
+  ["muted", isBoolean],
+  ["speed", isFinite],
+];
+
+/**
+ * Stored clips with each per-clip setting that doesn't read removed, so the clip inherits the
+ * document's value and the cuts stay as they were, and how many settings that removed.
+ */
+function withoutBadClipSettings(input: unknown): {
+  readonly clips: unknown;
+  readonly dropped: number;
+} {
+  if (!Array.isArray(input)) return { clips: input, dropped: 0 };
+  let dropped = 0;
+  const clips = input.map((clip: unknown) => {
+    if (!isFields(clip)) return clip;
+    const kept: Record<string, unknown> = { ...clip };
+    for (const [key, check] of CLIP_SETTINGS) {
+      if (key in kept && !check(kept[key])) {
+        delete kept[key];
+        dropped += 1;
+      }
+    }
+    return kept;
+  });
+  return { clips, dropped };
+}
+
+/**
+ * A stored video document for a video of `fresh.duration` seconds, read back as far as it goes,
+ * with `fresh` standing in for the parts that don't read, or null when the stored value isn't a
+ * document at all. `lost` counts the edits left out; a timeline that no longer tiles the video
+ * (a cut that moved, a file whose length changed) is one, and the video opens uncut. A tool this
+ * build doesn't know (a newer build saved it) is skipped without counting.
+ */
+export function restoreVideoDocumentState(
+  input: unknown,
+  fresh: VideoDocumentState,
+): RestoredDocument<VideoDocumentState> | null {
+  const strict = parseVideoDocumentState(input, fresh.duration);
+  if (strict !== null) return { state: strict, lost: 0 };
+  if (!isFields(input)) return null;
+  const counter = createLossCounter();
+  const optional = <T>(key: string, check: (value: unknown) => value is T, fallback: T): T =>
+    counter.keep(optionalField(input, key, check) ?? fallback, fallback);
+  const crop = decodeRect(input.crop);
+  const state: VideoDocumentState = {
+    tool: isVideoTool(input.tool) ? input.tool : fresh.tool,
+    duration: fresh.duration,
+    segments: fresh.segments,
+    crop: counter.keep(
+      crop !== INVALID && crop.width > 0 && crop.height > 0 ? crop : INVALID,
+      fresh.crop,
+    ),
+    cropEnabled: counter.keep(checked(input.cropEnabled, isBoolean), fresh.cropEnabled),
+    cropAspect: counter.keep(checked(input.cropAspect, isCropAspect), fresh.cropAspect),
+    rotation: optional("rotation", isRotation, fresh.rotation),
+    flipX: optional("flipX", isBoolean, fresh.flipX),
+    speed: optional("speed", isFinite, fresh.speed),
+    volume: optional("volume", isFinite, fresh.volume),
+    muted: counter.keep(checked(input.muted, isBoolean), fresh.muted),
+    fadeIn: optional("fadeIn", isFinite, fresh.fadeIn),
+    fadeOut: optional("fadeOut", isFinite, fresh.fadeOut),
+    exportFormat: counter.keep(
+      checked(input.exportFormat, isVideoExportFormat),
+      fresh.exportFormat,
+    ),
+  };
+  const { clips, dropped } = withoutBadClipSettings(input.segments);
+  const segments = decodeArray(clips, decodeSegment);
+  const cut =
+    segments === INVALID ? null : parseVideoDocumentState({ ...state, segments }, fresh.duration);
+  if (cut !== null) return { state: cut, lost: counter.lost + dropped };
+  const uncut = parseVideoDocumentState(state, fresh.duration);
+  return uncut === null ? null : { state: uncut, lost: counter.lost + 1 };
 }
