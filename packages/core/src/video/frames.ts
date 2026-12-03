@@ -120,13 +120,27 @@ export function cutAtPlayhead(args: {
   return args.edge === "start" ? frameStart(frames, index) : frameEnd(frames, index);
 }
 
-/** The middle of the frame one before or after the one shown at `time`, kept inside the video. */
+/**
+ * The middle of the frame one before or after the one shown at `time`, kept inside the video.
+ * Where only sound plays, before the first picture or after the last, a step moves by the nearest
+ * frame's length and lands on that frame once it reaches the picture.
+ */
 export function stepFrameTime(args: {
   readonly frames: FrameTimes;
   readonly time: number;
   readonly direction: 1 | -1;
 }): number {
   const { frames } = args;
+  if (!hasPictureAt(frames, args.time)) {
+    const before = args.time < frames.starts[0];
+    const edge = before ? 0 : frames.starts.length - 1;
+    const next = Math.max(
+      0,
+      args.time + args.direction * (frameEnd(frames, edge) - frameStart(frames, edge)),
+    );
+    const reached = before ? next >= frames.starts[0] - EPSILON : next < frames.end - EPSILON;
+    return reached ? frameMidpoint(frames, edge) : next;
+  }
   const target = clamp(frameAt(frames, args.time) + args.direction, 0, frames.starts.length - 1);
   return frameMidpoint(frames, target);
 }

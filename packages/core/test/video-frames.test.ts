@@ -307,6 +307,18 @@ describe("audio-only spans", () => {
     expect(cutAtPlayhead({ frames: lead, time: 1.99, edge: "end" })).toBe(2);
   });
 
+  it("steps a frame's length through sound, onto the nearest picture", () => {
+    const step = (frames: FrameTimes, time: number, direction: 1 | -1) =>
+      stepFrameTime({ frames, time, direction });
+    expect(step(tail, 4.5, 1)).toBeCloseTo(4.5 + 1 / fps, 9);
+    expect(step(tail, 4.5, -1)).toBeCloseTo(4.5 - 1 / fps, 9);
+    expect(frameAt(tail, step(tail, 1.02, -1))).toBe(29);
+    expect(step(lead, 0.25, -1)).toBeCloseTo(0.25 - 1 / fps, 9);
+    expect(step(lead, 0.25, 1)).toBeCloseTo(0.25 + 1 / fps, 9);
+    expect(frameAt(lead, step(lead, 0.99, 1))).toBe(0);
+    expect(step(lead, 0.01, -1)).toBe(0);
+  });
+
 });
 
 describe("frames microseconds apart", () => {
