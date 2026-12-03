@@ -13,14 +13,21 @@ function ascii(bytes: Bytes, at: number, length: number): string {
   return String.fromCharCode(...bytes.subarray(at, at + length));
 }
 
-/** The JPEG without its APP2 ICC profile segments, or null when it has none. */
+/** The JPEG without its APP2 ICC profile segments, or null when it has none or is malformed. */
 function jpegWithoutProfile(bytes: Bytes): Bytes | null {
   const kept: Bytes[] = [bytes.subarray(0, 2)];
   let dropped = false;
   let at = 2;
   // Segments up to the scan carry a two-byte length; the scan and everything after it is kept.
-  while (at + 4 <= bytes.length && bytes[at] === 0xff && bytes[at + 1] !== 0xda) {
+  // A marker may be preceded by 0xFF fill bytes, which carry nothing and are dropped.
+  while (at + 4 <= bytes.length && bytes[at] === 0xff) {
+    if (bytes[at + 1] === 0xff) {
+      at++;
+      continue;
+    }
+    if (bytes[at + 1] === 0xda) break;
     const end = at + 2 + ((bytes[at + 2]! << 8) | bytes[at + 3]!);
+    if (end > bytes.length) return null;
     if (bytes[at + 1] === 0xe2 && ascii(bytes, at + 4, ICC_SIGNATURE.length) === ICC_SIGNATURE) {
       dropped = true;
     } else {
@@ -35,14 +42,21 @@ function jpegWithoutProfile(bytes: Bytes): Bytes | null {
 
 /**
  * The WebP without its ICCP chunk, or null when it has none. Without the profile an opaque still
- * image needs no extended header either, so the VP8X chunk goes too.
+ * image needs no extended header either, so the VP8X chunk goes too. A file whose chunks don't
+ * exactly fill its RIFF size is left as it is.
  */
 function webpWithoutProfile(bytes: Bytes): Bytes | null {
-  if (ascii(bytes, 0, 4) !== "RIFF" || ascii(bytes, 8, 4) !== "WEBP") return null;
+  if (bytes.length < 12 || ascii(bytes, 0, 4) !== "RIFF" || ascii(bytes, 8, 4) !== "WEBP") {
+    return null;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  if (view.getUint32(4, true) + 8 !== bytes.length) return null;
   const chunks: { type: string; bytes: Bytes }[] = [];
-  for (let at = 12; at + 8 <= bytes.length;) {
-    const size = new DataView(bytes.buffer, bytes.byteOffset + at + 4, 4).getUint32(0, true);
-    const end = Math.min(bytes.length, at + 8 + size + (size & 1));
+  for (let at = 12; at < bytes.length;) {
+    if (at + 8 > bytes.length) return null;
+    const size = view.getUint32(at + 4, true);
+    const end = at + 8 + size + (size & 1);
+    if (end > bytes.length) return null;
     chunks.push({ type: ascii(bytes, at, 4), bytes: bytes.subarray(at, end) });
     at = end;
   }

@@ -37,6 +37,29 @@ describe("withoutColorProfile", () => {
     expect(await bytesOf(out)).toEqual([...soi, ...jfif, ...dqt, ...scan]);
   });
 
+  it("finds a JPEG's ICC profile after 0xFF fill bytes", async () => {
+    const soi = [0xff, 0xd8];
+    const icc = [0xff, 0xe2, 0, 16, ...ascii("ICC_PROFILE\0"), 1, 1];
+    const scan = [0xff, 0xda, 0, 3, 0, 0x12, 0x34, 0xff, 0xd9];
+    const jpeg = new Blob([new Uint8Array([...soi, 0xff, 0xff, ...icc, ...scan])], {
+      type: "image/jpeg",
+    });
+    expect(await bytesOf(await withoutColorProfile(jpeg))).toEqual([...soi, ...scan]);
+  });
+
+  it("leaves a WebP whose chunks don't fill its RIFF size exactly unchanged", async () => {
+    const tagged = await bytesOf(webp(vp8x(0x20), iccp, vp8));
+    const trailing = [...ascii("EXIF"), ...u32le(100)];
+    const withTrailer = new Blob([new Uint8Array([...tagged, ...trailing])], {
+      type: "image/webp",
+    });
+    expect(await withoutColorProfile(withTrailer)).toBe(withTrailer);
+    const overrun = tagged.slice();
+    overrun.splice(4, 4, ...u32le(tagged.length - 8 + trailing.length));
+    const truncated = new Blob([new Uint8Array([...overrun, ...trailing])], { type: "image/webp" });
+    expect(await withoutColorProfile(truncated)).toBe(truncated);
+  });
+
   it("turns an opaque WebP into the simple format once its profile is gone", async () => {
     const out = await withoutColorProfile(webp(vp8x(0x20), iccp, vp8));
     expect(await bytesOf(out)).toEqual(await bytesOf(webp(vp8)));

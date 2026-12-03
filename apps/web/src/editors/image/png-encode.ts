@@ -92,6 +92,7 @@ async function deflate(
 ): Promise<Bytes> {
   const stream = new CompressionStream("deflate");
   const output = new Response(stream.readable).arrayBuffer();
+  output.catch(() => undefined);
   const writer = stream.writable.getWriter();
   try {
     await write(async (bytes) => {

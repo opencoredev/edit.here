@@ -6,7 +6,10 @@
  *   MAIN_WEB=<main checkout>/apps/web node apps/web/bench/export-timing.mjs [--rounds N] [--runs N]
  *     [--only <regex>] [--json out.json]
  *
- * MAIN_WEB is the apps/web folder of a checkout of main with its dependencies installed. Each round
+ * MAIN_WEB is the apps/web folder of a separate checkout of main with its dependencies installed:
+ * another folder at another commit, with no local changes under src. The gate copies this
+ * checkout's frozen size harness into its bench folder and serves both sides the same fixtures from
+ * this checkout, so only the editor code differs between them. Each round
  * starts a fresh browser per checkout, alternating which goes first; a case's time is the median of
  * every export of it across rounds. Fails (exit 2) when a case passes its limit:
  *  - PNG: at most 2.5 times main's time and at most 400 ms over it.
@@ -19,11 +22,13 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import {
+  copyFileSync,
   createReadStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -182,12 +187,13 @@ const print = (line) => process.stdout.write(line + "\n");
 const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
 
 /** Serves bench/fixtures/generated from this checkout, so main's server needs no copy of it. */
-const serveGenerated = {
+const fixtures = path.join(here, "fixtures");
+const serveFixtures = {
   name: "export-timing-fixtures",
   configureServer(server) {
-    server.middlewares.use("/bench/fixtures/generated/", (req, res, next) => {
-      const file = path.join(generated, path.basename(decodeURIComponent(req.url.split("?")[0])));
-      if (!existsSync(file)) return next();
+    server.middlewares.use("/bench/fixtures/", (req, res, next) => {
+      const file = path.join(fixtures, path.normalize(decodeURIComponent(req.url.split("?")[0])));
+      if (!file.startsWith(fixtures + path.sep) || !existsSync(file)) return next();
       res.setHeader("Content-Type", file.endsWith(".png") ? "image/png" : "image/jpeg");
       createReadStream(file).pipe(res);
     });
@@ -201,7 +207,7 @@ async function session(root, chromePath, cases, runs) {
     configFile: path.join(root, "vite.config.ts"),
     logLevel: "error",
     server: { port: 0, host: "127.0.0.1" },
-    plugins: [serveGenerated],
+    plugins: [serveFixtures],
   });
   await server.listen();
   const origin = server.resolvedUrls.local[0].replace(/\/$/, "");
@@ -272,6 +278,8 @@ async function session(root, chromePath, cases, runs) {
   }
 }
 
+const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+
 async function main() {
   const argv = process.argv.slice(2);
   const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
@@ -280,9 +288,23 @@ async function main() {
   const only = option("--only");
   const jsonOut = option("--json");
   const mainWeb = process.env.MAIN_WEB;
-  if (!mainWeb || !existsSync(path.join(mainWeb, "bench", "size-harness.html"))) {
+  if (!mainWeb || !existsSync(path.join(mainWeb, "vite.config.ts"))) {
     throw new Error("MAIN_WEB must name the apps/web folder of a checkout of main");
   }
+  const mainHead = git(mainWeb, "rev-parse", "HEAD").trim();
+  if (
+    realpathSync(mainWeb) === realpathSync(webRoot) ||
+    mainHead === git(webRoot, "rev-parse", "HEAD").trim()
+  ) {
+    throw new Error("MAIN_WEB must be a different checkout, at a different commit, from this one");
+  }
+  if (git(mainWeb, "status", "--porcelain", "--", "src").trim() !== "") {
+    throw new Error("MAIN_WEB has local changes under src");
+  }
+  for (const file of ["size-harness.html", "size-harness.ts"]) {
+    copyFileSync(path.join(here, file), path.join(mainWeb, "bench", file));
+  }
+  print("main " + mainHead.slice(0, 12) + " at " + realpathSync(mainWeb));
   const chromePath = findChrome();
   if (chromePath === null) throw new Error("No Chromium found; set CHROME_PATH");
 

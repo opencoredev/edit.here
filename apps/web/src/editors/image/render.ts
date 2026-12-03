@@ -873,16 +873,19 @@ async function canvasToBlob(
   quality: number | undefined,
 ): Promise<Blob> {
   // The compact encoder runs only in the export worker (no document), where its work can't hold
-  // up the page; the page's own export, on whatever canvas, keeps the browser's encoder.
+  // up the page; the page's own export, on whatever canvas, keeps the browser's encoder. A canvas
+  // too large for the browser loses its context and reads back as zeroes, so it goes to the
+  // browser's encoder, which reports the failure instead of writing a blank image.
   if (
     type === "image/png" &&
     typeof document === "undefined" &&
     canvas.width * canvas.height <= PNG_COMPACT_MAX_PIXELS
   ) {
-    const blob = await encodePngCompact(
-      context2d(canvas).getImageData(0, 0, canvas.width, canvas.height),
-    );
-    if (blob !== null) return blob;
+    const ctx = context2d(canvas);
+    if (!ctx.isContextLost()) {
+      const blob = await encodePngCompact(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      if (blob !== null) return blob;
+    }
   }
   if (isPageCanvas(canvas)) {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
