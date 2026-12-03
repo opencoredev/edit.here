@@ -32,7 +32,9 @@ import {
   annotationPaintRect,
   context2d,
   createCanvas,
+  HAIRLINE_STROKE,
   paintComposition,
+  roundedPath,
   type AnyCanvas,
   type LayerSources,
 } from "./render";
@@ -208,15 +210,58 @@ function closeOver(rect: PixelRect, paint: StagePaint): PixelRepaint {
   return { kind: "region", rect: region };
 }
 
-function copyPixels(target: HTMLCanvasElement, source: AnyCanvas, repaint: PixelRepaint): void {
-  if (repaint.kind === "none") return;
-  const r =
-    repaint.kind === "region"
-      ? repaint.rect
-      : { x: 0, y: 0, width: target.width, height: target.height };
+/**
+ * The image's rounded edge and hairline, drawn into the display canvas as `compositeOutput`
+ * draws them, so the corners antialias exactly as the export's. Null leaves the edge to CSS.
+ */
+export type StageEdge = { readonly radius: number; readonly hairline: number };
+
+function sameEdge(a: StageEdge | null, b: StageEdge | null): boolean {
+  return a === b || (a !== null && b !== null && a.radius === b.radius && a.hairline === b.hairline);
+}
+
+function regionRect(target: HTMLCanvasElement, repaint: PixelRepaint): PixelRect | null {
+  switch (repaint.kind) {
+    case "none":
+      return null;
+    case "region":
+      return repaint.rect;
+    case "full":
+      return { x: 0, y: 0, width: target.width, height: target.height };
+    default: {
+      const _exhaustive: never = repaint;
+      return _exhaustive;
+    }
+  }
+}
+
+function copyRect(target: AnyCanvas, source: AnyCanvas, r: PixelRect): void {
   const ctx = context2d(target);
   ctx.clearRect(r.x, r.y, r.width, r.height);
   ctx.drawImage(source, r.x, r.y, r.width, r.height, r.x, r.y, r.width, r.height);
+}
+
+/**
+ * Draws `r` of `source` inside the rounded edge onto `edged`, an offscreen canvas like the
+ * export's, whose antialiasing a page canvas does not share. Pixels outside `r` keep their
+ * stroke, so the hairline is stroked only inside it.
+ */
+function drawEdged(edged: AnyCanvas, source: AnyCanvas, r: PixelRect, edge: StageEdge): void {
+  const ctx = context2d(edged);
+  ctx.clearRect(r.x, r.y, r.width, r.height);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.width, r.height);
+  ctx.clip();
+  roundedPath(ctx, { x: 0, y: 0, width: edged.width, height: edged.height }, edge.radius);
+  ctx.clip();
+  ctx.drawImage(source, r.x, r.y, r.width, r.height, r.x, r.y, r.width, r.height);
+  if (edge.hairline > 0) {
+    ctx.lineWidth = edge.hairline * 2;
+    ctx.strokeStyle = HAIRLINE_STROKE;
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** How long the work canvas outlives the gesture that needed it. */
@@ -224,7 +269,7 @@ const RELEASE_AFTER_MS = 2000;
 
 export type StagePainter = {
   /** Brings `display` to `next`, sizing it to the composition. */
-  readonly paint: (display: HTMLCanvasElement, next: StagePaint) => void;
+  readonly paint: (display: HTMLCanvasElement, next: StagePaint, edge: StageEdge | null) => void;
 };
 
 export function createStagePainter(): StagePainter {
@@ -237,22 +282,55 @@ export function createStagePainter(): StagePainter {
   /** What the display canvas holds. */
   let shown: StagePaint | null = null;
   let shownOn: HTMLCanvasElement | null = null;
+  let shownEdge: StageEdge | null = null;
+  /** The display's pixels with the edge drawn, while the painter draws it. */
+  let edged: AnyCanvas | null = null;
+
+  const show = (
+    display: HTMLCanvasElement,
+    source: AnyCanvas,
+    repaint: PixelRepaint,
+    edge: StageEdge | null,
+  ): void => {
+    const rect = regionRect(display, repaint);
+    if (rect === null) return;
+    if (edge === null) {
+      edged = null;
+      copyRect(display, source, rect);
+      return;
+    }
+    let target = edged;
+    let r = rect;
+    if (target === null || target.width !== display.width || target.height !== display.height) {
+      target = createCanvas(display.width, display.height);
+      edged = target;
+      r = { x: 0, y: 0, width: display.width, height: display.height };
+    }
+    drawEdged(target, source, r, edge);
+    copyRect(display, target, r);
+  };
 
   return {
-    paint(display, next) {
+    paint(display, next, edge) {
       const size = next.layout.content;
       const { width, height } = size;
-      if (display !== shownOn || display.width !== width || display.height !== height) {
+      if (
+        display !== shownOn ||
+        display.width !== width ||
+        display.height !== height ||
+        !sameEdge(edge, shownEdge)
+      ) {
         if (display.width !== width) display.width = width;
         if (display.height !== height) display.height = height;
         shown = null;
         shownOn = display;
+        shownEdge = edge;
       }
       const toDisplay = shown === null ? FULL : changedPixels(shown, next);
       shown = next;
       if (toDisplay.kind === "none") return;
       if (next.extras.length === 0 && atOrigin(next)) {
-        copyPixels(display, next.under, toDisplay);
+        show(display, next.under, toDisplay, edge);
         // Nothing is drawn over the cache at rest. Keep the work canvas a little in case another
         // gesture follows, then let it go rather than hold a composition-sized buffer.
         release ??= setTimeout(() => {
@@ -295,7 +373,7 @@ export function createStagePainter(): StagePainter {
         });
       }
       workPaint = next;
-      copyPixels(display, work, toDisplay);
+      show(display, work, toDisplay, edge);
     },
   };
 }

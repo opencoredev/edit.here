@@ -447,13 +447,6 @@ export function PreviewStage({
     [frame, transparent, exportFormat],
   );
 
-  // The display canvas keeps what it last painted, so a drag repaints only where it moved.
-  const [painter] = useState(createStagePainter);
-  useLayoutEffect(() => {
-    const canvas = canvasRef.current;
-    if (canvas !== null) painter.paint(canvas, paint);
-  });
-
   // Screen pixels per output pixel, taken from the fit layout so a drag never rescales.
   const fitDisplay = fitInside(fitLayout.output, box);
   const k = fitLayout.output.width > 0 ? fitDisplay.width / fitLayout.output.width : 0;
@@ -537,6 +530,16 @@ export function PreviewStage({
   useLayoutEffect(() => {
     if (wantFullDetail !== fullDetail) setFullDetail(wantFullDetail);
   }, [wantFullDetail, fullDetail]);
+
+  // The display canvas keeps what it last painted, so a drag repaints only where it moved. At
+  // 1:1 it also draws the rounded edge and hairline the way the export does, where CSS would
+  // antialias the corners its own way.
+  const [painter] = useState(createStagePainter);
+  const edge = pixelExact ? { radius: layout.radius, hairline: layout.hairline } : null;
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas !== null) painter.paint(canvas, paint, edge);
+  });
   // This effect owns the content's `left` and `top`: the shift a growing drag adds and, at one
   // export pixel per device pixel, the nudge onto a whole device pixel. An odd size centered in
   // the stage lands on a half pixel, which the browser would resample the canvas to draw.
@@ -581,7 +584,7 @@ export function PreviewStage({
       };
   const contentBox = {
     ...placeRect(layout.content, layout.output),
-    borderRadius: layout.radius * ek,
+    borderRadius: edge === null ? layout.radius * k : 0,
   };
   // A drafting dot grid behind the canvas that pans and zooms with it.
   const spacing = dotGridSpacing(viewport.zoom);
@@ -608,13 +611,13 @@ export function PreviewStage({
             <div className="absolute overflow-hidden" style={contentBox}>
               <canvas ref={canvasRef} role="img" aria-label={label} className="block size-full" />
             </div>
-            {layout.hairline > 0 ? (
+            {edge === null && layout.hairline > 0 ? (
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute"
                 style={{
                   ...contentBox,
-                  boxShadow: `inset 0 0 0 ${layout.hairline * ek}px ${HAIRLINE_COLOR}`,
+                  boxShadow: `inset 0 0 0 ${layout.hairline * k}px ${HAIRLINE_COLOR}`,
                 }}
               />
             ) : null}

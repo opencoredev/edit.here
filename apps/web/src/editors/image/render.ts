@@ -115,7 +115,7 @@ function applySourceTransform(args: {
   ctx.transform(a, b, c, d, e, f);
 }
 
-function roundedPath(ctx: Ctx, rect: PixelRect, radius: number): void {
+export function roundedPath(ctx: Ctx, rect: PixelRect, radius: number): void {
   ctx.beginPath();
   if (radius > 0) ctx.roundRect(rect.x, rect.y, rect.width, rect.height, radius);
   else ctx.rect(rect.x, rect.y, rect.width, rect.height);
@@ -817,6 +817,9 @@ function paintBackground(ctx: Ctx, background: ExportBackground, size: ImageSize
   }
 }
 
+/** The frame's hairline: a white rim stroked inside the image's rounded edge. */
+export const HAIRLINE_STROKE = "rgba(255, 255, 255, 0.14)";
+
 /** Paints background, shadow and the rounded image onto `target` (already sized). */
 export function compositeOutput(args: {
   target: AnyCanvas;
@@ -856,7 +859,7 @@ export function compositeOutput(args: {
     // Inside the clip only half the stroke shows: a light rim that lifts dark screenshots off
     // dark backdrops, like a window edge.
     ctx.lineWidth = layout.hairline * 2;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.strokeStyle = HAIRLINE_STROKE;
     ctx.stroke();
   }
   ctx.restore();
