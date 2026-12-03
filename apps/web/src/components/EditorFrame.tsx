@@ -64,6 +64,16 @@ export function EditorFrame({ bar, tray, trayLabel = "Options", children }: Edit
     };
   }, [top, narrow]);
 
+  // On phones short screens keep the toast stack above the dock.
+  useEffect(() => {
+    if (!narrow) return;
+    const root = document.documentElement;
+    root.style.setProperty("--editor-dock-bottom", `${bottom}px`);
+    return () => {
+      root.style.removeProperty("--editor-dock-bottom");
+    };
+  }, [bottom, narrow]);
+
   const style: CSSProperties & Record<"--dock-top" | "--dock-bottom", string> = narrow
     ? { "--dock-top": `${PHONE_DOCK_TOP}px`, "--dock-bottom": `${bottom}px` }
     : { "--dock-top": `${top === 0 ? 56 : top}px`, "--dock-bottom": "0px" };

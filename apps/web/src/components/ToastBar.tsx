@@ -20,11 +20,19 @@ const TONE_CLASS = { info: "text-brand", success: "text-ok", error: "text-danger
 /**
  * Below this height, counted in root font sizes so enlarged text counts too, two stacked toasts
  * don't fit between the header and a phone's bottom dock: at a 320 px wide phone each action
- * toast takes two rows, and the pair runs into the dock's style options. Short screens show the
- * newest toast, in smaller type, and a chip that names the rest and expands them. On the
- * shortest of them, a 480 × 270 landscape phone, one toast and the chip just fit above the dock.
+ * toast takes two rows, and the pair runs into the dock's style options. Short screens show a chip
+ * that names the waiting toasts and expands them, then the newest toast in smaller type. The chip
+ * comes first so it stays in view when the stack scrolls and Tab moves on to what it reveals.
  */
 const SHORT_SCREEN_REM = 30;
+
+/**
+ * On a short screen the stack never reaches the phone dock (`--editor-dock-bottom`, published by
+ * `EditorFrame`) or the bottom of the window: what doesn't fit scrolls inside the bar. It keeps
+ * at least the chip's height, so on a screen the dock fills the warning still shows.
+ */
+const SHORT_STACK_CLASS =
+  "gap-1 overflow-y-auto max-h-[max(1.75rem,calc(100dvh-52px-var(--editor-chrome-top,8px)-0.25rem))] max-sm:max-h-[max(1.75rem,calc(100dvh-3.5rem-var(--editor-dock-bottom,0px)-0.25rem))]";
 
 function subscribeResize(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -69,25 +77,14 @@ export function ToastBar({
     <div
       aria-live="polite"
       aria-atomic="true"
-      className={`pointer-events-none fixed inset-x-0 top-[calc(52px+var(--editor-chrome-top,8px))] z-35 flex flex-col items-center px-4 max-sm:top-14 max-sm:px-2.5 ${short ? "gap-1" : "gap-2"}`}
+      className={`pointer-events-none fixed inset-x-0 top-[calc(52px+var(--editor-chrome-top,8px))] z-35 flex flex-col items-center px-4 max-sm:top-14 max-sm:px-2.5 ${short ? SHORT_STACK_CLASS : "gap-2"}`}
     >
-      <AnimatePresence initial={false}>
-        {stack.map((item) => (
-          <Toast
-            key={item.id}
-            toast={item}
-            hidden={collapsible && !expanded && item !== newest}
-            compact={short}
-            onDismiss={onDismiss}
-          />
-        ))}
-      </AnimatePresence>
       {!collapsible || first === undefined ? null : (
         <button
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpandedFor(expanded ? null : stackKey)}
-          className="alloy-panel pointer-events-auto flex h-6 max-w-[min(560px,100%)] items-center gap-2 px-3 text-xs text-ink shadow-md hover:bg-n3 focus-visible:outline-2 focus-visible:outline-brand"
+          className="alloy-panel pointer-events-auto flex h-6 max-w-[min(560px,100%)] shrink-0 items-center gap-2 px-3 text-xs text-ink shadow-md hover:bg-n3 focus-visible:outline-2 focus-visible:outline-brand"
         >
           {expanded ? (
             "Show less"
@@ -105,6 +102,17 @@ export function ToastBar({
           )}
         </button>
       )}
+      <AnimatePresence initial={false}>
+        {stack.map((item) => (
+          <Toast
+            key={item.id}
+            toast={item}
+            hidden={collapsible && !expanded && item !== newest}
+            compact={short}
+            onDismiss={onDismiss}
+          />
+        ))}
+      </AnimatePresence>
     </div>
   );
 }

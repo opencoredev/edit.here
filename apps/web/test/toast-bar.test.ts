@@ -146,6 +146,28 @@ describe("ToastBar on short screens", () => {
     bar.unmount();
   });
 
+  it("puts the chip before the toasts, so it stays in view and Tab reaches what it reveals", async () => {
+    setViewport({ height: 270, rootFontPx: 16 });
+    const bar = await renderBar({ held: WARNING, toast: COPY });
+    const chip = bar.chip();
+    const newest = [...bar.container.querySelectorAll("[role=alert], [role=status]")].find(
+      (el) => !el.hasAttribute("hidden"),
+    );
+    expect(chip).not.toBeNull();
+    expect(newest).toBeDefined();
+    expect(chip?.compareDocumentPosition(newest as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    bar.unmount();
+  });
+
+  it("keeps a short screen's stack inside the space above the dock, scrolling if it must", async () => {
+    setViewport({ height: 270, rootFontPx: 16 });
+    const bar = await renderBar({ held: WARNING, toast: COPY });
+    const classes = bar.container.querySelector("[aria-live]")?.className ?? "";
+    expect(classes).toContain("overflow-y-auto");
+    expect(classes).toContain("var(--editor-dock-bottom,0px)");
+    bar.unmount();
+  });
+
   it("shows no chip for a single toast", async () => {
     setViewport({ height: 270, rootFontPx: 16 });
     const bar = await renderBar({ held: WARNING, toast: null });
