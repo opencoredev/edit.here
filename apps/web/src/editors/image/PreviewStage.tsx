@@ -5,8 +5,10 @@ import {
   DEFAULT_FRAME_CONFIG,
   dotGridSpacing,
   imageLayoutsEqual,
+  fullDetailFits,
   isFitViewport,
   resolveExportBackground,
+  SAFE_CANVAS_PIXELS,
   sameRect,
   stageMaxZoom,
   type AnnotationListChange,
@@ -33,13 +35,16 @@ import {
 } from "react";
 import { HintButton } from "../../components/HintButton";
 import type { Platform } from "../../lib/platform";
+import { useDevicePixelRatio } from "../../lib/use-device-pixel-ratio";
 import {
   context2d,
   createCanvas,
   createRedactedCanvasCache,
   drawAnnotations,
+  emptyCanvas,
   layoutForState,
   NO_DRAFTS,
+  paintFrame,
   redactionFootprints,
   type AnyCanvas,
   type LayerSources,
@@ -68,6 +73,8 @@ type PreviewStageProps = {
   savedRedactions: readonly RedactionBox[];
   /** Preview-sized pictures for the image layers. */
   layers: LayerSources;
+  /** Full-resolution pictures for the image layers, drawn at one export pixel per device pixel. */
+  fullLayers: LayerSources;
   label: string;
   /** Rendered over the base image (not the frame padding), sized to it. */
   overlay?: ReactNode;
@@ -146,9 +153,75 @@ function FrameShadowShapes({ layout, k }: { layout: ImageLayout; k: number }) {
   ));
 }
 
+/**
+ * The frame behind the image (background and shadow) painted by the export's own `paintFrame`,
+ * for 1:1 where CSS gradients and blurred box shadows land a step off the canvas's pixels.
+ */
+function FrameCanvas({
+  layout,
+  background,
+}: {
+  layout: ImageLayout;
+  background: ExportBackground;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  // A drawing moves the layout on every pointer event but rarely the frame, which takes a full
+  // repaint with blurred shadows, so paint only when what the frame is drawn from changes.
+  const painted = useRef<{ key: string; background: ExportBackground } | null>(null);
+  useLayoutEffect(() => {
+    const canvas = ref.current;
+    if (canvas === null) return;
+    const key = JSON.stringify([layout.output, layout.shadow, layout.shadowShapes]);
+    if (painted.current?.key === key && painted.current.background === background) return;
+    painted.current = { key, background };
+    canvas.width = layout.output.width;
+    canvas.height = layout.output.height;
+    paintFrame(context2d(canvas), layout, background);
+  }, [layout, background]);
+  // Leaving 1:1 lets go of the full-resolution frame at once rather than when it is collected.
+  useLayoutEffect(() => {
+    const canvas = ref.current;
+    return () => {
+      painted.current = null;
+      if (canvas !== null) emptyCanvas(canvas);
+    };
+  }, []);
+  return <canvas ref={ref} aria-hidden="true" className="absolute inset-0 size-full" />;
+}
+
 const NO_ANNOTATIONS: readonly ImageAnnotation[] = [];
 const OTHER_CHANGE: AnnotationListChange = { kind: "other" };
 const NO_SHIFT: PixelOffset = { x: 0, y: 0 };
+
+type DrawnFrom = {
+  /**
+   * Notes the bitmap this render draws from. When it is another than the last one's, empties the
+   * held copies and calls `retire` for the other canvases drawn from the old one, before anything
+   * is drawn from the new one.
+   */
+  readonly switchTo: (source: ImageBitmap, retire: () => void) => void;
+  /** The composition copies on screen (call it from a layout effect). */
+  readonly hold: (copies: readonly AnyCanvas[]) => void;
+};
+
+function createDrawnFrom(): DrawnFrom {
+  let drawnFrom: ImageBitmap | null = null;
+  let held: readonly AnyCanvas[] = [];
+  return {
+    switchTo(source, retire) {
+      if (source === drawnFrom) return;
+      if (drawnFrom !== null) {
+        for (const copy of held) emptyCanvas(copy);
+        held = [];
+        retire();
+      }
+      drawnFrom = source;
+    },
+    hold(copies) {
+      held = copies;
+    },
+  };
+}
 
 /** A cached composition and the `textFontGeneration()` its text was drawn against. */
 type TextRaster = { readonly canvas: AnyCanvas; readonly fonts: number };
@@ -164,7 +237,8 @@ export function PreviewStage({
   state: committed,
   canvasDraft,
   savedRedactions,
-  layers,
+  layers: previewLayers,
+  fullLayers,
   label,
   overlay,
   platform,
@@ -179,9 +253,76 @@ export function PreviewStage({
   const state = drafted ?? committed;
   const fitState = drafted === null ? null : committed;
 
-  const scale = image.preview.width / image.size.width;
+  // At one export pixel per device pixel the stage draws from the full-resolution pixels the
+  // export draws from; elsewhere from the downscaled preview, which redraws faster.
+  const [fullDetail, setFullDetail] = useState(false);
   const { crop, rotation, flipX, redactions, annotations, frame, transparent, exportFormat } =
     state;
+  // The layouts at full resolution, as the export draws them. They set the zoom, its ceiling and
+  // 1:1, so the answers are the same whichever bitmap the stage happens to be painting.
+  const fullScale = image.full.width / image.size.width;
+  const exportLayout = useMemo(
+    () =>
+      layoutForState({
+        sourceSize: image.size,
+        state: { crop, rotation, flipX, annotations, frame },
+        scale: fullScale,
+      }),
+    [image.size, crop, rotation, flipX, annotations, frame, fullScale],
+  );
+  const exportFitLayout = useMemo(
+    () =>
+      fitState === null
+        ? exportLayout
+        : layoutForState({ sourceSize: image.size, state: fitState, scale: fullScale }),
+    [fitState, exportLayout, image.size, fullScale],
+  );
+  const background = useMemo(
+    () => resolveExportBackground({ frame, transparent, format: exportFormat }),
+    [frame, transparent, exportFormat],
+  );
+  // Full-resolution canvases only up to the size every browser allocates (iOS caps the area, every
+  // engine an edge) and within a total for all of them at once, checked before this render sizes
+  // any canvas: the live layout and the committed one a drag caches in. What the document holds
+  // counts in either state, so a gesture doesn't switch pixels back and forth.
+  const fullFits = fullDetailFits({
+    layouts: [exportLayout, exportFitLayout],
+    contents: {
+      frame:
+        background.kind !== "transparent" ||
+        exportLayout.shadow !== null ||
+        exportFitLayout.shadow !== null,
+      edge:
+        exportLayout.radius > 0 ||
+        exportLayout.hairline > 0 ||
+        exportFitLayout.radius > 0 ||
+        exportFitLayout.hairline > 0,
+      redactions: redactions.length > 0 || committed.redactions.length > 0,
+      annotations: annotations.length > 0 || committed.annotations.length > 0,
+    },
+  });
+  const full = fullDetail && fullFits;
+  const source = full ? image.full : image.preview;
+  const layers = full ? fullLayers : previewLayers;
+  const scale = source.width / image.size.width;
+  // The work canvas is counted at the largest layout, so at 1:1 it never grows past that.
+  const workPixels = full
+    ? Math.max(
+        exportLayout.output.width * exportLayout.output.height,
+        exportFitLayout.output.width * exportFitLayout.output.height,
+      )
+    : SAFE_CANVAS_PIXELS;
+
+  // The stage never holds canvases at both resolutions: switching empties those drawn from the
+  // other bitmap before any is drawn from this one. The display already shows their last paint,
+  // and every cache that drew from them starts over, since `source` changed.
+  const [painter] = useState(createStagePainter);
+  const [redactionCache] = useState(createRedactedCanvasCache);
+  const [drawnFrom] = useState(createDrawnFrom);
+  drawnFrom.switchTo(source, () => {
+    painter.retire();
+    redactionCache.retire();
+  });
 
   const layout = useMemo(
     () =>
@@ -206,9 +347,9 @@ export function PreviewStage({
       layoutForState({
         sourceSize: image.size,
         state: { crop, rotation, flipX, annotations: [], frame },
-        scale,
+        scale: fullScale,
       }),
-    [image.size, crop, rotation, flipX, frame, scale],
+    [image.size, crop, rotation, flipX, frame, fullScale],
   );
 
   // The base image and its redactions are cached on their own; drawings repaint on a copy, so
@@ -283,18 +424,17 @@ export function PreviewStage({
     return moved.length === 0 ? NO_DRAFTS : new Set(moved);
   }, [redactions, savedRedactions]);
   // Repaints only what a redaction change reaches; a new canvas object means new pixels.
-  const [redactionCache] = useState(createRedactedCanvasCache);
   const redactedCanvas = useMemo(
     () =>
       redactionCache.render({
-        source: image.preview,
+        source,
         sourceSize: image.size,
         geometry: { crop, rotation, flipX },
         redactions,
         layout: noFrameLayout,
         drafts,
       }),
-    [redactionCache, image, crop, rotation, flipX, redactions, noFrameLayout, drafts],
+    [redactionCache, source, image.size, crop, rotation, flipX, redactions, noFrameLayout, drafts],
   );
   // React may run a render and throw it away; the cache must not draw over what is on screen,
   // which this memo hands back as is whenever its inputs come back.
@@ -434,28 +574,22 @@ export function PreviewStage({
     }
   })();
 
-  const background = useMemo(
-    () => resolveExportBackground({ frame, transparent, format: exportFormat }),
-    [frame, transparent, exportFormat],
-  );
-
-  // The display canvas keeps what it last painted, so a drag repaints only where it moved.
-  const [painter] = useState(createStagePainter);
-  useLayoutEffect(() => {
-    const canvas = canvasRef.current;
-    if (canvas !== null) painter.paint(canvas, paint);
-  });
-
-  // Screen pixels per output pixel, taken from the fit layout so a drag never rescales.
+  // The full-resolution fit sets the zoom, its ceiling and 100%, so they read the same whichever
+  // bitmap is painted. `fitK` is screen pixels per full-resolution pixel at fit.
+  const exportFit = fitInside(exportFitLayout.output, box);
+  const fitK =
+    exportFitLayout.output.width > 0 ? exportFit.width / exportFitLayout.output.width : 0;
+  // Screen pixels per painted pixel, taken from the fit layout so a drag never rescales.
   const fitDisplay = fitInside(fitLayout.output, box);
   const k = fitLayout.output.width > 0 ? fitDisplay.width / fitLayout.output.width : 0;
   const display = { width: layout.output.width * k, height: layout.output.height * k };
   // The base image's own fit, without the layers that grow the composition around it. Raising
-  // the zoom ceiling by `baseFitK / k` keeps the image's top magnification the same however far
+  // the zoom ceiling by `baseFitK / fitK` keeps the image's top magnification the same however far
   // the composition grows, so the release below never has its zoom clipped.
   const baseOutput = baseLayout.output;
-  const baseFitK = baseOutput.width > 0 ? fitInside(baseOutput, box).width / baseOutput.width : k;
-  const maxZoom = stageMaxZoom({ baseFitK, fitK: k });
+  const baseFitK =
+    baseOutput.width > 0 ? fitInside(baseOutput, box).width / baseOutput.width : fitK;
+  const maxZoom = stageMaxZoom({ baseFitK, fitK });
   // Keeps the base image where the fit layout put it while the composition grows around it.
   const shift = {
     x: (display.width - fitDisplay.width) / 2 + (fitLayout.image.x - layout.image.x) * k,
@@ -464,12 +598,17 @@ export function PreviewStage({
   const imageRect: PixelRect = layout.image;
   // The output canvas in image pixels, for 100% zoom and the zoom readout.
   const pixels = useMemo(
-    () => ({ width: fitLayout.output.width / scale, height: fitLayout.output.height / scale }),
-    [fitLayout.output.width, fitLayout.output.height, scale],
+    () => ({
+      width: exportFitLayout.output.width / fullScale,
+      height: exportFitLayout.output.height / fullScale,
+    }),
+    [exportFitLayout.output.width, exportFitLayout.output.height, fullScale],
   );
+  // Screen pixels per image pixel at zoom 1, the same for preview and full pixels.
+  const unit = fitK * fullScale;
   const fitted = useMemo(
-    () => ({ width: fitDisplay.width, height: fitDisplay.height }),
-    [fitDisplay.width, fitDisplay.height],
+    () => ({ width: exportFit.width, height: exportFit.height }),
+    [exportFit.width, exportFit.height],
   );
   const { viewport, controller, spaceHeld, dragging, handlers } = useStageViewport({
     rootRef,
@@ -479,28 +618,39 @@ export function PreviewStage({
     pixels,
     maxZoom,
   });
+  // One export pixel per device pixel: the stage then lands every canvas pixel on a whole device
+  // pixel, so the screen shows exactly what the export writes.
+  const dpr = useDevicePixelRatio();
+  const pixelExact = Math.abs(viewport.zoom * unit * dpr - 1) < 1e-3 && fullFits;
+  // Switching the source changes `scale`, so React renders again at once with the new pixels.
+  // Layers switch too, even where the base image has no smaller preview.
+  if (pixelExact !== fullDetail) setFullDetail(pixelExact);
   // Releasing a drag that grew the composition drops the held fit, which would refit the stage
   // and move everything under a still pointer. Re-express the old screen mapping in the new
   // layout instead: same scale, same place for every output pixel. A screen point is
   // `zoom * (p * k + origin) + pan` for an output point `p`, with `origin` the canvas's unzoomed
-  // top-left from the stage center.
+  // top-left from the stage center. The scale kept is the one on screen: per image pixel at 1:1,
+  // which holds across the switch between preview and full pixels, else per painted pixel.
   const mapping = useRef<{
     readonly held: boolean;
-    readonly k: number;
+    readonly exact: boolean;
+    readonly unit: number;
+    readonly drawn: number;
     readonly origin: { readonly x: number; readonly y: number };
     readonly viewport: typeof viewport;
   } | null>(null);
   useLayoutEffect(() => {
     const previous = mapping.current;
     const origin = { x: shift.x - display.width / 2, y: shift.y - display.height / 2 };
-    mapping.current = { held: fitState !== null, k, origin, viewport };
+    const drawn = k * scale;
+    mapping.current = { held: fitState !== null, exact: pixelExact, unit, drawn, origin, viewport };
     if (previous === null || !previous.held || fitState !== null) return;
-    if (previous.k <= 0 || k <= 0) return;
-    const moved =
-      previous.k !== k || previous.origin.x !== origin.x || previous.origin.y !== origin.y;
+    const [was, now] = previous.exact ? [previous.unit, unit] : [previous.drawn, drawn];
+    if (was <= 0 || now <= 0) return;
+    const moved = was !== now || previous.origin.x !== origin.x || previous.origin.y !== origin.y;
     if (!moved) return;
     const before = previous.viewport;
-    const zoom = (before.zoom * previous.k) / k;
+    const zoom = (before.zoom * was) / now;
     controller.setViewport({
       zoom,
       x: before.x + before.zoom * previous.origin.x - zoom * origin.x,
@@ -515,29 +665,74 @@ export function PreviewStage({
     };
   }, [controller, controllerRef]);
 
-  const percent100 =
-    pixels.width > 0 ? Math.round(((viewport.zoom * fitDisplay.width) / pixels.width) * 100) : 100;
+  const percent100 = unit > 0 ? Math.round(viewport.zoom * unit * 100) : 100;
   const atFit = isFitViewport(viewport);
   const shifted = shift.x !== 0 || shift.y !== 0;
+
+  // The display canvas keeps what it last painted, so a drag repaints only where it moved. At
+  // 1:1 it also draws the rounded edge and hairline the way the export does, where CSS would
+  // antialias the corners its own way.
+  const edge =
+    pixelExact && (layout.radius > 0 || layout.hairline > 0)
+      ? { radius: layout.radius, hairline: layout.hairline, at: layout.content }
+      : null;
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas !== null) painter.paint(canvas, paint, edge, workPixels);
+  });
+  useLayoutEffect(() => {
+    drawnFrom.hold(
+      underReplaced === null
+        ? [committedImage.canvas]
+        : [committedImage.canvas, underReplaced.canvas],
+    );
+  });
+  // This effect owns the content's `left` and `top`: the shift a growing drag adds and, at one
+  // export pixel per device pixel, the nudge onto a whole device pixel. An odd size centered in
+  // the stage lands on a half pixel, which the browser would resample the canvas to draw.
+  const offset = pixelExact ? { x: shift.x * viewport.zoom, y: shift.y * viewport.zoom } : shift;
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (content === null) return;
+    content.style.left = `${offset.x}px`;
+    content.style.top = `${offset.y}px`;
+    if (!pixelExact) return;
+    const at = content.getBoundingClientRect();
+    content.style.left = `${offset.x + Math.round(at.left * dpr) / dpr - at.left}px`;
+    content.style.top = `${offset.y + Math.round(at.top * dpr) / dpr - at.top}px`;
+  });
+  // At one export pixel per device pixel the zoom goes into the layout instead of a CSS scale, so
+  // nothing resamples the canvas: same place on screen, unscaled boxes. `ek` is CSS pixels per
+  // output pixel in the content box, and `cssZoom` what is left for the transform.
+  const ek = pixelExact ? 1 / (scale * dpr) : k;
+  const cssZoom = pixelExact ? 1 : viewport.zoom;
   // `--stage-zoom` lets overlays keep handles and outlines at a constant on-screen size.
-  const contentStyle: CSSProperties & Record<"--stage-zoom", number> = {
-    width: display.width,
-    height: display.height,
-    left: shifted ? shift.x : undefined,
-    top: shifted ? shift.y : undefined,
-    transform: atFit
-      ? undefined
-      : `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
-    // Zoom about where the fitted composition's center is, which a growing drag moves off center.
-    transformOrigin: shifted
-      ? `${display.width / 2 - shift.x}px ${display.height / 2 - shift.y}px`
-      : "center center",
-    willChange: dragging ? "transform" : undefined,
-    "--stage-zoom": viewport.zoom,
-  };
+  const contentStyle: CSSProperties & Record<"--stage-zoom", number> = pixelExact
+    ? {
+        width: layout.output.width * ek,
+        height: layout.output.height * ek,
+        transform: `translate(${viewport.x}px, ${viewport.y}px)`,
+        willChange: dragging ? "transform" : undefined,
+        "--stage-zoom": cssZoom,
+      }
+    : {
+        width: display.width,
+        height: display.height,
+        transform: atFit
+          ? undefined
+          : `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
+        // Zoom about where the fitted composition's center is, which a growing drag moves off center.
+        transformOrigin: shifted
+          ? `${display.width / 2 - shift.x}px ${display.height / 2 - shift.y}px`
+          : "center center",
+        willChange: dragging ? "transform" : undefined,
+        "--stage-zoom": cssZoom,
+      };
+  // A transparent frame with no shadow has nothing to paint.
+  const frameOnCanvas = pixelExact && (background.kind !== "transparent" || layout.shadow !== null);
   const contentBox = {
     ...placeRect(layout.content, layout.output),
-    borderRadius: layout.radius * k,
+    borderRadius: edge === null ? layout.radius * k : 0,
   };
   // A drafting dot grid behind the canvas that pans and zooms with it.
   const spacing = dotGridSpacing(viewport.zoom);
@@ -558,13 +753,17 @@ export function PreviewStage({
               the overlay stays outside it so handles on the image edge are not cut off. */}
           <div
             className={`absolute inset-0 overflow-hidden ${background.kind === "transparent" ? "checkerboard" : ""}`}
-            style={backgroundStyle(background)}
+            style={frameOnCanvas ? undefined : backgroundStyle(background)}
           >
-            <FrameShadowShapes layout={layout} k={k} />
+            {frameOnCanvas ? (
+              <FrameCanvas layout={layout} background={background} />
+            ) : (
+              <FrameShadowShapes layout={layout} k={ek} />
+            )}
             <div className="absolute overflow-hidden" style={contentBox}>
               <canvas ref={canvasRef} role="img" aria-label={label} className="block size-full" />
             </div>
-            {layout.hairline > 0 ? (
+            {edge === null && layout.hairline > 0 ? (
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute"

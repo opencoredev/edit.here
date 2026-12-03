@@ -78,6 +78,15 @@ export function createCanvas(width: number, height: number): AnyCanvas {
   return canvas;
 }
 
+/**
+ * Lets go of a canvas's pixels now: a 0×0 canvas has no backing store, where dropping the last
+ * reference frees it only once the garbage collector runs. Nothing may draw from it afterwards.
+ */
+export function emptyCanvas(canvas: AnyCanvas): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 /** True for a page canvas; false for an OffscreenCanvas, including in a worker (no DOM there). */
 function isPageCanvas(canvas: AnyCanvas): canvas is HTMLCanvasElement {
   return typeof HTMLCanvasElement !== "undefined" && canvas instanceof HTMLCanvasElement;
@@ -115,7 +124,7 @@ function applySourceTransform(args: {
   ctx.transform(a, b, c, d, e, f);
 }
 
-function roundedPath(ctx: Ctx, rect: PixelRect, radius: number): void {
+export function roundedPath(ctx: Ctx, rect: PixelRect, radius: number): void {
   ctx.beginPath();
   if (radius > 0) ctx.roundRect(rect.x, rect.y, rect.width, rect.height, radius);
   else ctx.rect(rect.x, rect.y, rect.width, rect.height);
@@ -294,6 +303,11 @@ export type RedactedCanvasCache = {
    * pixels of the one it keeps.
    */
   readonly retain: (canvas: AnyCanvas) => void;
+  /**
+   * Empties every canvas the cache holds and forgets them. Call it only once nothing will draw
+   * from a canvas it returned: the next `render` starts over.
+   */
+  readonly retire: () => void;
 };
 
 /**
@@ -318,6 +332,17 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
   return {
     retain(canvas) {
       retained = canvas;
+    },
+    retire() {
+      // The canvas on screen or returned last may be a buffer already dropped from the list.
+      for (const canvas of [base, last, retained, ...buffers.map((b) => b.canvas)]) {
+        if (canvas !== null) emptyCanvas(canvas);
+      }
+      baseSource = null;
+      base = null;
+      buffers = [];
+      last = null;
+      retained = null;
     },
     render(args) {
       const { layout, geometry, sourceSize } = args;
@@ -352,8 +377,10 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
         baseKey: key,
         boxes: placed.map((p) => redactionFootprint(p, size)),
       };
-      // Nothing to redact: the base is the result, and nothing ever draws on it.
+      // Nothing to redact: the base is the result, and nothing ever draws on it. The buffers go
+      // too, so a document without boxes holds no redacted copies of the image.
       if (content.boxes.length === 0) {
+        buffers = [];
         last = base;
         return base;
       }
@@ -817,6 +844,9 @@ function paintBackground(ctx: Ctx, background: ExportBackground, size: ImageSize
   }
 }
 
+/** The frame's hairline: a white rim stroked inside the image's rounded edge. */
+export const HAIRLINE_STROKE = "rgba(255, 255, 255, 0.14)";
+
 /** Paints background, shadow and the rounded image onto `target` (already sized). */
 export function compositeOutput(args: {
   target: AnyCanvas;
@@ -824,16 +854,35 @@ export function compositeOutput(args: {
   layout: ImageLayout;
   background: ExportBackground;
 }): void {
-  const { target, image, layout, background } = args;
+  const { target, image, layout } = args;
   const ctx = context2d(target);
-  ctx.clearRect(0, 0, target.width, target.height);
+  paintFrame(ctx, layout, args.background);
+
+  ctx.save();
+  roundedPath(ctx, layout.content, layout.radius);
+  ctx.clip();
+  ctx.drawImage(image, layout.content.x, layout.content.y);
+  if (layout.hairline > 0) {
+    // Inside the clip only half the stroke shows: a light rim that lifts dark screenshots off
+    // dark backdrops, like a window edge.
+    ctx.lineWidth = layout.hairline * 2;
+    ctx.strokeStyle = HAIRLINE_STROKE;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Paints the frame behind the image: background and shadow, filling the canvas `ctx` draws to. */
+export function paintFrame(ctx: Ctx, layout: ImageLayout, background: ExportBackground): void {
+  const { width } = ctx.canvas;
+  ctx.clearRect(0, 0, width, ctx.canvas.height);
   paintBackground(ctx, background, layout.output);
 
   if (layout.shadow !== null) {
     for (const layer of [layout.shadow.ambient, layout.shadow.contact]) {
       // Draw the casting shapes far off-canvas and offset only their shadow back into place, so
       // no fill color fringes the antialiased corners.
-      const away = target.width + layer.blur * 4 + 10;
+      const away = width + layer.blur * 4 + 10;
       ctx.save();
       ctx.shadowColor = `rgba(0, 0, 0, ${layer.opacity})`;
       ctx.shadowBlur = layer.blur;
@@ -847,19 +896,6 @@ export function compositeOutput(args: {
       ctx.restore();
     }
   }
-
-  ctx.save();
-  roundedPath(ctx, layout.content, layout.radius);
-  ctx.clip();
-  ctx.drawImage(image, layout.content.x, layout.content.y);
-  if (layout.hairline > 0) {
-    // Inside the clip only half the stroke shows: a light rim that lifts dark screenshots off
-    // dark backdrops, like a window edge.
-    ctx.lineWidth = layout.hairline * 2;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-    ctx.stroke();
-  }
-  ctx.restore();
 }
 
 // ---------------------------------------------------------------------------

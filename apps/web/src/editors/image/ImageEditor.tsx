@@ -1043,6 +1043,7 @@ function ImageWorkspace({
             canvasDraft={canvasDraft}
             savedRedactions={present.redactions}
             layers={previewLayers}
+            fullLayers={fullLayers}
             label={`Edited ${file.name}`}
             overlay={overlay}
             platform={platform}

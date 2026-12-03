@@ -15,6 +15,7 @@
  */
 import {
   annotationChangeRegion,
+  grownCanvasSize,
   isImageLayer,
   planRedactionRepaint,
   unionPixelRects,
@@ -32,7 +33,10 @@ import {
   annotationPaintRect,
   context2d,
   createCanvas,
+  emptyCanvas,
+  HAIRLINE_STROKE,
   paintComposition,
+  roundedPath,
   type AnyCanvas,
   type LayerSources,
 } from "./render";
@@ -67,6 +71,7 @@ export type StagePaint = {
 };
 
 const FULL: PixelRepaint = { kind: "full" };
+const ORIGIN: PixelOffset = { x: 0, y: 0 };
 const NONE: PixelRepaint = { kind: "none" };
 
 /** Whether two paints lay out the same image and drawings, so at most their redactions differ. */
@@ -208,23 +213,98 @@ function closeOver(rect: PixelRect, paint: StagePaint): PixelRepaint {
   return { kind: "region", rect: region };
 }
 
-function copyPixels(target: HTMLCanvasElement, source: AnyCanvas, repaint: PixelRepaint): void {
-  if (repaint.kind === "none") return;
-  const r =
-    repaint.kind === "region"
-      ? repaint.rect
-      : { x: 0, y: 0, width: target.width, height: target.height };
+/**
+ * The image's rounded edge and hairline, drawn into the display canvas as `compositeOutput`
+ * draws them, so the corners antialias exactly as the export's. Null leaves the edge to CSS.
+ */
+export type StageEdge = {
+  readonly radius: number;
+  readonly hairline: number;
+  /**
+   * Where the image sits on the export canvas. The edge is drawn at the same place: a rounded
+   * corner's antialiasing depends on where on the canvas it falls.
+   */
+  readonly at: PixelOffset;
+};
+
+function sameEdge(a: StageEdge | null, b: StageEdge | null): boolean {
+  return (
+    a === b ||
+    (a !== null &&
+      b !== null &&
+      a.radius === b.radius &&
+      a.hairline === b.hairline &&
+      a.at.x === b.at.x &&
+      a.at.y === b.at.y)
+  );
+}
+
+function regionRect(target: HTMLCanvasElement, repaint: PixelRepaint): PixelRect | null {
+  switch (repaint.kind) {
+    case "none":
+      return null;
+    case "region":
+      return repaint.rect;
+    case "full":
+      return { x: 0, y: 0, width: target.width, height: target.height };
+    default: {
+      const _exhaustive: never = repaint;
+      return _exhaustive;
+    }
+  }
+}
+
+/** Copies `r` onto `target` from where it sits on `source`, which is offset by `from`. */
+function copyRect(target: AnyCanvas, source: AnyCanvas, r: PixelRect, from: PixelOffset): void {
   const ctx = context2d(target);
   ctx.clearRect(r.x, r.y, r.width, r.height);
-  ctx.drawImage(source, r.x, r.y, r.width, r.height, r.x, r.y, r.width, r.height);
+  ctx.drawImage(source, r.x + from.x, r.y + from.y, r.width, r.height, r.x, r.y, r.width, r.height);
+}
+
+/**
+ * Draws `r` of `source` inside the rounded edge onto `edged`, an offscreen canvas like the
+ * export's, whose antialiasing a page canvas does not share. Pixels outside `r` keep their
+ * stroke, so the hairline is stroked only inside it.
+ */
+function drawEdged(edged: AnyCanvas, source: AnyCanvas, r: PixelRect, edge: StageEdge): void {
+  const { at } = edge;
+  const size = { width: edged.width - at.x, height: edged.height - at.y };
+  const ctx = context2d(edged);
+  ctx.clearRect(r.x + at.x, r.y + at.y, r.width, r.height);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x + at.x, r.y + at.y, r.width, r.height);
+  ctx.clip();
+  roundedPath(ctx, { ...at, ...size }, edge.radius);
+  ctx.clip();
+  ctx.drawImage(source, r.x, r.y, r.width, r.height, r.x + at.x, r.y + at.y, r.width, r.height);
+  if (edge.hairline > 0) {
+    ctx.lineWidth = edge.hairline * 2;
+    ctx.strokeStyle = HAIRLINE_STROKE;
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** How long the work canvas outlives the gesture that needed it. */
 const RELEASE_AFTER_MS = 2000;
 
 export type StagePainter = {
-  /** Brings `display` to `next`, sizing it to the composition. */
-  readonly paint: (display: HTMLCanvasElement, next: StagePaint) => void;
+  /**
+   * Brings `display` to `next`, sizing it to the composition. The work canvas it draws on holds
+   * at most `workPixels` pixels, or exactly the composition when that is larger.
+   */
+  readonly paint: (
+    display: HTMLCanvasElement,
+    next: StagePaint,
+    edge: StageEdge | null,
+    workPixels: number,
+  ) => void;
+  /**
+   * Empties the offscreen canvases the painter keeps and forgets what they held, so switching
+   * between preview and full pixels never holds both. The display keeps its pixels.
+   */
+  readonly retire: () => void;
 };
 
 export function createStagePainter(): StagePainter {
@@ -237,29 +317,80 @@ export function createStagePainter(): StagePainter {
   /** What the display canvas holds. */
   let shown: StagePaint | null = null;
   let shownOn: HTMLCanvasElement | null = null;
+  let shownEdge: StageEdge | null = null;
+  /** The display's pixels with the edge drawn, while the painter draws it. */
+  let edged: AnyCanvas | null = null;
+
+  const show = (
+    display: HTMLCanvasElement,
+    source: AnyCanvas,
+    repaint: PixelRepaint,
+    edge: StageEdge | null,
+  ): void => {
+    const rect = regionRect(display, repaint);
+    if (rect === null) return;
+    if (edge === null) {
+      copyRect(display, source, rect, ORIGIN);
+      return;
+    }
+    const width = display.width + edge.at.x;
+    const height = display.height + edge.at.y;
+    let target = edged;
+    let r = rect;
+    if (target === null || target.width !== width || target.height !== height) {
+      if (target !== null) emptyCanvas(target);
+      target = createCanvas(width, height);
+      edged = target;
+      r = { x: 0, y: 0, width: display.width, height: display.height };
+    }
+    drawEdged(target, source, r, edge);
+    copyRect(display, target, r, edge.at);
+  };
+
+  const dropWork = (): void => {
+    if (release !== null) {
+      clearTimeout(release);
+      release = null;
+    }
+    if (work !== null) emptyCanvas(work);
+    work = null;
+    workPaint = null;
+  };
 
   return {
-    paint(display, next) {
+    retire() {
+      dropWork();
+      if (edged !== null) emptyCanvas(edged);
+      edged = null;
+    },
+    paint(display, next, edge, workPixels) {
+      // Only 1:1 draws the edge; leaving it lets go of the full-resolution copy at once.
+      if (edge === null && edged !== null) {
+        emptyCanvas(edged);
+        edged = null;
+      }
       const size = next.layout.content;
       const { width, height } = size;
-      if (display !== shownOn || display.width !== width || display.height !== height) {
+      if (
+        display !== shownOn ||
+        display.width !== width ||
+        display.height !== height ||
+        !sameEdge(edge, shownEdge)
+      ) {
         if (display.width !== width) display.width = width;
         if (display.height !== height) display.height = height;
         shown = null;
         shownOn = display;
+        shownEdge = edge;
       }
       const toDisplay = shown === null ? FULL : changedPixels(shown, next);
       shown = next;
       if (toDisplay.kind === "none") return;
       if (next.extras.length === 0 && atOrigin(next)) {
-        copyPixels(display, next.under, toDisplay);
+        show(display, next.under, toDisplay, edge);
         // Nothing is drawn over the cache at rest. Keep the work canvas a little in case another
         // gesture follows, then let it go rather than hold a composition-sized buffer.
-        release ??= setTimeout(() => {
-          release = null;
-          work = null;
-          workPaint = null;
-        }, RELEASE_AFTER_MS);
+        release ??= setTimeout(dropWork, RELEASE_AFTER_MS);
         return;
       }
       if (release !== null) {
@@ -269,18 +400,19 @@ export function createStagePainter(): StagePainter {
       // A picture is redacted again by sampling the work canvas, and a downsample's result depends
       // on the whole canvas it reads (its mipmaps), not only on the pixels it covers. So with
       // that to do, the work canvas is exactly the composition, like the export's; otherwise it
-      // only grows.
+      // only grows, within the canvas size every browser allocates and `workPixels`.
       const exact = next.redactions.length > 0 && next.extras.some(isImageLayer);
       if (
         work === null ||
         work.width < width ||
         work.height < height ||
+        (work.width * work.height > workPixels &&
+          (work.width !== width || work.height !== height)) ||
         (exact && (work.width !== width || work.height !== height))
       ) {
-        work = exact
-          ? createCanvas(width, height)
-          : createCanvas(Math.max(width, work?.width ?? 0), Math.max(height, work?.height ?? 0));
-        workPaint = null;
+        const grown = exact ? size : grownCanvasSize(work, size, workPixels);
+        dropWork();
+        work = createCanvas(grown.width, grown.height);
       }
       const changed = workPaint === null ? FULL : changedPixels(workPaint, next);
       const onWork = changed.kind === "region" ? closeOver(changed.rect, next) : changed;
@@ -295,7 +427,7 @@ export function createStagePainter(): StagePainter {
         });
       }
       workPaint = next;
-      copyPixels(display, work, toDisplay);
+      show(display, work, toDisplay, edge);
     },
   };
 }
