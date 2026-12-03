@@ -12,7 +12,8 @@
  * point on every run:
  *
  *   bitmap  the page copies the picture for the export worker (createImageBitmap)
- *   encode  a canvas encodes the file (OffscreenCanvas.convertToBlob, HTMLCanvasElement.toBlob)
+ *   encode  a canvas encodes the file (OffscreenCanvas.convertToBlob, HTMLCanvasElement.toBlob),
+ *           or the worker's PNG encoder compresses it (CompressionStream)
  *   probe   the video exporter asks what the browser can encode (*Encoder.isConfigSupported)
  *   decode  a decoded frame arrives for re-encoding (VideoDecoder output, at a fraction of all)
  *   flush   the video encoder drains its last frames (VideoEncoder.flush)
@@ -404,6 +405,20 @@ function installHooks({ scope, noOffscreen }) {
       return real.call(this, options);
     };
   }
+  if (g.CompressionStream) {
+    // The export worker's PNG encoder (png-encode.ts) deflates through CompressionStream; its
+    // first write waits at the checkpoint.
+    const Real = g.CompressionStream;
+    g.CompressionStream = class {
+      constructor(format) {
+        const real = new Real(format);
+        const gated = new TransformStream({ start: () => gate("encode") });
+        void gated.readable.pipeTo(real.writable).catch(() => {});
+        this.readable = real.readable;
+        this.writable = gated.writable;
+      }
+    };
+  }
   if (g.HTMLCanvasElement) {
     const real = HTMLCanvasElement.prototype.toBlob;
     HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
@@ -708,7 +723,19 @@ const byText = (selector, pattern) =>
 function fingerprint(file, name) {
   const frames = execFileSync(
     "ffmpeg",
-    ["-v", "error", "-i", file, "-map", "0", "-f", "framemd5", "-"],
+    [
+      "-v",
+      "error",
+      "-i",
+      file,
+      "-map",
+      "0",
+      // PNG is lossless: hash its pixels as RGBA, whichever color type the encoder wrote.
+      ...(/\.png$/i.test(name) ? ["-pix_fmt", "rgba"] : []),
+      "-f",
+      "framemd5",
+      "-",
+    ],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   const body = frames

@@ -1,7 +1,8 @@
 /**
  * Exports through a worker (`export-worker.ts`) where the browser can render there, and on the
- * page otherwise. Both run the same `exportImageBlob`, so the file is the same either way; the
- * worker only keeps the page responsive and skips the main thread's idle-time encoding.
+ * page otherwise. Both run the same `exportImageBlob` and show the same picture; the worker keeps
+ * the page responsive, skips the main thread's idle-time encoding, and alone writes PNGs with the
+ * compact encoder (`png-encode.ts`), so a PNG from the page is larger.
  */
 import { untilAborted } from "../../lib/abortable";
 import type { ExportRequest, ExportResponse } from "./export-protocol";

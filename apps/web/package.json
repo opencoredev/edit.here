@@ -12,6 +12,8 @@
     "bench:frames": "node bench/frame-accuracy.mjs",
     "bench:keyboard": "node bench/keyboard-tasks.mjs",
     "bench:metadata": "node bench/metadata-leak.mjs",
+    "bench:size": "node bench/size.mjs",
+    "bench:timing": "node bench/export-timing.mjs",
     "bench:upgrade": "node bench/project-upgrade.mjs"
   },
   "dependencies": {
