@@ -155,7 +155,13 @@ function FrameShadowShapes({ layout, k }: { layout: ImageLayout; k: number }) {
  * The frame behind the image (background and shadow) painted by the export's own `paintFrame`,
  * for 1:1 where CSS gradients and blurred box shadows land a step off the canvas's pixels.
  */
-function FrameCanvas({ layout, background }: { layout: ImageLayout; background: ExportBackground }) {
+function FrameCanvas({
+  layout,
+  background,
+}: {
+  layout: ImageLayout;
+  background: ExportBackground;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   // A drawing moves the layout on every pointer event but rarely the frame, which takes a full
   // repaint with blurred shadows, so paint only when what the frame is drawn from changes.
@@ -210,11 +216,34 @@ export function PreviewStage({
   // At one export pixel per device pixel the stage draws from the full-resolution pixels the
   // export draws from; elsewhere from the downscaled preview, which redraws faster.
   const [fullDetail, setFullDetail] = useState(false);
-  const source = fullDetail ? image.full : image.preview;
-  const layers = fullDetail ? fullLayers : previewLayers;
-  const scale = source.width / image.size.width;
   const { crop, rotation, flipX, redactions, annotations, frame, transparent, exportFormat } =
     state;
+  // The layouts at full resolution, as the export draws them. They set the zoom, its ceiling and
+  // 1:1, so the answers are the same whichever bitmap the stage happens to be painting.
+  const fullScale = image.full.width / image.size.width;
+  const exportLayout = useMemo(
+    () =>
+      layoutForState({
+        sourceSize: image.size,
+        state: { crop, rotation, flipX, annotations, frame },
+        scale: fullScale,
+      }),
+    [image.size, crop, rotation, flipX, annotations, frame, fullScale],
+  );
+  const exportFitLayout = useMemo(
+    () =>
+      fitState === null
+        ? exportLayout
+        : layoutForState({ sourceSize: image.size, state: fitState, scale: fullScale }),
+    [fitState, exportLayout, image.size, fullScale],
+  );
+  // Full-resolution canvases only up to the area every browser allocates (iOS caps it), checked
+  // before this render sizes any canvas.
+  const fitsCanvas = exportLayout.output.width * exportLayout.output.height <= SAFE_CANVAS_PIXELS;
+  const full = fullDetail && fitsCanvas;
+  const source = full ? image.full : image.preview;
+  const layers = full ? fullLayers : previewLayers;
+  const scale = source.width / image.size.width;
 
   const layout = useMemo(
     () =>
@@ -232,29 +261,6 @@ export function PreviewStage({
         : layoutForState({ sourceSize: image.size, state: fitState, scale }),
     [fitState, layout, image.size, scale],
   );
-  // The same layouts at full resolution, as the export draws them. They set the zoom and decide
-  // 1:1, so the answer is the same whichever bitmap the stage happens to be painting.
-  const fullScale = image.full.width / image.size.width;
-  const exportLayout = useMemo(
-    () =>
-      fullDetail
-        ? layout
-        : layoutForState({
-            sourceSize: image.size,
-            state: { crop, rotation, flipX, annotations, frame },
-            scale: fullScale,
-          }),
-    [fullDetail, layout, image.size, crop, rotation, flipX, annotations, frame, fullScale],
-  );
-  const exportFitLayout = useMemo(
-    () =>
-      fitState === null
-        ? exportLayout
-        : fullDetail
-          ? fitLayout
-          : layoutForState({ sourceSize: image.size, state: fitState, scale: fullScale }),
-    [fitState, exportLayout, fullDetail, fitLayout, image.size, fullScale],
-  );
 
   // The composition with no layers: just the base image in its frame, which layers grow around.
   const baseLayout = useMemo(
@@ -262,9 +268,9 @@ export function PreviewStage({
       layoutForState({
         sourceSize: image.size,
         state: { crop, rotation, flipX, annotations: [], frame },
-        scale,
+        scale: fullScale,
       }),
-    [image.size, crop, rotation, flipX, frame, scale],
+    [image.size, crop, rotation, flipX, frame, fullScale],
   );
 
   // The base image and its redactions are cached on their own; drawings repaint on a copy, so
@@ -495,18 +501,22 @@ export function PreviewStage({
     [frame, transparent, exportFormat],
   );
 
-  // Screen pixels per painted pixel, taken from the fit layout so a drag never rescales. The fitted
-  // width comes from the full-resolution fit, so preview and full pixels fill the same box.
-  const fitWidth = fitInside(exportFitLayout.output, box).width;
-  const k = fitLayout.output.width > 0 ? fitWidth / fitLayout.output.width : 0;
-  const fitDisplay = { width: fitWidth, height: fitLayout.output.height * k };
+  // The full-resolution fit sets the zoom, its ceiling and 100%, so they read the same whichever
+  // bitmap is painted. `fitK` is screen pixels per full-resolution pixel at fit.
+  const exportFit = fitInside(exportFitLayout.output, box);
+  const fitK =
+    exportFitLayout.output.width > 0 ? exportFit.width / exportFitLayout.output.width : 0;
+  // Screen pixels per painted pixel, taken from the fit layout so a drag never rescales.
+  const fitDisplay = fitInside(fitLayout.output, box);
+  const k = fitLayout.output.width > 0 ? fitDisplay.width / fitLayout.output.width : 0;
   const display = { width: layout.output.width * k, height: layout.output.height * k };
   // The base image's own fit, without the layers that grow the composition around it. Raising
-  // the zoom ceiling by `baseFitK / k` keeps the image's top magnification the same however far
+  // the zoom ceiling by `baseFitK / fitK` keeps the image's top magnification the same however far
   // the composition grows, so the release below never has its zoom clipped.
   const baseOutput = baseLayout.output;
-  const baseFitK = baseOutput.width > 0 ? fitInside(baseOutput, box).width / baseOutput.width : k;
-  const maxZoom = stageMaxZoom({ baseFitK, fitK: k });
+  const baseFitK =
+    baseOutput.width > 0 ? fitInside(baseOutput, box).width / baseOutput.width : fitK;
+  const maxZoom = stageMaxZoom({ baseFitK, fitK });
   // Keeps the base image where the fit layout put it while the composition grows around it.
   const shift = {
     x: (display.width - fitDisplay.width) / 2 + (fitLayout.image.x - layout.image.x) * k,
@@ -522,10 +532,10 @@ export function PreviewStage({
     [exportFitLayout.output.width, exportFitLayout.output.height, fullScale],
   );
   // Screen pixels per image pixel at zoom 1, the same for preview and full pixels.
-  const unit = pixels.width > 0 ? fitDisplay.width / pixels.width : 0;
+  const unit = fitK * fullScale;
   const fitted = useMemo(
-    () => ({ width: fitDisplay.width, height: fitDisplay.height }),
-    [fitDisplay.width, fitDisplay.height],
+    () => ({ width: exportFit.width, height: exportFit.height }),
+    [exportFit.width, exportFit.height],
   );
   const { viewport, controller, spaceHeld, dragging, handlers } = useStageViewport({
     rootRef,
@@ -535,29 +545,39 @@ export function PreviewStage({
     pixels,
     maxZoom,
   });
+  // One export pixel per device pixel: the stage then lands every canvas pixel on a whole device
+  // pixel, so the screen shows exactly what the export writes.
+  const dpr = useDevicePixelRatio();
+  const pixelExact = Math.abs(viewport.zoom * unit * dpr - 1) < 1e-3 && fitsCanvas;
+  // Switching the source changes `scale`, so React renders again at once with the new pixels.
+  // Layers switch too, even where the base image has no smaller preview.
+  if (pixelExact !== fullDetail) setFullDetail(pixelExact);
   // Releasing a drag that grew the composition drops the held fit, which would refit the stage
   // and move everything under a still pointer. Re-express the old screen mapping in the new
   // layout instead: same scale, same place for every output pixel. A screen point is
   // `zoom * (p * k + origin) + pan` for an output point `p`, with `origin` the canvas's unzoomed
-  // top-left from the stage center. The scale is kept per image pixel, so the mapping also holds
-  // when the release switches between preview and full pixels.
+  // top-left from the stage center. The scale kept is the one on screen: per image pixel at 1:1,
+  // which holds across the switch between preview and full pixels, else per painted pixel.
   const mapping = useRef<{
     readonly held: boolean;
+    readonly exact: boolean;
     readonly unit: number;
+    readonly drawn: number;
     readonly origin: { readonly x: number; readonly y: number };
     readonly viewport: typeof viewport;
   } | null>(null);
   useLayoutEffect(() => {
     const previous = mapping.current;
     const origin = { x: shift.x - display.width / 2, y: shift.y - display.height / 2 };
-    mapping.current = { held: fitState !== null, unit, origin, viewport };
+    const drawn = k * scale;
+    mapping.current = { held: fitState !== null, exact: pixelExact, unit, drawn, origin, viewport };
     if (previous === null || !previous.held || fitState !== null) return;
-    if (previous.unit <= 0 || unit <= 0) return;
-    const moved =
-      previous.unit !== unit || previous.origin.x !== origin.x || previous.origin.y !== origin.y;
+    const [was, now] = previous.exact ? [previous.unit, unit] : [previous.drawn, drawn];
+    if (was <= 0 || now <= 0) return;
+    const moved = was !== now || previous.origin.x !== origin.x || previous.origin.y !== origin.y;
     if (!moved) return;
     const before = previous.viewport;
-    const zoom = (before.zoom * previous.unit) / unit;
+    const zoom = (before.zoom * was) / now;
     controller.setViewport({
       zoom,
       x: before.x + before.zoom * previous.origin.x - zoom * origin.x,
@@ -575,17 +595,6 @@ export function PreviewStage({
   const percent100 = unit > 0 ? Math.round(viewport.zoom * unit * 100) : 100;
   const atFit = isFitViewport(viewport);
   const shifted = shift.x !== 0 || shift.y !== 0;
-  // One export pixel per device pixel: the stage then lands every canvas pixel on a whole device
-  // pixel, so the screen shows exactly what the export writes.
-  // The stage then needs canvases as large as the export's; past the area every browser allocates
-  // (iOS caps it) it stays on the preview pixels and the CSS frame.
-  const dpr = useDevicePixelRatio();
-  const pixelExact =
-    Math.abs(viewport.zoom * unit * dpr - 1) < 1e-3 &&
-    exportLayout.output.width * exportLayout.output.height <= SAFE_CANVAS_PIXELS;
-  // Switching the source changes `scale`, so React renders again at once with the new pixels.
-  // Layers switch too, even where the base image has no smaller preview.
-  if (pixelExact !== fullDetail) setFullDetail(pixelExact);
 
   // The display canvas keeps what it last painted, so a drag repaints only where it moved. At
   // 1:1 it also draws the rounded edge and hairline the way the export does, where CSS would
