@@ -97,12 +97,8 @@ import { encodeThumbnailCanvas, THUMBNAIL_EDGE } from "../../lib/thumbnail";
 import { useCropSource } from "./crop-source";
 import { trackEvent } from "../../lib/analytics";
 import type { StageViewportController } from "./use-stage-viewport";
-import {
-  closeDecodedImage,
-  decodeImage,
-  useImageSource,
-  type DecodedImage,
-} from "./use-image-source";
+import { useImageSource, type DecodedImage } from "./use-image-source";
+import { useLayerAssets } from "./use-layer-assets";
 
 export function ImageEditor(props: EditorCommonProps) {
   const source = useImageSource(props.file);
@@ -194,68 +190,6 @@ function targetLayer(target: CropTarget, state: ImageDocumentState): ImageLayer 
 
 /** How far a duplicate lands from its original, in view space. */
 const DUPLICATE_OFFSET = { x: 0.03, y: 0.03 } as const;
-
-/** A picture on the canvas: its file (kept for saving) and decoded bitmaps. */
-type LayerAsset = { readonly file: File; readonly image: DecodedImage };
-
-/**
- * Decoded pictures for image layers, by asset id. Assets stay while the editor is open, so undo
- * can bring back a deleted layer; their bitmaps are freed when it closes.
- */
-function useLayerAssets(
-  initial: ReadonlyMap<string, File> | undefined,
-  onError: (message: string) => void,
-) {
-  const [assets, setAssets] = useState<ReadonlyMap<string, LayerAsset>>(() => new Map());
-  const owned = useRef(new Map<string, LayerAsset>());
-  const alive = useRef(true);
-  const lifetime = useRef(new AbortController());
-
-  const add = useCallback(async (id: string, file: File): Promise<LayerAsset | null> => {
-    try {
-      const image = await decodeImage(file, lifetime.current.signal);
-      if (!alive.current) {
-        closeDecodedImage(image);
-        return null;
-      }
-      const asset = { file, image };
-      owned.current.set(id, asset);
-      setAssets(new Map(owned.current));
-      return asset;
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const onErrorRef = useRef(onError);
-  useLayoutEffect(() => {
-    onErrorRef.current = onError;
-  });
-  const initialRef = useRef(initial);
-  useEffect(() => {
-    alive.current = true;
-    const controller = new AbortController();
-    lifetime.current = controller;
-    const assetsOwned = owned.current;
-    const restore = initialRef.current;
-    if (restore !== undefined) {
-      for (const [id, file] of restore) {
-        void add(id, file).then((asset) => {
-          if (asset === null && alive.current)
-            onErrorRef.current(`Could not restore ${file.name}.`);
-        });
-      }
-    }
-    return () => {
-      alive.current = false;
-      controller.abort();
-      for (const asset of assetsOwned.values()) closeDecodedImage(asset.image);
-      assetsOwned.clear();
-    };
-  }, [add]);
-
-  return { assets, add };
-}
 
 const ARROWS: Readonly<Record<string, Direction>> = {
   ArrowLeft: { dx: -1, dy: 0 },
