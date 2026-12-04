@@ -16,8 +16,8 @@ export type ColorDeclaration =
   | { readonly kind: "icc"; readonly profile: Uint8Array }
   /** PNG `iCCP`: the zlib stream of the profile. */
   | { readonly kind: "deflated-icc"; readonly zlib: Uint8Array }
-  /** PNG `cICP` or an ISO-BMFF `nclx` color box. */
-  | { readonly kind: "cicp"; readonly primaries: number }
+  /** PNG `cICP` or an ISO-BMFF `nclx` color box: ITU-T H.273 code points. */
+  | { readonly kind: "cicp"; readonly primaries: number; readonly transfer: number }
   /** PNG `cHRM`: white, red, green and blue x/y. */
   | { readonly kind: "chromaticities"; readonly xy: readonly number[] };
 
@@ -95,7 +95,9 @@ function pngDeclaration(bytes: Uint8Array): ColorDeclaration {
     at = end;
   }
   const cicp = found.get("cICP");
-  if (cicp !== undefined && cicp.length >= 4) return { kind: "cicp", primaries: cicp[0]! };
+  if (cicp !== undefined && cicp.length >= 4) {
+    return { kind: "cicp", primaries: cicp[0]!, transfer: cicp[1]! };
+  }
   const iccp = found.get("iCCP");
   if (iccp !== undefined) {
     const nameEnd = iccp.indexOf(0);
@@ -208,8 +210,9 @@ function primaryProperties(inMeta: readonly Box[], inIprp: readonly Box[]): numb
 function colrDeclaration(body: Uint8Array): ColorDeclaration {
   if (body.length < 4) return NONE;
   const type = ascii(body, 0, 4);
-  if (type === "nclx" && body.length >= 6)
-    return { kind: "cicp", primaries: view(body).getUint16(4) };
+  if (type === "nclx" && body.length >= 8) {
+    return { kind: "cicp", primaries: view(body).getUint16(4), transfer: view(body).getUint16(6) };
+  }
   if (type === "prof" || type === "rICC") return { kind: "icc", profile: body.subarray(4) };
   return NONE;
 }
