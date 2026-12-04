@@ -1336,15 +1336,6 @@ async function judge(env, c, mode) {
           for (const [key, buf] of Object.entries(got)) {
             const file = path.join(refDir, refName(c.id, key));
             worst = Math.min(worst, existsSync(file) ? psnr(buf, readFileSync(file)) : -1);
-            if (process.env.BM_DEBUG)
-              console.warn(
-                "  " +
-                  c.id +
-                  " " +
-                  key +
-                  " " +
-                  (existsSync(file) ? psnr(buf, readFileSync(file)).toFixed(2) : -1),
-              );
           }
           row.psnr = Number(worst.toFixed(1));
           if (worst < c.psnr)
