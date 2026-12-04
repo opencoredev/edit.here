@@ -21,6 +21,10 @@ let state: WorkerState = { kind: "idle" };
 let nextId = 1;
 /** Each export the worker has yet to answer, by request id. */
 const pending = new Map<number, (response: ExportResponse) => void>();
+/** Open editors keeping the worker; it stops once none is left and no export is running. */
+let holders = 0;
+/** Exports handed to the worker and not yet back. */
+let running = 0;
 
 function startWorker(): Worker | null {
   switch (state.kind) {
@@ -82,9 +86,31 @@ function stopWorker(worker: Worker): void {
   pending.clear();
 }
 
+/** Stops a running worker that no open editor keeps and no export waits on. */
+function stopWorkerIfUnused(): void {
+  if (holders > 0 || running > 0 || state.kind !== "running") return;
+  state.worker.terminate();
+  state = { kind: "idle" };
+}
+
 /** Starts the worker ahead of the first export, so that one doesn't wait for it to load. */
 export function warmExportWorker(): void {
   startWorker();
+}
+
+/**
+ * Keeps the worker while an editor is open. The returned function lets go; once the last editor
+ * lets go and no export is pending, the worker stops, with the bitmaps and fonts it holds.
+ */
+export function holdExportWorker(): () => void {
+  holders += 1;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    holders -= 1;
+    stopWorkerIfUnused();
+  };
 }
 
 async function exportInWorker(
@@ -148,12 +174,16 @@ export async function exportImage(
   signal.throwIfAborted();
   const worker = startWorker();
   if (worker !== null) {
+    running += 1;
     try {
       const response = await exportInWorker(worker, args, signal);
       if (response.kind === "done") return response.blob;
     } catch (cause) {
       if (signal.aborted) throw cause;
       // Copying the bitmaps failed; the page tries with its own.
+    } finally {
+      running -= 1;
+      stopWorkerIfUnused();
     }
   }
   if (args.state.annotations.some((annotation) => annotation.kind === "text")) {
