@@ -68,7 +68,7 @@ const NO_LAYERS: LayerSources = new Map();
 
 /** Matte for formats without alpha. Content color, not UI. */
 const MATTE = "#ffffff";
-const BLACKOUT = "#000000";
+export const BLACKOUT = "#000000";
 
 export function createCanvas(width: number, height: number): AnyCanvas {
   const w = Math.max(1, Math.round(width));
@@ -117,14 +117,14 @@ function applySourceTransform(args: {
   ctx.transform(a, b, c, d, e, f);
 }
 
-function roundedPath(ctx: Ctx, rect: PixelRect, radius: number): void {
+export function roundedPath(ctx: Ctx, rect: PixelRect, radius: number): void {
   ctx.beginPath();
   if (radius > 0) ctx.roundRect(rect.x, rect.y, rect.width, rect.height, radius);
   else ctx.rect(rect.x, rect.y, rect.width, rect.height);
 }
 
 /** Redaction boxes in composition pixels, for one render. */
-type RedactionPass = {
+export type RedactionPass = {
   readonly redactions: readonly RedactionBox[];
   readonly geometry: DocGeometry;
   readonly layout: ImageLayout;
@@ -140,7 +140,7 @@ type RedactionPass = {
 export const NO_DRAFTS: ReadonlySet<string> = new Set();
 
 /** One redaction box placed on a render's canvas: its exact pixel rect and cell size. */
-type PlacedRedaction = {
+export type PlacedRedaction = {
   readonly redaction: RedactionBox;
   readonly px: PixelRect;
   readonly cell: number;
@@ -149,7 +149,10 @@ type PlacedRedaction = {
 };
 
 /** Places the redactions on the canvas, limited to `within` (view space) when given. */
-function placeRedactions(pass: RedactionPass, within: NormalizedRect | null): PlacedRedaction[] {
+export function placeRedactions(
+  pass: RedactionPass,
+  within: NormalizedRect | null,
+): PlacedRedaction[] {
   const base = baseRectInContent(pass.layout);
   const k = base.width / pass.layout.cropPixels.width;
   // Cell size follows the full image's long edge at this render's scale, so a preview and
@@ -245,14 +248,19 @@ function clampToCanvas(x0: number, y0: number, x1: number, y1: number, size: Ima
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+/** How many pixels past its own rect a placed box may read. */
+export function redactionReadReach(placed: PlacedRedaction): number {
+  return placed.redaction.style === "blackout" ? 0 : READ_REACH_CELLS * placed.cell + READ_REACH_PX;
+}
+
 /** Which whole pixels a placed box writes and reads; equal keys mean identical results. */
-function redactionFootprint(placed: PlacedRedaction, size: ImageSize): RedactionFootprint {
+export function redactionFootprint(placed: PlacedRedaction, size: ImageSize): RedactionFootprint {
   const { px, cell, redaction, draft } = placed;
   const x0 = Math.floor(px.x);
   const y0 = Math.floor(px.y);
   const x1 = Math.ceil(px.x + px.width);
   const y1 = Math.ceil(px.y + px.height);
-  const reach = redaction.style === "blackout" ? 0 : READ_REACH_CELLS * cell + READ_REACH_PX;
+  const reach = redactionReadReach(placed);
   return {
     key: `${redaction.style}|${draft ? "draft" : "exact"}|${cell}|${px.x},${px.y},${px.width},${px.height}`,
     write: clampToCanvas(x0, y0, x1, y1, size),
@@ -454,11 +462,7 @@ function tracePolyline(ctx: Ctx, points: readonly { x: number; y: number }[]): v
   if (last !== undefined) ctx.lineTo(last.x, last.y);
 }
 
-/**
- * Draws annotations onto the composition canvas (`layout.content` sized), in paint order. The
- * base image sits at `baseRectInContent(layout)`; view space is relative to it.
- */
-export function drawAnnotations(args: {
+type AnnotationPass = {
   ctx: Ctx;
   canvas: AnyCanvas;
   annotations: readonly ImageAnnotation[];
@@ -468,7 +472,24 @@ export function drawAnnotations(args: {
   layers: LayerSources;
   /** Re-applied over each image layer they cover. */
   redactions: readonly RedactionBox[];
-}): void {
+};
+
+/**
+ * Draws annotations onto the composition canvas (`layout.content` sized), in paint order. The
+ * base image sits at `baseRectInContent(layout)`; view space is relative to it.
+ */
+export function drawAnnotations(args: AnnotationPass): void {
+  drawAnnotationsThen(args, (within) => applyRedactions(args, within));
+}
+
+/**
+ * Draws annotations like `drawAnnotations`, calling `redactLayer` with each image layer's rect
+ * (view space) right after drawing it, where the redactions are applied again.
+ */
+export function drawAnnotationsThen(
+  args: AnnotationPass,
+  redactLayer: (within: NormalizedRect) => void,
+): void {
   const { ctx, geometry, sourceSize, layout } = args;
   const base = baseRectInContent(layout);
   const size = { width: base.width, height: base.height };
@@ -513,7 +534,7 @@ export function drawAnnotations(args: {
         rect.height,
       );
       ctx.restore();
-      applyRedactions(args, sourceRectToView(annotation.rect, geometry));
+      redactLayer(sourceRectToView(annotation.rect, geometry));
       continue;
     }
     const view = annotationToView(annotation, geometry);
@@ -741,54 +762,26 @@ function applyRedaction(args: {
     case "blur": {
       // Downsampling to one sample per cell throws the detail away for good; the upscale
       // only decides whether the result looks blocky or soft.
-      const cols = Math.max(1, Math.ceil(px.width / cell));
-      const rows = Math.max(1, Math.ceil(px.height / cell));
+      const { cols, rows } = redactionCellCount(px, cell);
       const small = createCanvas(cols, rows);
-      const sctx = context2d(small);
-      sctx.drawImage(canvas, px.x, px.y, px.width, px.height, 0, 0, cols, rows);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(px.x, px.y, px.width, px.height);
-      ctx.clip();
-      // Wipe the region first: drawing over it would let the original show through wherever
-      // the downsampled copy is transparent (text on a transparent PNG).
-      ctx.clearRect(px.x, px.y, px.width, px.height);
-      if (redaction.style === "pixelate") {
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(small, 0, 0, cols, rows, px.x, px.y, cols * cell, rows * cell);
-      } else {
-        // Overdraw by one cell so the soft edge doesn't fade toward the original pixels.
-        ctx.drawImage(
-          small,
+      context2d(small).drawImage(canvas, px.x, px.y, px.width, px.height, 0, 0, cols, rows);
+      drawRedactionCells({ ctx, px, style: redaction.style, cell, cells: small });
+      // The soften pass is most of a blur's cost; a draft shows the upscaled cells alone.
+      if (redaction.style === "blur" && !draft && "filter" in ctx) {
+        const soft = createCanvas(px.width, px.height);
+        context2d(soft).drawImage(
+          canvas,
+          px.x,
+          px.y,
+          px.width,
+          px.height,
           0,
           0,
-          cols,
-          rows,
-          px.x - cell / 2,
-          px.y - cell / 2,
-          (cols + 1) * cell,
-          (rows + 1) * cell,
+          px.width,
+          px.height,
         );
-        // The soften pass is most of a blur's cost; a draft shows the upscaled cells alone.
-        if (!draft && "filter" in ctx) {
-          const soft = createCanvas(px.width, px.height);
-          context2d(soft).drawImage(
-            canvas,
-            px.x,
-            px.y,
-            px.width,
-            px.height,
-            0,
-            0,
-            px.width,
-            px.height,
-          );
-          ctx.filter = `blur(${Math.max(1, Math.round(cell / 2))}px)`;
-          ctx.drawImage(soft, px.x, px.y);
-          ctx.filter = "none";
-        }
+        softenRedaction({ ctx, px, cell, soft, softAt: { x: px.x, y: px.y } });
       }
-      ctx.restore();
       return;
     }
     default: {
@@ -796,6 +789,84 @@ function applyRedaction(args: {
       return _exhaustive;
     }
   }
+}
+
+/** How many cells a pixelate or blur box of `px` keeps: one sample per cell, across and down. */
+export function redactionCellCount(
+  px: PixelRect,
+  cell: number,
+): { readonly cols: number; readonly rows: number } {
+  return {
+    cols: Math.max(1, Math.ceil(px.width / cell)),
+    rows: Math.max(1, Math.ceil(px.height / cell)),
+  };
+}
+
+/**
+ * Paints a pixelate or blur box's cells (its pixels downsampled to one sample per cell) over its
+ * rect, without a blur's soften pass. Only the cells decide the result.
+ */
+export function drawRedactionCells(args: {
+  ctx: Ctx;
+  px: PixelRect;
+  style: "pixelate" | "blur";
+  cell: number;
+  cells: AnyCanvas;
+}): void {
+  const { ctx, px, cell, cells: small } = args;
+  const { cols, rows } = redactionCellCount(px, cell);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(px.x, px.y, px.width, px.height);
+  ctx.clip();
+  // Wipe the region first: drawing over it would let the original show through wherever
+  // the downsampled copy is transparent (text on a transparent PNG).
+  ctx.clearRect(px.x, px.y, px.width, px.height);
+  if (args.style === "pixelate") {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(small, 0, 0, cols, rows, px.x, px.y, cols * cell, rows * cell);
+  } else {
+    // Overdraw by one cell so the soft edge doesn't fade toward the original pixels.
+    ctx.drawImage(
+      small,
+      0,
+      0,
+      cols,
+      rows,
+      px.x - cell / 2,
+      px.y - cell / 2,
+      (cols + 1) * cell,
+      (rows + 1) * cell,
+    );
+  }
+  ctx.restore();
+}
+
+/** The blur filter radius, in pixels, of a blur box with cells of `cell` pixels. */
+export function softenRadius(cell: number): number {
+  return Math.max(1, Math.round(cell / 2));
+}
+
+/**
+ * A blur box's soften pass: `soft` (the box's upscaled cells, its top-left at `softAt`) drawn
+ * blurred over the box, clipped to it.
+ */
+export function softenRedaction(args: {
+  ctx: Ctx;
+  px: PixelRect;
+  cell: number;
+  soft: AnyCanvas;
+  softAt: PixelOffset;
+}): void {
+  const { ctx, px } = args;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(px.x, px.y, px.width, px.height);
+  ctx.clip();
+  ctx.filter = `blur(${softenRadius(args.cell)}px)`;
+  ctx.drawImage(args.soft, args.softAt.x, args.softAt.y);
+  ctx.filter = "none";
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------------------
@@ -829,13 +900,28 @@ export function compositeOutput(args: {
   const { target, image, layout, background } = args;
   const ctx = context2d(target);
   ctx.clearRect(0, 0, target.width, target.height);
+  paintOutput({ ctx, image: { canvas: image, top: 0 }, layout, background });
+}
+
+/**
+ * Paints background, shadow and the rounded composition in output pixels. `image` holds the
+ * composition's rows from `top` down, or is null where no row of it shows.
+ */
+export function paintOutput(args: {
+  ctx: Ctx;
+  image: { readonly canvas: AnyCanvas; readonly top: number } | null;
+  layout: ImageLayout;
+  background: ExportBackground;
+}): void {
+  const { ctx, image, layout, background } = args;
+  const outputWidth = Math.max(1, Math.round(layout.output.width));
   paintBackground(ctx, background, layout.output);
 
   if (layout.shadow !== null) {
     for (const layer of [layout.shadow.ambient, layout.shadow.contact]) {
       // Draw the casting shapes far off-canvas and offset only their shadow back into place, so
       // no fill color fringes the antialiased corners.
-      const away = target.width + layer.blur * 4 + 10;
+      const away = outputWidth + layer.blur * 4 + 10;
       ctx.save();
       ctx.shadowColor = `rgba(0, 0, 0, ${layer.opacity})`;
       ctx.shadowBlur = layer.blur;
@@ -853,7 +939,7 @@ export function compositeOutput(args: {
   ctx.save();
   roundedPath(ctx, layout.content, layout.radius);
   ctx.clip();
-  ctx.drawImage(image, layout.content.x, layout.content.y);
+  if (image !== null) ctx.drawImage(image.canvas, layout.content.x, layout.content.y + image.top);
   if (layout.hairline > 0) {
     // Inside the clip only half the stroke shows: a light rim that lifts dark screenshots off
     // dark backdrops, like a window edge.
@@ -867,7 +953,7 @@ export function compositeOutput(args: {
 // ---------------------------------------------------------------------------
 // Export
 
-async function canvasToBlob(
+export async function canvasToBlob(
   canvas: AnyCanvas,
   type: ImageExportFormat,
   quality: number | undefined,

@@ -6,3 +6,4 @@ export * from "./annotations";
 export * from "./viewport";
 export * from "./layers";
 export * from "./redaction-repaint";
+export * from "./bands";

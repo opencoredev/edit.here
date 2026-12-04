@@ -92,6 +92,7 @@ import {
 import { PreviewStage } from "./PreviewStage";
 import { RedactionOverlay } from "./RedactionOverlay";
 import { exportImage, holdExportWorker, warmExportWorker } from "./export-client";
+import type { ExportSource } from "./export-source";
 import { renderThumbnailCanvas, type LayerSources } from "./render";
 import { encodeThumbnailCanvas, THUMBNAIL_EDGE } from "../../lib/thumbnail";
 import { useCropSource } from "./crop-source";
@@ -466,8 +467,8 @@ function ImageWorkspace({
     () => new Map([...assets].map(([id, asset]) => [id, asset.image.preview])),
     [assets],
   );
-  const fullLayers: LayerSources = useMemo(
-    () => new Map([...assets].map(([id, asset]) => [id, asset.image.full])),
+  const exportLayers: ReadonlyMap<string, ExportSource> = useMemo(
+    () => new Map([...assets].map(([id, asset]) => [id, asset.image.source])),
     [assets],
   );
 
@@ -564,7 +565,7 @@ function ImageWorkspace({
         IMAGE_EXPORT_FORMATS.find((f) => f.format === requested)?.format ?? state.exportFormat,
       );
       const blob = await exportImage(
-        { source: image.full, sourceSize: image.size, state, layers: fullLayers, format },
+        { source: image.source, sourceSize: image.size, state, layers: exportLayers, format },
         signal,
       );
       // Named for the bytes it holds, in case an encoder still handed back another format.
@@ -572,17 +573,17 @@ function ImageWorkspace({
       downloadBlob(blob, output.fileName);
       return { ...output, note: null };
     },
-    [file.name, image, fullLayers],
+    [file.name, image, exportLayers],
   );
 
   /** Copies the result as a PNG; settles when the clipboard took it (the header then says so). */
   const copy = useCallback(
     (signal: AbortSignal, handOff: () => void): Promise<void> => {
       const encode: Parameters<typeof exportImage>[0] = {
-        source: image.full,
+        source: image.source,
         sourceSize: image.size,
         state: presentRef.current,
-        layers: fullLayers,
+        layers: exportLayers,
         format: "image/png",
       };
       // Hand the clipboard a promise right away so Safari keeps the user gesture.
@@ -608,7 +609,7 @@ function ImageWorkspace({
           throw cause;
         });
     },
-    [image, fullLayers, onStatus, file.name],
+    [image, exportLayers, onStatus, file.name],
   );
 
   // A saved WebP choice opened in Safari, which can't encode WebP, exports and reads as PNG.
