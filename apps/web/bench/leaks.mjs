@@ -28,11 +28,13 @@
  *
  * Score: SCORE <live handles + 100 per failed file>. A file fails when it can't be opened, edited,
  * exported or closed, when an export, copy, filmstrip tile or Home thumbnail is black or missing
- * (a frame closed too early), or when it never ran. HEAP_DELTA_MB is the JS heap of each page
- * after garbage collection at the end, minus the same after its first WARMUP files, averaged over
- * the pages; it is reported, not scored. --holdout runs a disjoint file set in another order and
- * prints the same lines with HOLDOUT_ in front. If the fixtures, browser or case counts differ
- * from the frozen ones the bench prints the worst score and exits 2.
+ * (a frame closed too early), when a video export of a source with sound lacks its audio track or
+ * changes its channel count (or keeps a track after the edit muted every clip), or when it never
+ * ran. HEAP_DELTA_MB is the JS heap of each page after garbage collection at the end, minus the
+ * same after its first WARMUP files, averaged over the pages; it is reported, not scored.
+ * --holdout runs a disjoint file set in another order and prints the same lines with HOLDOUT_ in
+ * front. If the fixtures, browser or case counts differ from the frozen ones the bench prints the
+ * worst score and exits 2.
  *
  * Chromium: CHROME_PATH, else Playwright's chrome-headless-shell build 1255. Needs ffmpeg on PATH.
  * External requests and the service worker are blocked.
@@ -478,7 +480,12 @@ function pageHelpers(BLACK) {
         return "Home's first card is " + card.getAttribute("aria-label");
       const shown = card.querySelector("img");
       if (shown === null || shown.src !== project.thumbnail) return "Home shows no thumbnail";
-      if (!shown.complete || shown.naturalWidth === 0) return "Home's thumbnail hasn't loaded";
+      if (!visible(shown) || !shown.checkVisibility({ opacityProperty: true }))
+        return "Home's thumbnail is hidden";
+      if (!shown.complete || shown.naturalWidth === 0 || shown.naturalHeight === 0)
+        return "Home's thumbnail hasn't loaded";
+      if (luma(shown, 0, 0, shown.naturalWidth, shown.naturalHeight) < BLACK)
+        return "Home shows a black thumbnail";
       return "ok";
     },
     stageCenter: () => {
@@ -665,30 +672,40 @@ function serveDist(dist) {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-/** Whether a fixture has an audio track, by path relative to bench/fixtures. */
-const hasAudio = (() => {
+/** The channel count of each audio track in a file, in stream order. */
+function audioTracks(file) {
+  const out = execFileSync(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-select_streams",
+      "a",
+      "-show_entries",
+      "stream=channels",
+      "-of",
+      "csv=p=0",
+      file,
+    ],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+  );
+  return out
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .map(Number);
+}
+
+/** The audio tracks of a fixture, by path relative to bench/fixtures. */
+const sourceAudio = (() => {
   const known = new Map();
   return (file) => {
-    if (!known.has(file)) {
-      const out = execFileSync(
-        "ffprobe",
-        [
-          "-v",
-          "error",
-          "-select_streams",
-          "a",
-          "-show_entries",
-          "stream=index",
-          "-of",
-          "csv=p=0",
-        ].concat(path.join(fixtureRoot, file)),
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-      );
-      known.set(file, out.trim() !== "");
-    }
+    if (!known.has(file)) known.set(file, audioTracks(path.join(fixtureRoot, file)));
     return known.get(file);
   };
 })();
+
+const hasAudio = (file) => sourceAudio(file).length > 0;
 
 /** Frames of an exported file whose every sampled pixel is black, and how many were decoded. */
 function blackFrames(file) {
@@ -1009,9 +1026,16 @@ async function runLane(env, lane, jobs) {
     const ext = path.extname(d.name).slice(1).toLowerCase();
     if (bytes.length === 0 || MAGIC[ext]?.(bytes) !== true) return "invalid " + ext + " download";
     const { frames, black } = blackFrames(file);
+    const audio = job.kind === "video" ? audioTracks(file) : [];
     rmSync(file, { force: true });
     if (frames === 0) return "export has no decodable frames";
     if (black > 0) return black + " of " + frames + " exported frames black";
+    if (job.kind === "video") {
+      // "play" mutes every clip, and an export with every clip muted writes no audio track.
+      const expected = job.action === "play" ? [] : sourceAudio(job.file).slice(0, 1);
+      if (audio.join(",") !== expected.join(","))
+        return "audio tracks (channels): expected [" + expected + "], got [" + audio + "]";
+    }
     return null;
   };
 
