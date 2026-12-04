@@ -1,17 +1,19 @@
 /**
  * Messages between the image editor and its export worker (`export-worker.ts`). The worker runs
- * the same `exportImageBlob` as the page, on copies of the editor's bitmaps.
+ * the same pipeline as the page's `exportImageBlob`, on copies of the editor's bitmaps or on the
+ * files themselves.
  */
 import type { ImageDocumentState, ImageExportFormat, ImageSize } from "@edit-here/core";
+import type { ExportSource } from "./export-source";
 
 export type ExportRequest = {
   readonly id: number;
-  /** Full-resolution base image; the worker owns it and closes it when done. */
-  readonly source: ImageBitmap;
+  /** The base image; a bitmap among the sources is the worker's to close when done. */
+  readonly source: ExportSource;
   readonly sourceSize: ImageSize;
   readonly state: ImageDocumentState;
-  /** Full-resolution image layers by asset id; closed by the worker too. */
-  readonly layers: readonly (readonly [string, ImageBitmap])[];
+  /** Image layers by asset id; bitmaps closed by the worker too. */
+  readonly layers: readonly (readonly [string, ExportSource])[];
   readonly format: ImageExportFormat;
 };
 

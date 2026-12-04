@@ -263,6 +263,83 @@ async function chooseCoding(
   return null;
 }
 
+function pngHeader(width: number, height: number, alpha: boolean): Bytes {
+  const header = new Uint8Array(13);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  header[8] = 8;
+  header[9] = alpha ? COLOR_RGBA : COLOR_RGB;
+  return header;
+}
+
+/**
+ * A PNG written a strip of rows at a time, for pictures too large to hold whole: Paeth-filtered
+ * and run-coded like a photo, each strip's compressed rows going out as their own IDAT chunk.
+ * Without `alpha` it writes RGB and drops the alpha channel, so every pixel must be opaque.
+ */
+export class PngStream {
+  private readonly width: number;
+  private readonly height: number;
+  private readonly channels: number;
+  private readonly runs = new RunDeflater();
+  private parts: BlobPart[];
+  /** The last row pushed, which the next strip's first row is filtered against. */
+  private previous: Uint8ClampedArray | null = null;
+  private rowsIn = 0;
+
+  constructor(args: { readonly width: number; readonly height: number; readonly alpha: boolean }) {
+    this.width = args.width;
+    this.height = args.height;
+    this.channels = args.alpha ? 4 : 3;
+    this.parts = [SIGNATURE, ...chunk("IHDR", pngHeader(args.width, args.height, args.alpha))];
+  }
+
+  /** Takes the next rows of the picture, top to bottom. */
+  push(pixels: RgbaPixels): void {
+    const { width, channels } = this;
+    if (pixels.width !== width) throw new RangeError("Rows must be as wide as the PNG.");
+    if (this.rowsIn + pixels.height > this.height) {
+      throw new RangeError("More rows than the PNG holds.");
+    }
+    if (pixels.height === 0) return;
+    const rowBytes = width * 4;
+    const previous = this.previous;
+    let data = pixels.data;
+    if (previous !== null) {
+      data = new Uint8ClampedArray(previous.length + pixels.data.length);
+      data.set(previous);
+      data.set(pixels.data, previous.length);
+    }
+    const first = previous === null ? 0 : 1;
+    const last = first + pixels.height;
+    const stride = width * channels + 1;
+    const rowsPerBatch = Math.max(1, Math.floor(PNG_BATCH_BYTES / stride));
+    for (let top = first; top < last; top += rowsPerBatch) {
+      const rows = Math.min(rowsPerBatch, last - top);
+      const batch = new Uint8Array(rows * stride);
+      for (let r = 0; r < rows; r++) {
+        writeRow(data, top + r, width, channels, FILTER_PAETH, batch, r * stride);
+      }
+      this.runs.push(batch);
+    }
+    this.previous = data.slice((last - 1) * rowBytes, last * rowBytes);
+    this.rowsIn += pixels.height;
+    this.parts.push(...chunk("IDAT", this.runs.take()));
+  }
+
+  /** Ends the file; every row must have been pushed. */
+  finish(): Blob {
+    if (this.rowsIn !== this.height) throw new RangeError("The PNG is missing rows.");
+    const blob = new Blob(
+      [...this.parts, ...chunk("IDAT", this.runs.finish()), ...chunk("IEND", new Uint8Array(0))],
+      { type: "image/png" },
+    );
+    this.parts = [];
+    return blob;
+  }
+}
+
 /**
  * Encodes `image` as a PNG that decodes to exactly its pixels, or returns null when it would take
  * too long and the browser's encoder should write it instead.
@@ -298,16 +375,10 @@ export async function encodePngCompact(image: RgbaPixels): Promise<Blob | null> 
     }
   }
 
-  const header = new Uint8Array(13);
-  const view = new DataView(header.buffer);
-  view.setUint32(0, width);
-  view.setUint32(4, height);
-  header[8] = 8;
-  header[9] = opaque ? COLOR_RGB : COLOR_RGBA;
   return new Blob(
     [
       SIGNATURE,
-      ...chunk("IHDR", header),
+      ...chunk("IHDR", pngHeader(width, height, !opaque)),
       ...chunk("IDAT", compressed),
       ...chunk("IEND", new Uint8Array(0)),
     ],

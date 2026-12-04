@@ -4,7 +4,7 @@
  * worker, so its messages are the protocol's types.
  */
 import { TEXT_FONT_FACES, type ExportRequest, type ExportResponse } from "./export-protocol";
-import { exportImageBlob } from "./render";
+import { exportWithSources, sourceBitmaps } from "./export-source";
 
 let textFont: Promise<boolean> | null = null;
 
@@ -32,7 +32,7 @@ async function handle(request: ExportRequest): Promise<ExportResponse> {
     if (typeof OffscreenCanvas === "undefined") return { id, kind: "unsupported" };
     const hasText = request.state.annotations.some((annotation) => annotation.kind === "text");
     if (hasText && !(await loadTextFont())) return { id, kind: "unsupported" };
-    const blob = await exportImageBlob({
+    const blob = await exportWithSources({
       source: request.source,
       sourceSize: request.sourceSize,
       state: request.state,
@@ -47,8 +47,9 @@ async function handle(request: ExportRequest): Promise<ExportResponse> {
       message: cause instanceof Error ? cause.message : "The image could not be exported.",
     };
   } finally {
-    request.source.close();
-    for (const [, bitmap] of request.layers) bitmap.close();
+    for (const bitmap of sourceBitmaps([request.source, ...request.layers.map(([, s]) => s)])) {
+      bitmap.close();
+    }
   }
 }
 

@@ -26,7 +26,7 @@ class AnsweringWorker extends EventTarget {
     super();
     AnsweringWorker.all.push(this);
   }
-  postMessage(request: { readonly id: number }): void {
+  postMessage(request: { readonly id: number }, _transfer: readonly unknown[] = []): void {
     const blob = new Blob(["worker"], { type: "image/png" });
     setTimeout(() => {
       this.answered += 1;
@@ -44,6 +44,15 @@ class FakeBitmap {
   closed = false;
   close(): void {
     this.closed = true;
+  }
+}
+
+/** A worker that keeps what each export sends it, and answers it. */
+class RecordingWorker extends AnsweringWorker {
+  static sent: { readonly request: unknown; readonly transfer: readonly unknown[] }[] = [];
+  override postMessage(request: { readonly id: number }, transfer: readonly unknown[] = []): void {
+    RecordingWorker.sent.push({ request, transfer });
+    super.postMessage(request, transfer);
   }
 }
 
@@ -77,7 +86,7 @@ describe("exportImage", () => {
     });
     const { exportImage } = await import("../src/editors/image/export-client");
     const args = {
-      source: new FakeBitmap(),
+      source: { kind: "bitmap", bitmap: new FakeBitmap() },
       sourceSize: { width: 10, height: 10 },
       state: { annotations: [] },
       layers: new Map(),
@@ -96,7 +105,7 @@ describe("exportImage", () => {
 
 describe("the export worker's lifetime", () => {
   const args = {
-    source: new FakeBitmap(),
+    source: { kind: "bitmap", bitmap: new FakeBitmap() },
     sourceSize: { width: 10, height: 10 },
     state: { annotations: [] },
     layers: new Map(),
@@ -139,6 +148,38 @@ describe("the export worker's lifetime", () => {
     expect(AnsweringWorker.all[0]?.terminated).toBe(false);
     expect(await (await exporting).text()).toBe("worker");
     expect(AnsweringWorker.all[0]?.terminated).toBe(true);
+  });
+
+  it("sends the worker only the layers an annotation draws", async () => {
+    RecordingWorker.sent = [];
+    vi.stubGlobal("Worker", RecordingWorker);
+    const copies: FakeBitmap[] = [];
+    vi.stubGlobal("createImageBitmap", async () => {
+      const copy = new FakeBitmap();
+      copies.push(copy);
+      return copy;
+    });
+    const { exportImage } = await import("../src/editors/image/export-client");
+    const drawn = { id: "layer-1", kind: "image", assetId: "drawn" };
+    const blob = await exportImage({
+      ...args,
+      state: { annotations: [drawn] },
+      layers: new Map([
+        ["undo-only", { kind: "bitmap", bitmap: new FakeBitmap() }],
+        ["drawn", { kind: "bitmap", bitmap: new FakeBitmap() }],
+        ["undo-only-file", { kind: "file", file: new Blob(["x"]), header: {} }],
+      ]),
+    } as never);
+    expect(await blob.text()).toBe("worker");
+    expect(RecordingWorker.sent).toHaveLength(1);
+    const sent = RecordingWorker.sent[0] as {
+      request: { layers: readonly (readonly [string, unknown])[] };
+      transfer: readonly unknown[];
+    };
+    expect(sent.request.layers.map(([assetId]) => assetId)).toEqual(["drawn"]);
+    // The base and the drawn layer: no copy of an undo-only bitmap is made or transferred.
+    expect(copies).toHaveLength(2);
+    expect(sent.transfer).toEqual(copies);
   });
 
   it("starts a fresh worker for the next editor", async () => {

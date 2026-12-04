@@ -100,7 +100,10 @@ describe("fix 0b97c22: image export waits for Inter only when it draws text", ()
           const fonts = installFonts();
           const { exportImage } = await import("../../src/editors/image/export-client");
           const exporting = exportImage({
-            source: { width: sourceSize.width, height: sourceSize.height, close: () => {} },
+            source: {
+              kind: "bitmap",
+              bitmap: { width: sourceSize.width, height: sourceSize.height, close: () => {} },
+            },
             sourceSize,
             state: { ...createImageDocument(sourceSize), annotations },
             layers: new Map(),

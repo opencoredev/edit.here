@@ -1,0 +1,93 @@
+{
+  "browser": "HeadlessChrome/159.0.8154.6",
+  "fixtures": {
+    "p12.jpg": "2e4e4e59947636c02c4b1cf70648ab2add76b1da07666892f4d5a8f4720cb4c6",
+    "p24.jpg": "6810046b7c1d797f117a1bf61269c457413ca760a274551a674a22aada93602e",
+    "p48.jpg": "e7defb442144ea9317060973b68a81fffcdf5cd955c29987190eec5cf059fb51",
+    "p100.jpg": "ffa0182deacdc52c5569acc096f727943230e96c9077568784bc2117691c1e0c",
+    "h64.jpg": "9f33377e23e29349c5c2bc98d35eddf582f08e38122b215c8a6c0ef12f5332d4",
+    "htall.png": "2788a04bc9deb139fedb25ba9efce12892c28ef40e8975607f4c7c0c5b1dac7f"
+  },
+  "items": {
+    "p12/export-jpeg": {
+      "width": 2892,
+      "height": 3712
+    },
+    "p12/export-png": {
+      "width": 2892,
+      "height": 3712
+    },
+    "p12/copy": {
+      "width": 2892,
+      "height": 3712
+    },
+    "p24/export-jpeg": {
+      "width": 4015,
+      "height": 5176
+    },
+    "p24/export-png": {
+      "width": 4015,
+      "height": 5176
+    },
+    "p24/copy": {
+      "width": 4015,
+      "height": 5176
+    },
+    "p48/export-jpeg": {
+      "width": 7450,
+      "height": 5514
+    },
+    "p48/export-png": {
+      "width": 7450,
+      "height": 5514
+    },
+    "p100/export-jpeg": {
+      "width": 7990,
+      "height": 10358
+    },
+    "p48/copy": {
+      "width": 7450,
+      "height": 5514
+    },
+    "p100/export-png": {
+      "width": 7990,
+      "height": 10358
+    },
+    "p48/layers-png": {
+      "width": 6240,
+      "height": 8256
+    },
+    "p12/layers-jpeg": {
+      "width": 4000,
+      "height": 3000
+    },
+    "p100/copy": {
+      "width": 7990,
+      "height": 10358
+    },
+    "p48/layers-copy": {
+      "width": 6240,
+      "height": 8256
+    },
+    "h64/export-jpeg": {
+      "width": 9797,
+      "height": 5472
+    },
+    "htall/export-png": {
+      "width": 1418,
+      "height": 26128
+    },
+    "h64/export-png": {
+      "width": 9797,
+      "height": 5472
+    },
+    "h64/layers-png": {
+      "width": 10800,
+      "height": 6128
+    },
+    "htall/copy": {
+      "width": 1418,
+      "height": 26128
+    }
+  }
+}
