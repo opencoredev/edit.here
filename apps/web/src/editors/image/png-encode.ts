@@ -2,7 +2,8 @@
  * The PNG encoder for exports. Canvas encoders write every pixel as RGBA with one fixed filter at
  * a fast compression level; this one writes the same pixels in the smallest color type that holds
  * them exactly, with the filter and compression that suit the picture, so the file shows exactly
- * what the canvas held. It writes no ancillary chunks: nothing but the picture leaves with the file.
+ * what the canvas held. The only ancillary chunk it writes is the color profile of a wide-gamut
+ * canvas, the one the browser's own encoder writes: nothing else leaves with the file.
  */
 import { RunDeflater } from "./run-deflate";
 
@@ -263,11 +264,28 @@ async function chooseCoding(
   return null;
 }
 
+/** The data of the first `type` chunk before the image data of a PNG, or null when it has none. */
+export function pngChunkData(png: Bytes, type: string): Bytes | null {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  for (let at = SIGNATURE.length; at + 12 <= png.length;) {
+    const length = view.getUint32(at);
+    const name = String.fromCharCode(...png.subarray(at + 4, at + 8));
+    if (name === "IDAT" || at + 12 + length > png.length) return null;
+    if (name === type) return png.subarray(at + 8, at + 8 + length);
+    at += 12 + length;
+  }
+  return null;
+}
+
 /**
  * Encodes `image` as a PNG that decodes to exactly its pixels, or returns null when it would take
- * too long and the browser's encoder should write it instead.
+ * too long and the browser's encoder should write it instead. `profile` is the data of an `iCCP`
+ * chunk naming the color space the pixels are in; without one they are sRGB.
  */
-export async function encodePngCompact(image: RgbaPixels): Promise<Blob | null> {
+export async function encodePngCompact(
+  image: RgbaPixels,
+  profile: Bytes | null = null,
+): Promise<Blob | null> {
   const { width, height, data } = image;
   if (width * height > PNG_COMPACT_MAX_PIXELS) return null;
   const opaque = isOpaque(data);
@@ -308,6 +326,7 @@ export async function encodePngCompact(image: RgbaPixels): Promise<Blob | null> 
     [
       SIGNATURE,
       ...chunk("IHDR", header),
+      ...(profile === null ? [] : chunk("iCCP", profile)),
       ...chunk("IDAT", compressed),
       ...chunk("IEND", new Uint8Array(0)),
     ],

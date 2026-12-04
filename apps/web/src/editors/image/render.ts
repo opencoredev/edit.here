@@ -49,10 +49,11 @@ import {
   type RedactionBox,
   type RedactionFootprint,
   type RedactionRepaintPlan,
+  type WorkingColorSpace,
 } from "@edit-here/core";
 import { paintCanvasBackground } from "./paint-background";
 import { withoutColorProfile } from "./color-profile";
-import { encodePngCompact, PNG_COMPACT_MAX_PIXELS } from "./png-encode";
+import { encodePngCompact, pngChunkData, PNG_COMPACT_MAX_PIXELS } from "./png-encode";
 
 export type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -70,14 +71,38 @@ const NO_LAYERS: LayerSources = new Map();
 const MATTE = "#ffffff";
 const BLACKOUT = "#000000";
 
-export function createCanvas(width: number, height: number): AnyCanvas {
+/** Canvases made in a color space other than sRGB, by `createCanvas`. */
+const wideCanvases = new WeakMap<AnyCanvas, WorkingColorSpace>();
+
+/**
+ * A canvas of at least 1 × 1 pixels. One in a wide color space gets its context right away, as
+ * a context's color space is fixed when it is first made.
+ */
+export function createCanvas(
+  width: number,
+  height: number,
+  colorSpace: WorkingColorSpace = "srgb",
+): AnyCanvas {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
-  if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  let canvas: AnyCanvas;
+  if (typeof OffscreenCanvas !== "undefined") {
+    canvas = new OffscreenCanvas(w, h);
+  } else {
+    canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+  }
+  if (colorSpace !== "srgb") {
+    context2d(canvas, colorSpace);
+    wideCanvases.set(canvas, colorSpace);
+  }
   return canvas;
+}
+
+/** The color space `createCanvas` made `canvas` in. */
+export function canvasColorSpace(canvas: AnyCanvas): WorkingColorSpace {
+  return wideCanvases.get(canvas) ?? "srgb";
 }
 
 /** True for a page canvas; false for an OffscreenCanvas, including in a worker (no DOM there). */
@@ -85,9 +110,17 @@ function isPageCanvas(canvas: AnyCanvas): canvas is HTMLCanvasElement {
   return typeof HTMLCanvasElement !== "undefined" && canvas instanceof HTMLCanvasElement;
 }
 
-export function context2d(canvas: AnyCanvas): Ctx {
+/**
+ * The canvas's 2D context. `colorSpace` applies only when this call makes the context; a canvas
+ * keeps the color space its first context got.
+ */
+export function context2d(canvas: AnyCanvas, colorSpace: WorkingColorSpace = "srgb"): Ctx {
+  const settings: CanvasRenderingContext2DSettings | undefined =
+    colorSpace === "srgb" ? undefined : { colorSpace };
   // Both canvas types return their own 2D context type for "2d"; narrow by canvas type.
-  const ctx = isPageCanvas(canvas) ? canvas.getContext("2d") : canvas.getContext("2d");
+  const ctx = isPageCanvas(canvas)
+    ? canvas.getContext("2d", settings)
+    : canvas.getContext("2d", settings);
   if (ctx === null) {
     throw new Error("The browser could not allocate a canvas this large.");
   }
@@ -198,9 +231,11 @@ export function renderImageCanvas(args: {
   annotations?: readonly ImageAnnotation[];
   layers?: LayerSources;
   layout: ImageLayout;
+  /** The space the composition is drawn in: the base image's. */
+  colorSpace: WorkingColorSpace;
 }): AnyCanvas {
   const { layout, geometry, sourceSize } = args;
-  const canvas = createCanvas(layout.content.width, layout.content.height);
+  const canvas = createCanvas(layout.content.width, layout.content.height, args.colorSpace);
   const ctx = context2d(canvas);
   const base = baseRectInContent(layout);
   ctx.save();
@@ -289,7 +324,12 @@ export type RedactedCanvasCache = {
    * the last one returned nor the retained one, so the result is a new object whenever its
    * pixels differ from either.
    */
-  readonly render: (args: RedactionPass & { readonly source: CanvasImageSource }) => AnyCanvas;
+  readonly render: (
+    args: RedactionPass & {
+      readonly source: CanvasImageSource;
+      readonly colorSpace: WorkingColorSpace;
+    },
+  ) => AnyCanvas;
   /**
    * Marks the canvas the screen now shows (call it from a layout effect with what the committed
    * render got). Later calls never draw into it, so a render React throws away can't change the
@@ -325,6 +365,7 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
       const { layout, geometry, sourceSize } = args;
       const rect = baseRectInContent(layout);
       const key = JSON.stringify([
+        args.colorSpace,
         sourceSize.width,
         sourceSize.height,
         geometry.crop,
@@ -344,7 +385,10 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
         const fresh = base;
         // Buffers of another size are dropped, not redrawn: one may still be on screen.
         buffers = buffers.filter(
-          (b) => b.canvas.width === fresh.width && b.canvas.height === fresh.height,
+          (b) =>
+            b.canvas.width === fresh.width &&
+            b.canvas.height === fresh.height &&
+            canvasColorSpace(b.canvas) === args.colorSpace,
         );
       }
       const size = { width: base.width, height: base.height };
@@ -372,7 +416,7 @@ export function createRedactedCanvasCache(): RedactedCanvasCache {
 
       let target = buffers.find((b) => b.canvas !== last && b.canvas !== retained);
       if (target === undefined) {
-        target = { canvas: createCanvas(size.width, size.height), holds: null };
+        target = { canvas: createCanvas(size.width, size.height, args.colorSpace), holds: null };
         buffers.push(target);
       }
       const ctx = context2d(target.canvas);
@@ -743,7 +787,7 @@ function applyRedaction(args: {
       // only decides whether the result looks blocky or soft.
       const cols = Math.max(1, Math.ceil(px.width / cell));
       const rows = Math.max(1, Math.ceil(px.height / cell));
-      const small = createCanvas(cols, rows);
+      const small = createCanvas(cols, rows, canvasColorSpace(canvas));
       const sctx = context2d(small);
       sctx.drawImage(canvas, px.x, px.y, px.width, px.height, 0, 0, cols, rows);
       ctx.save();
@@ -771,7 +815,7 @@ function applyRedaction(args: {
         );
         // The soften pass is most of a blur's cost; a draft shows the upscaled cells alone.
         if (!draft && "filter" in ctx) {
-          const soft = createCanvas(px.width, px.height);
+          const soft = createCanvas(px.width, px.height, canvasColorSpace(canvas));
           context2d(soft).drawImage(
             canvas,
             px.x,
@@ -821,6 +865,7 @@ function paintBackground(ctx: Ctx, background: ExportBackground, size: ImageSize
 
 /** Paints background, shadow and the rounded image onto `target` (already sized). */
 export function compositeOutput(args: {
+  /** Made in the composition's color space. */
   target: AnyCanvas;
   image: AnyCanvas;
   layout: ImageLayout;
@@ -872,6 +917,10 @@ async function canvasToBlob(
   type: ImageExportFormat,
   quality: number | undefined,
 ): Promise<Blob> {
+  // An sRGB export goes untagged, which means sRGB. A wide one keeps the profile the browser's
+  // encoder writes for its canvas's color space, and nothing else; the compact PNG encoder
+  // copies that same profile in.
+  const wide = canvasColorSpace(canvas) !== "srgb";
   // The compact encoder runs only in the export worker (no document), where its work can't hold
   // up the page; the page's own export, on whatever canvas, keeps the browser's encoder. A canvas
   // too large for the browser loses its context and reads back as zeroes, so it goes to the
@@ -886,8 +935,9 @@ async function canvasToBlob(
     const ctx = context2d(canvas);
     if (typeof ctx.isContextLost === "function" && !ctx.isContextLost()) {
       const blob = await (async () => {
+        const profile = wide ? await browserPngProfile(canvasColorSpace(canvas)) : null;
         const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        return ctx.isContextLost() ? null : await encodePngCompact(pixels);
+        return ctx.isContextLost() ? null : await encodePngCompact(pixels, profile);
       })().catch(() => null);
       if (blob !== null) return blob;
     }
@@ -895,11 +945,33 @@ async function canvasToBlob(
   if (isPageCanvas(canvas)) {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
     if (blob === null) throw new Error("The browser could not encode the image.");
-    return withoutColorProfile(blob);
+    return wide ? blob : withoutColorProfile(blob);
   }
-  return withoutColorProfile(
-    await canvas.convertToBlob(quality === undefined ? { type } : { type, quality }),
-  );
+  const blob = await canvas.convertToBlob(quality === undefined ? { type } : { type, quality });
+  return wide ? blob : withoutColorProfile(blob);
+}
+
+/** The `iCCP` chunk data the browser's PNG encoder writes for a canvas in each color space. */
+const pngProfiles = new Map<WorkingColorSpace, Promise<Uint8Array<ArrayBuffer> | null>>();
+
+/**
+ * The browser's own profile for `colorSpace`, as the `iCCP` chunk data of a 1 × 1 PNG it
+ * encodes, or null when it writes none (it then can't have drawn in that space either).
+ */
+function browserPngProfile(colorSpace: WorkingColorSpace): Promise<Uint8Array<ArrayBuffer> | null> {
+  let profile = pngProfiles.get(colorSpace);
+  if (profile === undefined) {
+    profile = (async () => {
+      const canvas = createCanvas(1, 1, colorSpace);
+      if (isPageCanvas(canvas)) return null;
+      const png = new Uint8Array(
+        await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer(),
+      );
+      return pngChunkData(png, "iCCP");
+    })().catch(() => null);
+    pngProfiles.set(colorSpace, profile);
+  }
+  return profile;
 }
 
 /** The layout for `state`, with the composition grown to hold its image layers. */
@@ -926,6 +998,8 @@ function renderAtScale(args: {
   layers: LayerSources;
   format: ImageExportFormat;
   scale: number;
+  /** The base image's color space, which the composition and the output are drawn in. */
+  colorSpace: WorkingColorSpace;
 }): AnyCanvas {
   const { state } = args;
   const layout = layoutForState({ sourceSize: args.sourceSize, state, scale: args.scale });
@@ -937,13 +1011,14 @@ function renderAtScale(args: {
     annotations: state.annotations,
     layers: args.layers,
     layout,
+    colorSpace: args.colorSpace,
   });
   const background = resolveExportBackground({
     frame: state.frame,
     transparent: state.transparent,
     format: args.format,
   });
-  const target = createCanvas(layout.output.width, layout.output.height);
+  const target = createCanvas(layout.output.width, layout.output.height, args.colorSpace);
   compositeOutput({ target, image, layout, background });
   return target;
 }
