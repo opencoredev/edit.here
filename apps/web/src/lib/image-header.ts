@@ -60,9 +60,10 @@ function tiffOrientation(bytes: Uint8Array, start: number, end: number): FoundOr
 function parseJpeg(bytes: Uint8Array, complete: boolean): Parsed {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let found: FoundOrientation | null = null;
+  let stored: { readonly width: number; readonly height: number } | null = null;
   let at = 2;
   for (;;) {
-    if (at + 4 > bytes.length) return complete ? null : "more";
+    if (at + 2 > bytes.length) return complete ? null : "more";
     if (bytes[at] !== 0xff) return null;
     const marker = bytes[at + 1]!;
     if (marker === 0xff) {
@@ -73,6 +74,12 @@ function parseJpeg(bytes: Uint8Array, complete: boolean): Parsed {
       at += 2;
       continue;
     }
+    // The scan starts; browsers honor an EXIF block anywhere before it, after the frame too.
+    if (marker === 0xda || marker === 0xd9) {
+      if (stored === null) return null;
+      return { stored, orientation: found?.value ?? 1, orientationField: found?.field ?? null };
+    }
+    if (at + 4 > bytes.length) return complete ? null : "more";
     const length = view.getUint16(at + 2);
     const end = at + 2 + length;
     if (length < 2) return null;
@@ -84,14 +91,8 @@ function parseJpeg(bytes: Uint8Array, complete: boolean): Parsed {
       const height = view.getUint16(body + 1);
       const width = view.getUint16(body + 3);
       if (width === 0 || height === 0) return null;
-      return {
-        stored: { width, height },
-        orientation: found?.value ?? 1,
-        orientationField: found?.field ?? null,
-      };
+      stored = { width, height };
     }
-    // Start of scan before any frame: not a file this reads.
-    if (marker === 0xda || marker === 0xd9) return null;
     const exif =
       marker === 0xe1 &&
       length >= 8 &&

@@ -129,7 +129,14 @@ export async function exportWithSources(
   const opened: OpenedImage[] = [];
   try {
     const layers = new Map<string, ImageBitmap>();
+    // Assets kept only so undo can bring a layer back aren't drawn, so they aren't decoded.
+    const drawn = new Set(
+      args.state.annotations.flatMap((annotation) =>
+        annotation.kind === "image" ? [annotation.assetId] : [],
+      ),
+    );
     for (const [assetId, layer] of args.layers) {
+      if (!drawn.has(assetId)) continue;
       const picture = await openWhole(layer);
       opened.push(picture);
       layers.set(assetId, picture.image);

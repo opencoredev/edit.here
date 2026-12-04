@@ -155,7 +155,18 @@ export async function exportImageStrips(args: {
 
   /** The composition within `span`, with the steps before `upto` drawn. */
   const composition = async (span: Area, upto: number): Promise<AnyCanvas> => {
+    signal?.throwIfAborted();
     const canvas = createCanvas(span.right - span.left, span.bottom - span.top);
+    try {
+      await drawComposition(canvas, span, upto);
+    } catch (cause) {
+      release(canvas);
+      throw cause;
+    }
+    return canvas;
+  };
+
+  async function drawComposition(canvas: AnyCanvas, span: Area, upto: number): Promise<void> {
     const ctx = context2d(canvas);
     ctx.translate(-span.left, -span.top);
     for (const [index, step] of steps.slice(0, upto).entries()) {
@@ -172,9 +183,9 @@ export async function exportImageStrips(args: {
             size: regions.stored,
           });
           if (stored === null) break;
-          signal?.throwIfAborted();
           const piece = await regions.read(stored);
           try {
+            signal?.throwIfAborted();
             ctx.save();
             // The source outside the crop would otherwise show around the base.
             roundedPath(ctx, base, layout.baseRadius);
@@ -239,16 +250,19 @@ export async function exportImageStrips(args: {
                 Math.min(box.right, tile.right + reach) - at.x,
                 Math.min(box.bottom, tile.bottom + reach) - at.y,
               );
-              const softCtx = context2d(soft);
-              softCtx.translate(-at.x, -at.y);
-              drawRedactionCells({ ctx: softCtx, px, style: "blur", cell, cells: boxCells });
-              ctx.save();
-              ctx.beginPath();
-              ctx.rect(tile.left, tile.top, tile.right - tile.left, tile.bottom - tile.top);
-              ctx.clip();
-              softenRedaction({ ctx, px, cell, soft, softAt: at });
-              ctx.restore();
-              release(soft);
+              try {
+                const softCtx = context2d(soft);
+                softCtx.translate(-at.x, -at.y);
+                drawRedactionCells({ ctx: softCtx, px, style: "blur", cell, cells: boxCells });
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(tile.left, tile.top, tile.right - tile.left, tile.bottom - tile.top);
+                ctx.clip();
+                softenRedaction({ ctx, px, cell, soft, softAt: at });
+                ctx.restore();
+              } finally {
+                release(soft);
+              }
             }
           }
           break;
@@ -274,18 +288,18 @@ export async function exportImageStrips(args: {
         }
       }
     }
-    return canvas;
-  };
+  }
 
   /**
    * A box's cells: the composition under it, before it, downsampled to one sample per cell. It is
    * drawn a block of cells at a time, with what filtering reads around them: whole rows of cells
    * while they fit, columns of a row otherwise.
    */
-  const takeCells = async (index: number, placed: PlacedRedaction): Promise<AnyCanvas> => {
+  const takeCells = async (index: number, placed: PlacedRedaction): Promise<void> => {
     const { px, cell } = placed;
     const { cols, rows } = redactionCellCount(px, cell);
     const small = createCanvas(cols, rows);
+    cells.set(index, small);
     const smallCtx = context2d(small);
     const colsPerCell = px.width / cols;
     const rowsPerCell = px.height / rows;
@@ -328,21 +342,23 @@ export async function exportImageStrips(args: {
         const down = extent(px.y, rowsPerCell, first, last, content.height);
         const span = { left: across.low, right: across.high, top: down.low, bottom: down.high };
         const under = await composition(span, index);
-        smallCtx.drawImage(
-          under,
-          across.from - span.left,
-          down.from - span.top,
-          across.to - across.from,
-          down.to - down.from,
-          firstCol,
-          first,
-          lastCol - firstCol,
-          last - first,
-        );
-        release(under);
+        try {
+          smallCtx.drawImage(
+            under,
+            across.from - span.left,
+            down.from - span.top,
+            across.to - across.from,
+            down.to - down.from,
+            firstCol,
+            first,
+            lastCol - firstCol,
+            last - first,
+          );
+        } finally {
+          release(under);
+        }
       }
     }
-    return small;
   };
   const background = resolveExportBackground({
     frame: state.frame,
@@ -357,7 +373,7 @@ export async function exportImageStrips(args: {
   try {
     for (const [index, step] of steps.entries()) {
       if (step.kind === "redact" && step.placed.redaction.style !== "blackout") {
-        cells.set(index, await takeCells(index, step.placed));
+        await takeCells(index, step.placed);
       }
     }
     for (const strip of planStrips({
@@ -382,8 +398,12 @@ export async function exportImageStrips(args: {
                 top,
               }
             : null;
-        paintOutput({ ctx, image, layout, background });
-        if (image !== null) release(image.canvas);
+        try {
+          paintOutput({ ctx, image, layout, background });
+        } finally {
+          if (image !== null) release(image.canvas);
+        }
+        signal?.throwIfAborted();
         encoder.push(ctx.getImageData(0, 0, output.width, strip.bottom - strip.top));
       } finally {
         release(canvas);

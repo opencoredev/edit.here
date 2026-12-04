@@ -72,7 +72,9 @@ async function scaleFrame(
   height: number,
   pixels: { buffer: Uint8ClampedArray<ArrayBuffer> | null },
 ): Promise<ImageBitmap | null> {
-  if (frame.format === "BGRA" || frame.format === "BGRX") return null;
+  // A packed RGBX frame copies with the same layout whether or not the format was honored, and
+  // its padding bytes would read as transparent alpha.
+  if (frame.format === "RGBX" || frame.format === "BGRA" || frame.format === "BGRX") return null;
   const rect = coverRect(frame, width, height);
   const size = rect.width * rect.height * 4;
   if (pixels.buffer === null || pixels.buffer.length !== size) {

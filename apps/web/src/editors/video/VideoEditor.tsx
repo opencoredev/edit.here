@@ -853,6 +853,8 @@ function VideoWorkspace({
         const unlock = () => {
           if (restored) return;
           restored = true;
+          preview.removeEventListener("loadedmetadata", unlock);
+          preview.removeEventListener("error", unlock);
           if (preview.error === null) seekExact(playhead.get());
           setExportProgress(null);
         };

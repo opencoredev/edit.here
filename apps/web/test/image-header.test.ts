@@ -121,6 +121,17 @@ describe("parseImageHeader", () => {
     });
   });
 
+  it("reads an EXIF block that comes after the frame, as browsers do", () => {
+    const exif = segment(0xe1, [...Array.from("Exif\0\0", (c) => c.charCodeAt(0)), ...tiff(6)]);
+    const bytes = jpeg(24, 16, null);
+    const turned = new Uint8Array([...bytes.subarray(0, -2), ...exif, 0xff, 0xda]);
+    expect(parseImageHeader(turned, true)).toMatchObject({
+      stored: { width: 24, height: 16 },
+      orientation: 6,
+    });
+    expect(parseImageHeader(turned.subarray(0, -2), false)).toBe("more");
+  });
+
   it("asks for more bytes when the frame is past the end, and gives up on a whole file", () => {
     const bytes = jpeg(10, 20, 6).subarray(0, 30);
     expect(parseImageHeader(bytes, false)).toBe("more");
