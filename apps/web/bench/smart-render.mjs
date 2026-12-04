@@ -28,12 +28,15 @@
  *     re-encodes everything fails; with the holdout, every case copies exactly the packets its
  *     GOPs allow. Files given with --fixtures may copy nothing (some are meant to fall back);
  *   - a source whose packets share a timestamp is never spliced: a time can't name one of its
- *     packets, so smart render must decline it (the whole-packet trim copy, as on main, may still
- *     copy every packet). Such a source is checked against its packets in file order, its tied
- *     frames must still show their own pictures, and FFmpeg's complaint that the tied times aren't
- *     increasing is not counted as a decode error.
+ *     packets, so smart render must decline it. Only a trim (one clip at speed 1) may copy from
+ *     it, and only every packet (the whole-packet trim copy, as on main). Such a source is checked
+ *     against its packets in file order, its tied frames must still show their own pictures, and
+ *     FFmpeg's complaint that a dts doesn't increase is not counted as a decode error only when it
+ *     names a time two of the output's own packets share.
  *
- * A packet time or the last packet's duration that ffprobe can't read (N/A) fails the case.
+ * A packet time or the last packet's duration that ffprobe can't read (N/A) fails the case. A
+ * WebM output whose last frame lasts under 1 ms is measured by its container's Duration: WebM
+ * writes that frame as 0 ms, which FFmpeg reads as the track's default frame duration.
  *
  * Output: "SMART_E2E copied <c>/<n> frames, failing <f>" on stdout, then "SCORE <f>" (failing
  * cases). Exit 0 when every case passes, 2 otherwise. SMART_KEEP=<dir> keeps the exported files.
@@ -77,13 +80,16 @@ const EDITS = {
 
 /**
  * `copies`: "some" needs every case to copy a packet; "floor" exactly the packets the GOPs allow
- * (copyFloor); "none" no splice (a whole-packet trim copy may still copy every packet); null any.
+ * (copyFloor); "none" no splice (a trim may still copy every packet); null any.
+ * smart/vp9-short-last.mp4 (VP9 in MP4) has a last frame of 0.4 ms, so a cut at its start and the
+ * end of the track are under the export's half-millisecond tolerance apart; it exports to WebM.
  */
 const FIXTURES = [
   { name: "frames/vp9-25.webm", format: "webm", copies: "some" },
   { name: "canary.webm", format: "webm", copies: "some" },
   { name: "canary-vorbis.webm", format: "webm", copies: "some" },
   { name: "smart/vp9-shared-key-time.webm", format: "webm", copies: "none" },
+  { name: "smart/vp9-short-last.mp4", format: "webm", copies: "some" },
 ];
 
 const HOLDOUT_DIR = "smart-holdout";
@@ -221,7 +227,7 @@ function frameHashes(file) {
  * Errors ffmpeg reports decoding every video packet of the file. Probing still reads a few audio
  * packets, and lines from the audio decoders are left out: this bench checks the picture.
  */
-function decodeErrors(file, { tiedSource }) {
+function decodeErrors(file, { tiedTimes }) {
   const result = spawnSync(
     "ffmpeg",
     [
@@ -233,8 +239,25 @@ function decodeErrors(file, { tiedSource }) {
   return (result.stderr ?? "")
     .split("\n")
     .filter((line) => line !== "" && !/^\[(opus|vorbis|aac) @/.test(line))
-    .filter((line) => !tiedSource || !/non monotonically increasing dts to muxer/.test(line))
+    .filter((line) => !isTieComplaint(line, tiedTimes))
     .join("\n");
+}
+
+/**
+ * Whether a line is FFmpeg's complaint that a dts doesn't increase ("... dts to muxer in stream 0:
+ * 760 >= 760", in the 1 ms time base decodeErrors encodes in) for a time that two of the output's
+ * own packets share. A whole-packet copy of a source with tied times keeps the tie, and only that
+ * complaint is expected from it.
+ */
+function isTieComplaint(line, tiedTimes) {
+  const match = /non monotonically increasing dts to muxer in stream 0: (\d+) >= (\d+)$/.exec(line);
+  return match !== null && match[1] === match[2] && tiedTimes.has(Number(match[1]));
+}
+
+/** The length the container records (WebM's segment Duration), in seconds. */
+function containerDuration(file) {
+  const args = ["-v", "error", "-show_entries", "format=duration", "-of", "json", file];
+  return Number(JSON.parse(execFileSync("ffprobe", args, { encoding: "utf8" })).format.duration);
 }
 
 const THUMB_SIDE = 48;
@@ -327,9 +350,18 @@ function copyFloor(sourcePackets, clips) {
 }
 
 /** Checks one export against its clips; returns the problems found. */
-function check({ source, out, clips, ranges, copied, packets, copies }) {
+function check({ source, out, format, clips, ranges, copied, packets, copies }) {
   const problems = [];
-  const errors = decodeErrors(out, { tiedSource: copies === "none" });
+  const times = packetTimes(out);
+  // Only a source with tied times (copies "none") may keep them, and only where the output does.
+  const tiedTimes = new Set(
+    copies === "none"
+      ? times
+          .filter((packet, index) => index > 0 && packet.time === times[index - 1].time)
+          .map((packet) => Math.round(packet.time * 1000))
+      : [],
+  );
+  const errors = decodeErrors(out, { tiedTimes });
   if (errors !== "") problems.push("decode: " + errors.split("\n")[0]);
   const sourceFrames = frameHashes(source);
   const sourcePackets = packetTimes(source);
@@ -344,7 +376,6 @@ function check({ source, out, clips, ranges, copied, packets, copies }) {
     offset += (end - start) / speed;
   }
   const frames = frameHashes(out);
-  const times = packetTimes(out);
   if (frames.length !== expected.length || times.length !== expected.length)
     problems.push(
       "frames: " + frames.length + " decoded, " + times.length + " packets, expected " + expected.length,
@@ -374,11 +405,26 @@ function check({ source, out, clips, ranges, copied, packets, copies }) {
     const floor = copyFloor(sourcePackets, clips);
     if (copied !== floor) problems.push("copied " + copied + " packets, the GOPs allow " + floor);
   }
-  // A whole-packet trim copy keeps the source's ties as they are; a splice must not happen.
-  if (copies === "none" && copied > 0 && copied < packets)
-    problems.push("spliced " + copied + " copied packets into a source smart render must decline");
+  // Only a trim (one clip at speed 1) may copy, and only every packet: the whole-packet trim copy
+  // keeps the source's ties as they are. Anything else is a splice smart render must decline.
+  const trim = clips.length === 1 && clips[0][2] === 1;
+  if (copies === "none" && copied > 0 && !(trim && copied === packets))
+    problems.push(
+      "copied " + copied + "/" + packets + " packets from a source smart render must decline",
+    );
   const last = times.at(-1);
-  const duration = last === undefined ? 0 : last.time - times[0].time + last.duration;
+  // WebM stores whole milliseconds, so a last frame shorter than 1 ms is written as 0 ms, and
+  // FFmpeg reads a 0 ms block as the track's default duration. Such an output is measured by the
+  // length its container records instead.
+  const [lastFirst, lastEnd, lastSpeed] = clips.at(-1);
+  const lastFrameLength =
+    lastEnd > lastFirst ? (ranges.at(-1).end - sourceTimes[lastEnd - 1]) / lastSpeed : Infinity;
+  const duration =
+    last === undefined
+      ? 0
+      : format === "webm" && lastFrameLength < 0.001
+        ? containerDuration(out) - times[0].time
+        : last.time - times[0].time + last.duration;
   if (!(Math.abs(duration - offset) <= 0.0015))
     problems.push(
       "lasts " +
@@ -533,6 +579,7 @@ async function main() {
         copied: result.copied,
         packets: result.packets,
         copies: c.fixture.copies,
+        format: c.fixture.format,
       });
       row.frames = verdict.frames;
       row.copied = result.copied;

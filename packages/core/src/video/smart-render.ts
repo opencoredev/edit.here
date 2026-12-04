@@ -5,6 +5,8 @@
  * order.
  */
 
+import type { FrameTimes } from "./frames";
+
 /** A video track's packets: the frames that are keyframes, and each packet's frame in decode order. */
 export type GopMap = {
   readonly keyframes: readonly number[];
@@ -50,6 +52,28 @@ function copyEnd(args: {
     if (last - key + 1 === count) best = last + 1;
   }
   return best;
+}
+
+/**
+ * The frame that starts at `time` (the frame count for the end of the track). A boundary equal to
+ * `time` wins; otherwise the one boundary within `tolerance`. Null when none is that close, or
+ * when two are and neither is exact: a tolerance must not pick between them, or a cut could keep
+ * a frame it removed.
+ */
+export function frameStartingAt(
+  frames: FrameTimes,
+  time: number,
+  tolerance: number,
+): number | null {
+  const boundaries = [...frames.starts, frames.end];
+  const exact = boundaries.flatMap((boundary, index) => (boundary === time ? [index] : []));
+  const near =
+    exact.length > 0
+      ? exact
+      : boundaries.flatMap((boundary, index) =>
+          Math.abs(boundary - time) <= tolerance ? [index] : [],
+        );
+  return near.length === 1 ? (near[0] ?? null) : null;
 }
 
 export function planSmartRender(args: {

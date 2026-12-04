@@ -10,6 +10,8 @@ import {
   audioNeedsProcessing,
   canCopyVideoCodec,
   planSmartRender,
+  frameStartingAt,
+  stagedProgress,
   chooseAudioExport,
   chooseVideoEncoder,
   computeAudioGainAt,
@@ -539,13 +541,6 @@ async function readGop(
   return { map: { keyframes, decode }, packets };
 }
 
-/** The frame that starts at `time` (the frame count at the end), or null between frame starts. */
-function frameStartingAt(frames: FrameTimes, time: number): number | null {
-  if (Math.abs(time - frames.end) <= SAME_TIME) return frames.starts.length;
-  const index = frames.starts.findIndex((start) => Math.abs(start - time) <= SAME_TIME);
-  return index < 0 ? null : index;
-}
-
 /**
  * Whether packets the browser encoded can follow the source's in one track: a decoder can't switch
  * VP9 profile or bit depth mid-track.
@@ -706,8 +701,8 @@ async function trySmartRender(args: {
   const bounds: FrameRange[] = [];
   let outputTime = 0;
   for (const range of args.ranges) {
-    const first = frameStartingAt(frames, range.start);
-    const end = frameStartingAt(frames, range.end);
+    const first = frameStartingAt(frames, range.start, SAME_TIME);
+    const end = frameStartingAt(frames, range.end, SAME_TIME);
     if (first === null || end === null) return null;
     bounds.push({ range, first, end, outputStart: outputTime });
     outputTime += (range.end - range.start) / range.speed;
@@ -803,7 +798,7 @@ async function trySmartRender(args: {
             return null;
           await addVideo(
             packet.clone({
-              timestamp: packet.timestamp - start + shift,
+              timestamp: timeOf(frame) - start + shift,
               duration: timeOf(frame + 1) - timeOf(frame),
             }),
           );
@@ -845,7 +840,8 @@ async function trySmartRender(args: {
       }
       exportArgs.onProgress((done + 1) / segments.length);
     }
-    if (Math.abs(videoEnd - outputTime) > SAME_TIME) return null;
+    const kept = bounds.reduce((sum, bound) => sum + bound.end - bound.first, 0);
+    if (added !== kept || Math.abs(videoEnd - outputTime) > SAME_TIME) return null;
     await addAudioUntil(Infinity);
     signal.throwIfAborted();
     await output.finalize();
@@ -869,8 +865,10 @@ async function trySmartRender(args: {
  */
 export async function exportVideo(selected: ExportArgs): Promise<ExportResult> {
   selected.signal.throwIfAborted();
+  const progress = stagedProgress(selected.onProgress);
+  const staged = { ...selected, onProgress: progress.report };
   try {
-    return await exportWith(selected);
+    return await exportWith(staged, progress.restart);
   } catch (cause) {
     if (
       !(cause instanceof AudioNotCopyable) ||
@@ -878,14 +876,19 @@ export async function exportVideo(selected: ExportArgs): Promise<ExportResult> {
       selected.signal.aborted
     )
       throw cause;
-    return exportWith({
-      ...selected,
-      sourceAudio: { codec: null, decodable: selected.sourceAudio.decodable },
-    });
+    progress.restart();
+    return exportWith(
+      { ...staged, sourceAudio: { codec: null, decodable: selected.sourceAudio.decodable } },
+      progress.restart,
+    );
   }
 }
 
-async function exportWith(selected: ExportArgs): Promise<ExportResult> {
+/** `restartProgress` runs when an attempt gives up and a slower one starts. */
+async function exportWith(
+  selected: ExportArgs,
+  restartProgress: () => void,
+): Promise<ExportResult> {
   const ranges: readonly ExportRange[] =
     selected.plan.kind === "trim" ? [selected.plan.range] : selected.plan.ranges;
   const first = ranges[0];
@@ -946,36 +949,31 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
   // Stops reading the source the moment the export is cancelled, wherever it is.
   const dispose = () => input.dispose();
   signal.addEventListener("abort", dispose, { once: true });
+  const finish = (result: Converted): ExportResult => ({
+    blob: new Blob([result.buffer], { type: result.mimeType }),
+    format: plan.format,
+    notice: target.kind === "fallback" ? target.notice : null,
+    warnings: [...audioWarnings, ...result.warnings],
+  });
   try {
-    const copied =
-      plan.kind === "trim" && !cutsShared
-        ? await tryCopyTrim({ input, exportArgs: args, range: plan.range, audio })
-        : null;
-    const smart =
-      copied === null && !cutsShared
-        ? await trySmartRender({ input, exportArgs: args, ranges, trim, audio }).catch(
-            (cause: unknown) => {
-              if (signal.aborted) throw cause;
-              return null;
-            },
-          )
-        : null;
-    const result =
-      copied ??
-      smart ??
-      (await reencode({
-        input,
-        exportArgs: args,
-        trim,
-        retime: framesMove ? retime : null,
-        audio,
-      }));
-    return {
-      blob: new Blob([result.buffer], { type: result.mimeType }),
-      format: plan.format,
-      notice: target.kind === "fallback" ? target.notice : null,
-      warnings: [...audioWarnings, ...result.warnings],
-    };
+    if (plan.kind === "trim" && !cutsShared) {
+      const copied = await tryCopyTrim({ input, exportArgs: args, range: plan.range, audio });
+      if (copied !== null) return finish(copied);
+      restartProgress();
+    }
+    if (!cutsShared) {
+      const smart = await trySmartRender({ input, exportArgs: args, ranges, trim, audio }).catch(
+        (cause: unknown) => {
+          if (signal.aborted) throw cause;
+          return null;
+        },
+      );
+      if (smart !== null) return finish(smart);
+      restartProgress();
+    }
+    return finish(
+      await reencode({ input, exportArgs: args, trim, retime: framesMove ? retime : null, audio }),
+    );
   } finally {
     signal.removeEventListener("abort", dispose);
     input.dispose();

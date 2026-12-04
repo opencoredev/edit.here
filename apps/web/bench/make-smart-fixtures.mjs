@@ -7,6 +7,9 @@
  *   fixtures/smart/vp9-shared-key-time.webm  25 fps VP9 whose keyframes 19 and 20 share the
  *       timestamp 0.760 s and whose frame 21 follows at 0.761 s, so the editor spreads the tied
  *       frames 0.5 ms apart. Smart render must decline it: a time can't name one of the two packets.
+ *   fixtures/smart/vp9-short-last.mp4        25 fps VP9 in MP4 (timescale 25000) whose last frame lasts
+ *       10/25000 s (0.4 ms), less than the half millisecond the export treats as one time, so a
+ *       cut at that frame's start and the end of the track are two boundaries 0.4 ms apart.
  *   fixtures/smart-holdout/*.webm            VP9 sources the smart path was never tuned on, for the
  *       planner holdout (SMART_SET=holdout) and the end-to-end holdout (bench:smart --set holdout).
  *
@@ -87,6 +90,50 @@ write("smart/vp9-shared-key-time.webm", (out) => {
     "copy",
     "-bsf:v",
     "setts=ts=if(eq(N\\,20)\\,760\\,if(eq(N\\,21)\\,761\\,TS))",
+    ...BITEXACT,
+    out,
+  ]);
+});
+
+write("smart/vp9-short-last.mp4", (out) => {
+  const encoded = path.join(scratch, "short-last.mp4");
+  ffmpeg([
+    "-i",
+    path.join(fixtures, "frames", "vp9-25.webm"),
+    "-map",
+    "0:v",
+    "-frames:v",
+    "75",
+    "-vf",
+    "scale=320:180",
+    ...VP9,
+    "-crf",
+    "40",
+    "-g",
+    "25",
+    "-keyint_min",
+    "25",
+    "-auto-alt-ref",
+    "0",
+    "-lag-in-frames",
+    "0",
+    "-video_track_timescale",
+    "25000",
+    ...BITEXACT,
+    encoded,
+  ]);
+  // Frame 74 (2.960 s) lasts 10 ticks of 1/25000 s instead of 1000.
+  ffmpeg([
+    "-i",
+    encoded,
+    "-map",
+    "0:v",
+    "-c",
+    "copy",
+    "-bsf:v",
+    "setts=duration=if(eq(N\\,74)\\,10\\,DURATION)",
+    "-video_track_timescale",
+    "25000",
     ...BITEXACT,
     out,
   ]);
