@@ -1,10 +1,10 @@
 /**
  * Decodes files in a worker (`decode-worker.ts`) for an export drawn on the page. The browser
  * can't stop a `createImageBitmap` it has started, but it can stop a worker: cancelling the
- * export stops the worker, and with it the decode. Once the worker has started, nothing is decoded
- * on the page, where cancelling could not stop it.
+ * export stops the worker, and with it the decode. Nothing is ever decoded on the page, where
+ * cancelling could not stop it: where no worker can run, the export fails instead.
  */
-import { decodeHere, type Decode, type DecodeRequest, type DecodeResponse } from "./decode";
+import type { Decode, DecodeRequest, DecodeResponse } from "./decode";
 
 export type FileDecoder = {
   readonly decode: Decode;
@@ -15,6 +15,12 @@ export type FileDecoder = {
 /** The decode worker failed (its script did not load, or it crashed). */
 export const DECODER_FAILED_MESSAGE =
   "The image decoder couldn't run. Reload edit.here and export again.";
+/**
+ * Decoding when no decode worker can run (none in this browser, or the browser refused one, as a
+ * Content Security Policy does): the export fails with the decoder error instead.
+ */
+export const refuseDecode: Decode = () => Promise.reject(new Error(DECODER_FAILED_MESSAGE));
+
 /** The worker could not decode a file. */
 const DECODE_FAILED_MESSAGE = "The browser could not decode an image in this export.";
 
@@ -30,20 +36,20 @@ type DecoderState =
   | { readonly kind: "stopped" };
 
 /**
- * A worker that decodes for one export. Where no worker can start, files are decoded on the page
- * as before. Once it has started, a worker that fails, or can't decode a file, fails the export
- * instead.
+ * A worker that decodes for one export. A worker that can't start, fails, or can't decode a file
+ * fails the export's decodes instead of decoding on the page; an export that decodes nothing
+ * still finishes.
  */
 export function startDecodeWorker(): FileDecoder {
   let worker: Worker;
   try {
-    if (typeof Worker === "undefined") return { decode: decodeHere, stop: () => undefined };
+    if (typeof Worker === "undefined") return { decode: refuseDecode, stop: () => undefined };
     worker = new Worker(new URL("./decode-worker.ts", import.meta.url), {
       type: "module",
       name: "image-decode",
     });
   } catch {
-    return { decode: decodeHere, stop: () => undefined };
+    return { decode: refuseDecode, stop: () => undefined };
   }
   const waiting = new Map<number, Waiting>();
   let nextId = 1;

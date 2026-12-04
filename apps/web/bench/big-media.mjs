@@ -207,11 +207,17 @@ const LAYER_EDITS = {
  * most 12 MP is encoded as main encodes it and differs only in reading layers at about the size
  * they are drawn, so it is held to 40 dB over every pixel.
  * strips: the rows per output strip of such a result (strip-export's STRIP_PIXELS / 4 / width
- * with layers). A seam is a step between two rows that main's output lacks: at each strip edge, in
- * every SEAM_WINDOW-wide stretch of columns, the row-to-row step may differ from main's by at most
- * SEAM_STEP levels more than the rows around the edge do, so one row painted twice, left out or
- * tinted there, across the whole width or only part of it, fails though it barely moves the
- * whole-image PSNR. Each such case also plants a 500 px line on its own output, which must fail.
+ * with layers). A seam is a line or band along a strip edge that main's output lacks. Around each
+ * strip edge, for every row within SEAM_REACH (16) rows of it and in every SEAM_WINDOW
+ * (64) px wide stretch of columns, neither the step nor the mean level may differ from main's by
+ * more than SEAM_LIMIT levels beyond what any stretch as busy (main's own steps there) at least
+ * SEAM_FAR (40) rows from every edge differs. Reading layers at about the size they are drawn
+ * softens sharp edges in a layer a little wherever they lie, which this allows. So a row painted twice, left out or tinted there,
+ * or a band up to 16 rows tall, across the whole width or only 64 px of it, on the edge or off it,
+ * fails though it barely moves the whole-image PSNR. Each such case also plants six 500 px wide
+ * controls on its own output (a 1 px line, a 4 px band and a 16 px band, on an edge and offset
+ * from one), each in turn at every 500 columns across the width and at the busiest stretch,
+ * and each must fail wherever it is drawn.
  */
 const CASES = [];
 for (const name of ["p12", "p24", "p48", "p100"]) {
@@ -950,61 +956,156 @@ async function samples(file, info) {
 }
 
 /**
- * Step difference (0-255) a seam may add at a strip edge in any SEAM_WINDOW-wide stretch, beyond
- * what the rows around the edge differ from main's there. Measured: 2.8 at most on the layer
- * cases, 3.7 for a one-strip render (no edges at all); a 1 px line at 15% white, 64 or 500 px
- * wide, scores 9 to 26.
+ * How far (0-255) a stretch near a strip edge may differ from main's beyond the most that
+ * stretches as busy far from every strip edge differ, in either measure: the row-to-row step, or
+ * the mean level of the row. A tinted band shows in the level even where JPEG spreads its edges
+ * over a few rows, and a row painted twice or left out shows in the step.
  */
-const SEAM_STEP = 5;
+const SEAM_LIMIT = 4;
 /** Columns a seam is measured over: narrow, so a seam across part of the width still shows. */
 const SEAM_WINDOW = 64;
-/** Rows around an edge, on each side, whose steps set the level a seam is measured above. */
-const SEAM_NEAR = [3, 4, 5, 6];
-/** The planted control: a 1 px line, 500 px wide, at 15% white, on the first strip edge. */
+/**
+ * The defects the gate must catch: any band 1 to SEAM_REACH rows tall and SEAM_WINDOW or more
+ * columns wide that touches the rows within SEAM_REACH of a strip edge. Every such band has a row,
+ * and its top or its bottom, within SEAM_REACH rows of the edge, so every row from edge -
+ * SEAM_REACH to edge + SEAM_REACH is measured.
+ */
+const SEAM_REACH = 16;
+/** Rows from every strip edge beyond which stretches set the level a seam is measured above. */
+const SEAM_FAR = 40;
+/**
+ * How busy main's picture is at a stretch: its largest mean row-to-row step over the rows within
+ * SEAM_BUSY of it. Reading layers at about the size they are drawn softens a sharp edge in a
+ * layer a little wherever it lies, so a stretch is held to stretches as busy as it.
+ */
+const SEAM_BUSY = 2;
+/** Width, in step levels, of the busyness classes stretches are compared within. */
+const SEAM_CLASS = 2;
+/**
+ * The planted controls, each SEAM_CONTROL_WIDTH px wide at 15% white: a 1 px line, a 4 px band
+ * and a 16 px band, centred on the first strip edge, and the same starting SEAM_CONTROL_OFFSET
+ * rows past the second (so that only its top is near the edge).
+ */
 const SEAM_CONTROL_WIDTH = 500;
+const SEAM_CONTROL_OFFSET = 9;
+const SEAM_CONTROLS = [1, 4, 16].flatMap((height) => [
+  { name: height + " px at the edge", height, edge: 1, top: -Math.floor(height / 2) },
+  { name: height + " px offset", height, edge: 2, top: SEAM_CONTROL_OFFSET },
+]);
 
 /**
- * Per column, the absolute difference between the output's step from row y - 1 to row y and
- * main's, summed over the channels, as running sums (sums[x] covers columns before x).
+ * Row y of an rgb24 output against main's, per column as running sums over the channels (sums[x]
+ * covers columns before x): `step`, the absolute difference between the output's step from row
+ * y - 1 to row y and main's; `level`, the output's value less main's; `busy`, main's own step.
  */
-function stepSums(out, ref, width, y) {
+function rowSums(out, ref, width, y) {
   const line = width * 3;
-  const sums = new Float64Array(width + 1);
+  const step = new Float64Array(width + 1);
+  const level = new Float64Array(width + 1);
+  const busy = new Float64Array(width + 1);
   for (let x = 0, i = y * line; x < width; x++) {
-    let d = 0;
-    for (let c = 0; c < 3; c++, i++)
-      d += Math.abs(out[i] - out[i - line] - (ref[i] - ref[i - line]));
-    sums[x + 1] = sums[x] + d;
+    let s = 0;
+    let l = 0;
+    let b = 0;
+    for (let c = 0; c < 3; c++, i++) {
+      s += Math.abs(out[i] - out[i - line] - (ref[i] - ref[i - line]));
+      l += out[i] - ref[i];
+      b += Math.abs(ref[i] - ref[i - line]);
+    }
+    step[x + 1] = step[x] + s;
+    level[x + 1] = level[x] + l;
+    busy[x + 1] = busy[x] + b;
   }
-  return sums;
+  return { step, level, busy };
 }
 
-const windowStep = (sums, x) => (sums[x + SEAM_WINDOW] - sums[x]) / (SEAM_WINDOW * 3);
+const windowMean = (sums, x) => (sums[x + SEAM_WINDOW] - sums[x]) / (SEAM_WINDOW * 3);
+
+/** The strip edges of a result `height` rows tall drawn `rows` at a time. */
+function stripEdges(height, rows) {
+  const edges = [];
+  for (let edge = rows; edge < height; edge += rows) edges.push(edge);
+  return edges;
+}
 
 /**
- * The worst strip edge of an rgb24 output against main's. At each multiple of rows, for the steps
- * into the edge row, the row before and the row after, and for every SEAM_WINDOW-wide stretch of
- * columns: the mean step difference to main's, less the median of the same measure on the rows
- * SEAM_NEAR away on either side (where the layers' resampling alone makes the output differ).
- * `near` is that median, and x the stretch's first column.
+ * Rows from..to of an output against main's: each row's sums (rowSums), and main's busyness
+ * (SEAM_BUSY) at a row and column.
  */
-function worstSeam(out, ref, width, height, rows) {
+function readRows(out, ref, width, height, from, to) {
+  const first = Math.max(1, from - SEAM_BUSY);
+  const last = Math.min(height - 1, to + SEAM_BUSY);
+  const sums = [];
+  for (let y = first; y <= last; y++) sums.push(rowSums(out, ref, width, y));
+  return {
+    at: (y) => sums[y - first],
+    busy: (y, x) => {
+      let most = 0;
+      for (let k = Math.max(first, y - SEAM_BUSY); k <= Math.min(last, y + SEAM_BUSY); k++)
+        most = Math.max(most, windowMean(sums[k - first].busy, x));
+      return most;
+    },
+  };
+}
+
+const busyClass = (levels, busy) => Math.min(levels.length - 1, Math.floor(busy / SEAM_CLASS));
+
+/** A stretch's two measures: its mean step difference and its absolute mean level difference. */
+const measures = (row, x) => ({
+  step: windowMean(row.step, x),
+  level: Math.abs(windowMean(row.level, x)),
+});
+
+/**
+ * For each busyness class and measure, the most any SEAM_WINDOW-wide stretch (every 8th column)
+ * of a row at least SEAM_FAR rows from every strip edge, with main's picture at most that busy
+ * there, differs from main's: what drawing in strips does away from strip edges. It is read from
+ * the output under test and holds for its controls too, which change only rows near an edge.
+ */
+function seamLevels(out, ref, width, height, rows) {
+  const classes = Math.ceil(256 / SEAM_CLASS) + 1;
+  const levels = { step: new Float64Array(classes), level: new Float64Array(classes) };
+  const edges = stripEdges(height, rows);
+  for (let y = 1; y < height; y++) {
+    if (edges.some((edge) => Math.abs(y - edge) < SEAM_FAR)) continue;
+    const read = readRows(out, ref, width, height, y, y);
+    for (let x = 0; x + SEAM_WINDOW <= width; x += 8) {
+      const c = busyClass(levels.step, read.busy(y, x));
+      const m = measures(read.at(y), x);
+      levels.step[c] = Math.max(levels.step[c], m.step);
+      levels.level[c] = Math.max(levels.level[c], m.level);
+    }
+  }
+  for (const each of [levels.step, levels.level])
+    for (let c = 1; c < classes; c++) each[c] = Math.max(each[c], each[c - 1]);
+  return levels;
+}
+
+/**
+ * The worst strip edge of an rgb24 output against main's. Around each multiple of rows, for every
+ * row from edge - SEAM_REACH to edge + SEAM_REACH and every SEAM_WINDOW-wide stretch of columns:
+ * how much more the stretch differs from main's than `levels` allow for as busy a stretch
+ * (seamLevels), in the worse of the two measures. `near` is that allowance, `measure` which
+ * measure, and x the stretch's first column.
+ */
+function worstSeam(out, ref, width, height, rows, levels) {
   if (out.length !== ref.length || out.length !== width * height * 3 || width < SEAM_WINDOW)
-    return { y: -1, x: -1, step: 999, near: 0 };
-  let worst = { y: -1, x: -1, step: 0, near: 0 };
-  for (let edge = rows; edge < height; edge += rows) {
-    const around = SEAM_NEAR.flatMap((d) => [edge - d, edge + d])
-      .filter((y) => y >= 1 && y < height)
-      .map((y) => stepSums(out, ref, width, y));
-    if (around.length === 0) continue;
-    for (let y = Math.max(1, edge - 1); y <= Math.min(height - 1, edge + 1); y++) {
-      const sums = stepSums(out, ref, width, y);
+    return { y: -1, x: -1, step: 999, near: 0, measure: "size" };
+  let worst = { y: -1, x: -1, step: -Infinity, near: 0, measure: "step" };
+  for (const edge of stripEdges(height, rows)) {
+    const from = Math.max(1, edge - SEAM_REACH);
+    const to = Math.min(height - 1, edge + SEAM_REACH);
+    const read = readRows(out, ref, width, height, from, to);
+    for (let y = from; y <= to; y++) {
+      const row = read.at(y);
       for (let x = 0; x + SEAM_WINDOW <= width; x++) {
-        const levels = around.map((s) => windowStep(s, x)).toSorted((a, b) => a - b);
-        const mid = levels.length >> 1;
-        const near = levels.length % 2 === 1 ? levels[mid] : (levels[mid - 1] + levels[mid]) / 2;
-        const step = windowStep(sums, x) - near;
-        if (step > worst.step) worst = { y, x, step, near };
+        const c = busyClass(levels.step, read.busy(y, x));
+        const m = measures(row, x);
+        for (const measure of ["step", "level"]) {
+          const near = levels[measure][c];
+          const step = m[measure] - near;
+          if (step > worst.step) worst = { y, x, step, near, measure };
+        }
       }
     }
   }
@@ -1012,26 +1113,32 @@ function worstSeam(out, ref, width, height, rows) {
 }
 
 /**
- * The output with the planted control drawn on it: a SEAM_CONTROL_WIDTH-wide 1 px line at 15%
- * white on the first strip edge, centred on the stretch where the rows around it differ most
- * from main's, the hardest place to see it.
+ * The least that worstSeam scores one planted control: a SEAM_CONTROL_WIDTH-wide band of
+ * control.height rows at 15% white, from control.top rows past strip edge control.edge, drawn on
+ * the output in turn at every SEAM_CONTROL_WIDTH columns across it and centred on the stretch
+ * where main's picture is busiest at the band's top row, where the gate allows the most.
  */
-function withSeamLine(out, ref, width, rows) {
+function seamControlStep(out, ref, width, height, rows, levels, control) {
   const line = width * 3;
-  let busiest = { x: 0, near: -1 };
-  const around = SEAM_NEAR.flatMap((d) => [rows - d, rows + d]).map((y) =>
-    stepSums(out, ref, width, y),
-  );
-  for (let x = 0; x + SEAM_WINDOW <= width; x++) {
-    const near = around.reduce((sum, s) => sum + windowStep(s, x), 0);
-    if (near > busiest.near) busiest = { x, near };
-  }
+  const edge = Math.min(rows * control.edge, Math.floor((height - 1) / rows) * rows);
+  const top = Math.max(1, edge + control.top);
+  const bottom = Math.min(height, top + control.height);
+  const { busy } = readRows(out, ref, width, height, top, top);
+  let busiest = 0;
+  for (let x = 1; x + SEAM_WINDOW <= width; x++) if (busy(top, x) > busy(top, busiest)) busiest = x;
   const span = Math.min(SEAM_CONTROL_WIDTH, width);
-  const from = Math.max(0, Math.min(width - span, busiest.x + SEAM_WINDOW / 2 - span / 2));
+  const starts = [Math.max(0, Math.min(width - span, busiest + SEAM_WINDOW / 2 - span / 2))];
+  for (let x = 0; x < width; x += span) starts.push(Math.min(x, width - span));
   const planted = Buffer.from(out);
-  for (let i = rows * line + from * 3, end = i + span * 3; i < end; i++)
-    planted[i] = Math.round(planted[i] + 0.15 * (255 - planted[i]));
-  return planted;
+  let least = Infinity;
+  for (const from of starts) {
+    for (let y = top; y < bottom; y++)
+      for (let i = y * line + from * 3, end = i + span * 3; i < end; i++)
+        planted[i] = Math.round(out[i] + 0.15 * (255 - out[i]));
+    least = Math.min(least, worstSeam(planted, ref, width, height, rows, levels).step);
+    out.copy(planted, top * line, top * line, bottom * line);
+  }
+  return least;
 }
 
 function psnr(a, b) {
@@ -1520,9 +1627,10 @@ async function judge(env, c, mode) {
             const whole = psnr(out, ref);
             row.full = Number(whole.toFixed(1));
             if (c.strips !== undefined) {
-              const seam = worstSeam(out, ref, info.width, info.height, c.strips);
+              const levels = seamLevels(out, ref, info.width, info.height, c.strips);
+              const seam = worstSeam(out, ref, info.width, info.height, c.strips, levels);
               row.seam = Number(seam.step.toFixed(1));
-              if (seam.step > SEAM_STEP)
+              if (seam.step > SEAM_LIMIT)
                 problems.push(
                   "a seam at row " +
                     seam.y +
@@ -1530,31 +1638,33 @@ async function judge(env, c, mode) {
                     seam.x +
                     "-" +
                     (seam.x + SEAM_WINDOW - 1) +
-                    ": its step differs from main's by " +
+                    ": its " +
+                    seam.measure +
+                    " differs from main's by " +
                     seam.step.toFixed(1) +
-                    " more than the rows around it (" +
+                    " more than stretches as busy far from the edges (" +
                     seam.near.toFixed(1) +
                     ") > " +
-                    SEAM_STEP,
+                    SEAM_LIMIT,
                 );
-              const control = worstSeam(
-                withSeamLine(out, ref, info.width, c.strips),
-                ref,
-                info.width,
-                info.height,
-                c.strips,
-              );
-              row.seamControl = Number(control.step.toFixed(1));
-              if (control.step <= SEAM_STEP)
-                problems.push(
-                  "the seam gate can't see the planted " +
-                    SEAM_CONTROL_WIDTH +
-                    " px line (" +
-                    control.step.toFixed(1) +
-                    " <= " +
-                    SEAM_STEP +
-                    ")",
-                );
+              const controls = SEAM_CONTROLS.map((control) => ({
+                name: control.name,
+                step: seamControlStep(out, ref, info.width, info.height, c.strips, levels, control),
+              }));
+              row.seamControls = controls.map((control) => Number(control.step.toFixed(1)));
+              for (const control of controls)
+                if (control.step <= SEAM_LIMIT)
+                  problems.push(
+                    "the seam gate can't see the planted " +
+                      SEAM_CONTROL_WIDTH +
+                      " px wide band, " +
+                      control.name +
+                      " (" +
+                      control.step.toFixed(1) +
+                      " <= " +
+                      SEAM_LIMIT +
+                      ")",
+                  );
             }
             if (whole < c.full)
               problems.push(
@@ -1695,7 +1805,7 @@ async function main() {
               (row.psnr !== undefined ? "  " + row.psnr + " dB" : "") +
               (row.full !== undefined ? "  full " + row.full + " dB" : "") +
               (row.seam !== undefined ? "  seam " + row.seam : "") +
-              (row.seamControl !== undefined ? "  control " + row.seamControl : "") +
+              (row.seamControls !== undefined ? "  controls " + row.seamControls.join("/") : "") +
               (row.detail ? "  [" + row.detail + "]" : ""),
           );
         }

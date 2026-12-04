@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+/** A Worker constructor the browser refuses, as under a Content Security Policy. */
+function refusedWorker(): never {
+  throw new DOMException("Refused to create a worker.", "SecurityError");
+}
+
 /**
  * A worker that fails to start (its script 404s, say) while the page is still copying the
  * bitmaps for the first export. The export must fall back to the page, not wait forever.
@@ -206,14 +211,25 @@ describe("a page export's file decodes", () => {
   class DecodeWorker extends EventTarget {
     static all: DecodeWorker[] = [];
     static answer = false;
+    /** An event the next worker fires at once, as one whose script does not load. */
+    static failOnStart: "error" | null = null;
+    /** An event a worker fires for each request, as one whose messages can't be read. */
+    static failOnRequest: "messageerror" | null = null;
     requests: { readonly id: number }[] = [];
     terminated = false;
     constructor() {
       super();
       DecodeWorker.all.push(this);
+      const failure = DecodeWorker.failOnStart;
+      if (failure !== null) queueMicrotask(() => this.dispatchEvent(new Event(failure)));
     }
     postMessage(request: { readonly id: number }): void {
       this.requests.push(request);
+      const failure = DecodeWorker.failOnRequest;
+      if (failure !== null) {
+        setTimeout(() => this.dispatchEvent(new MessageEvent(failure)), 0);
+        return;
+      }
       if (!DecodeWorker.answer) return;
       setTimeout(() => {
         const data = { id: request.id, kind: "done", bitmap: new FakeBitmap() };
@@ -243,6 +259,8 @@ describe("a page export's file decodes", () => {
     pageExport.mockClear();
     DecodeWorker.all = [];
     DecodeWorker.answer = false;
+    DecodeWorker.failOnStart = null;
+    DecodeWorker.failOnRequest = null;
     pageDecodes = 0;
     vi.stubGlobal("Worker", DecodeWorker);
     // No worker canvas: the export itself is drawn on the page.
@@ -277,6 +295,72 @@ describe("a page export's file decodes", () => {
     expect(pageDecodes).toBe(0);
     expect(pageExport).not.toHaveBeenCalled();
   });
+
+  /** Every way the decode worker can fail to run; none may decode on the page instead. */
+  const cannotRun: readonly (readonly [string, () => void])[] = [
+    ["no worker in this browser", () => vi.stubGlobal("Worker", undefined)],
+    [
+      "the browser refuses the worker, as a Content Security Policy does",
+      () => vi.stubGlobal("Worker", refusedWorker),
+    ],
+    ["the worker's script does not load", () => (DecodeWorker.failOnStart = "error")],
+    ["the worker can't read the request", () => (DecodeWorker.failOnRequest = "messageerror")],
+  ];
+
+  it.each(cannotRun)(
+    "fails the export with the decoder error, decoding nothing on the page: %s",
+    async (_name, setUp) => {
+      setUp();
+      const { exportImage } = await import("../src/editors/image/export-client");
+      const { DECODER_FAILED_MESSAGE } = await import("../src/editors/image/decode-client");
+      const started = performance.now();
+      const cause = await exportImage(args as never).then(
+        () => null,
+        (failure: unknown) => failure,
+      );
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(cause).toHaveProperty("message", DECODER_FAILED_MESSAGE);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(pageDecodes).toBe(0);
+      expect(pageExport).not.toHaveBeenCalled();
+      expect(DecodeWorker.all.every((worker) => worker.terminated)).toBe(true);
+    },
+  );
+
+  it.each(cannotRun)(
+    "cancels within a second, decoding nothing on the page: %s",
+    async (_name, setUp) => {
+      setUp();
+      const { exportImage } = await import("../src/editors/image/export-client");
+      const controller = new AbortController();
+      const failed = exportImage(args as never, controller.signal).then(
+        () => null,
+        (cause: unknown) => cause,
+      );
+      const started = performance.now();
+      controller.abort();
+      const cause = await failed;
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(cause).toBeInstanceOf(Error);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(pageDecodes).toBe(0);
+      expect(pageExport).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(cannotRun)(
+    "still exports, decoding nothing, a bitmap whose file it needn't read: %s",
+    async (_name, setUp) => {
+      setUp();
+      const { exportImage } = await import("../src/editors/image/export-client");
+      const blob = await exportImage({
+        ...args,
+        source: { kind: "bitmap", bitmap: new FakeBitmap(), file: args.source },
+      } as never);
+      expect(await blob.text()).toBe("page");
+      expect(pageDecodes).toBe(0);
+    },
+  );
 
   it("stops the decode worker once the export is done", async () => {
     DecodeWorker.answer = true;

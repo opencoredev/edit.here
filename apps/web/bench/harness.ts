@@ -27,6 +27,7 @@ import {
   sourceBitmaps,
   type ExportSource,
 } from "../src/editors/image/export-source";
+import { decodeHere } from "../src/editors/image/decode";
 import { decodeImage } from "../src/editors/image/use-image-source";
 import { encodeFramePng, writeFrameToClipboard } from "../src/editors/video/copy-frame";
 import { exportVideo } from "../src/editors/video/export-video";
@@ -143,7 +144,7 @@ async function runImage(args: {
       };
     }
     case "page": {
-      const blob = await exportWithSources(request);
+      const blob = await exportWithSources(request, undefined, decodeHere);
       return {
         outputs: [await output("file", blob)],
         detail: `page ${blob.type}, center ${await centerPixel(blob)}`,

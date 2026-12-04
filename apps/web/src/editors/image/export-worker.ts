@@ -3,6 +3,7 @@
  * export rasterizes and encodes. Only the editor (`export-client.ts`) talks to this dedicated
  * worker, so its messages are the protocol's types.
  */
+import { decodeHere } from "./decode";
 import { TEXT_FONT_FACES, type ExportRequest, type ExportResponse } from "./export-protocol";
 import { exportWithSources, sourceBitmaps } from "./export-source";
 
@@ -32,13 +33,18 @@ async function handle(request: ExportRequest): Promise<ExportResponse> {
     if (typeof OffscreenCanvas === "undefined") return { id, kind: "unsupported" };
     const hasText = request.state.annotations.some((annotation) => annotation.kind === "text");
     if (hasText && !(await loadTextFont())) return { id, kind: "unsupported" };
-    const blob = await exportWithSources({
-      source: request.source,
-      sourceSize: request.sourceSize,
-      state: request.state,
-      layers: new Map(request.layers),
-      format: request.format,
-    });
+    // Stopping this worker stops its decodes, so it decodes where it runs.
+    const blob = await exportWithSources(
+      {
+        source: request.source,
+        sourceSize: request.sourceSize,
+        state: request.state,
+        layers: new Map(request.layers),
+        format: request.format,
+      },
+      undefined,
+      decodeHere,
+    );
     return { id, kind: "done", blob };
   } catch (cause) {
     return {

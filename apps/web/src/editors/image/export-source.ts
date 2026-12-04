@@ -20,7 +20,7 @@ import {
   type PixelRect,
 } from "@edit-here/core";
 import { headerSize, withoutOrientation, type ImageHeader } from "../../lib/image-header";
-import { decodeHere, type Decode } from "./decode";
+import type { Decode } from "./decode";
 import { context2d, createCanvas, exportImageBlob, layoutForState } from "./render";
 import { exportImageStrips, isStripFormat } from "./strip-export";
 
@@ -125,10 +125,7 @@ export type SourceRegions = {
 };
 
 /** The whole picture, oriented, as the browser decodes it. */
-export async function openWhole(
-  source: ExportSource,
-  decode: Decode = decodeHere,
-): Promise<OpenedImage> {
+export async function openWhole(source: ExportSource, decode: Decode): Promise<OpenedImage> {
   switch (source.kind) {
     case "file": {
       const image = await decode(source.file);
@@ -147,7 +144,7 @@ function isSmaller(size: ImageSize | undefined, rect: PixelRect): size is ImageS
   return size !== undefined && (size.width < rect.width || size.height < rect.height);
 }
 
-export function sourceRegions(source: ExportSource, decode: Decode = decodeHere): SourceRegions {
+export function sourceRegions(source: ExportSource, decode: Decode): SourceRegions {
   switch (source.kind) {
     case "file": {
       // Chrome decodes a region of an EXIF-turned JPEG from the wrong pixels, so regions come
@@ -273,7 +270,7 @@ function fileScales(args: {
     if (!isImageLayer(annotation)) continue;
     const layer = args.layers.get(annotation.assetId);
     if (layer?.kind !== "file") continue;
-    const picture = sourceRegions(layer).size;
+    const picture = headerSize(layer.header);
     const toCanvas = composeAffine(
       toContent,
       layerPictureToSource({ layer: annotation, picture, sourceSize }),
@@ -295,8 +292,8 @@ function fileScales(args: {
  */
 export async function exportWithSources(
   args: SourceExportArgs,
-  signal?: AbortSignal,
-  decode: Decode = decodeHere,
+  signal: AbortSignal | undefined,
+  decode: Decode,
 ): Promise<Blob> {
   const { source, sourceSize, state, format } = args;
   const layers = drawnLayers(state, args.layers);
