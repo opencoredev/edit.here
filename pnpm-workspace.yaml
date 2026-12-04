@@ -15,3 +15,7 @@ onlyBuiltDependencies:
 # lefthook's postinstall is redundant: the root `prepare` script runs `lefthook install`.
 ignoredBuiltDependencies:
   - lefthook
+
+# jpeg-js keeps its decoder class private; the patch exports it so CMYK JPEGs can be read as inks.
+patchedDependencies:
+  jpeg-js@0.4.4: patches/jpeg-js@0.4.4.patch

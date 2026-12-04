@@ -55,6 +55,7 @@ async function run(spec: SizeCase, runs: number): Promise<SizeResult> {
     state,
     layers: new Map<string, ImageBitmap>(),
     format: spec.format,
+    colorSpace: image.colorSpace,
   };
   try {
     const first = await toBase64(await exportImage(args));

@@ -27,9 +27,11 @@ import {
   type PixelRepaint,
   type RedactionBox,
   type RedactionFootprint,
+  type WorkingColorSpace,
 } from "@edit-here/core";
 import {
   annotationPaintRect,
+  canvasColorSpace,
   context2d,
   createCanvas,
   paintComposition,
@@ -64,6 +66,8 @@ export type StagePaint = {
    * a fallback, so a paint of another generation shares no pixels with this one.
    */
   readonly fonts: number;
+  /** The color space `under` was drawn in, which the work and display canvases match. */
+  readonly colorSpace: WorkingColorSpace;
 };
 
 const FULL: PixelRepaint = { kind: "full" };
@@ -245,6 +249,9 @@ export function createStagePainter(): StagePainter {
       if (display !== shownOn || display.width !== width || display.height !== height) {
         if (display.width !== width) display.width = width;
         if (display.height !== height) display.height = height;
+        // A new display canvas gets its context in the picture's color space here, before
+        // anything else asks for one.
+        if (display !== shownOn) context2d(display, next.colorSpace);
         shown = null;
         shownOn = display;
       }
@@ -275,11 +282,17 @@ export function createStagePainter(): StagePainter {
         work === null ||
         work.width < width ||
         work.height < height ||
+        canvasColorSpace(work) !== next.colorSpace ||
         (exact && (work.width !== width || work.height !== height))
       ) {
+        const grown = work !== null && canvasColorSpace(work) === next.colorSpace ? work : null;
         work = exact
-          ? createCanvas(width, height)
-          : createCanvas(Math.max(width, work?.width ?? 0), Math.max(height, work?.height ?? 0));
+          ? createCanvas(width, height, next.colorSpace)
+          : createCanvas(
+              Math.max(width, grown?.width ?? 0),
+              Math.max(height, grown?.height ?? 0),
+              next.colorSpace,
+            );
         workPaint = null;
       }
       const changed = workPaint === null ? FULL : changedPixels(workPaint, next);
