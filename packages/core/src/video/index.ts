@@ -4,5 +4,6 @@ export * from "./playback";
 export * from "./frames";
 export * from "./export-plan";
 export * from "./export-codecs";
+export * from "./smart-render";
 export * from "./adjust";
 export * from "./encoded-metadata";
