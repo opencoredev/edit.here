@@ -58,17 +58,21 @@ export function closeDecodedImage(image: DecodedImage): void {
  * first commit and paint of a freshly loaded editor take a few hundred milliseconds on a slow
  * device, and the decode runs off the main thread meanwhile instead of starting after them.
  */
-const earlyDecodes = new WeakMap<File, Promise<DecodedImage>>();
+const earlyDecodes = new WeakMap<
+  File,
+  { readonly decoding: Promise<DecodedImage>; readonly controller: AbortController }
+>();
 /** Files an early decode was started for, so later renders don't start another. */
 const earlyStarted = new WeakSet<File>();
 
 function startEarlyDecode(file: File): void {
   if (earlyStarted.has(file)) return;
   earlyStarted.add(file);
-  const decoding = decodeImage(file);
+  const controller = new AbortController();
+  const decoding = decodeImage(file, controller.signal);
   // A failure is reported when the effect takes the decode over; until then it is handled.
   decoding.catch(() => undefined);
-  earlyDecodes.set(file, decoding);
+  earlyDecodes.set(file, { decoding, controller });
 }
 
 /** The early decode of `file`, once; later calls (a StrictMode rerun, a reopen) decode anew. */
@@ -76,7 +80,8 @@ function takeDecode(file: File, signal: AbortSignal): Promise<DecodedImage> {
   const early = earlyDecodes.get(file);
   if (early === undefined) return decodeImage(file, signal);
   earlyDecodes.delete(file);
-  return early;
+  signal.addEventListener("abort", () => early.controller.abort(), { once: true });
+  return early.decoding;
 }
 
 /** Decodes `file` once and frees the bitmaps when the file changes or the editor closes. */

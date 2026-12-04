@@ -208,10 +208,11 @@ function useLayerAssets(
   const [assets, setAssets] = useState<ReadonlyMap<string, LayerAsset>>(() => new Map());
   const owned = useRef(new Map<string, LayerAsset>());
   const alive = useRef(true);
+  const lifetime = useRef(new AbortController());
 
   const add = useCallback(async (id: string, file: File): Promise<LayerAsset | null> => {
     try {
-      const image = await decodeImage(file);
+      const image = await decodeImage(file, lifetime.current.signal);
       if (!alive.current) {
         closeDecodedImage(image);
         return null;
@@ -232,6 +233,8 @@ function useLayerAssets(
   const initialRef = useRef(initial);
   useEffect(() => {
     alive.current = true;
+    const controller = new AbortController();
+    lifetime.current = controller;
     const assetsOwned = owned.current;
     const restore = initialRef.current;
     if (restore !== undefined) {
@@ -244,6 +247,7 @@ function useLayerAssets(
     }
     return () => {
       alive.current = false;
+      controller.abort();
       for (const asset of assetsOwned.values()) closeDecodedImage(asset.image);
       assetsOwned.clear();
     };
@@ -878,6 +882,9 @@ function ImageWorkspace({
     return layer !== null && asset !== undefined ? { layer, asset } : null;
   }, [cropTarget, present, assets]);
   const cropLayerId = cropLayer?.layer.id ?? null;
+  // LGPL-3.0 §4(a): say where libheif is used, next to the photos it decoded.
+  const usesLibheif =
+    !image.native || Array.from(assets.values()).some((asset) => !asset.image.native);
   const cropSource = useCropSource(
     cropLayer?.asset.file ?? file,
     cropLayer?.asset.image ?? image,
@@ -1084,6 +1091,16 @@ function ImageWorkspace({
             if (picked.length > 0) void appendFiles(picked);
           }}
         />
+        {shown.tool !== "crop" && usesLibheif ? (
+          <a
+            href="/licenses/libheif.txt"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="absolute bottom-[calc(var(--dock-bottom)+8px)] left-2 z-20 rounded-xs px-1 text-xs text-ink-muted hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-brand sm:bottom-3 sm:left-3"
+          >
+            Decoded with libheif · LGPL
+          </a>
+        ) : null}
       </section>
     </EditorFrame>
   );

@@ -59,4 +59,4 @@ The build is a static site: serve `apps/web/dist` from any static host. `vercel.
 
 MIT. See [LICENSE](LICENSE).
 
-HEIC/HEIF photos the browser can't read are decoded on the device by libheif and libde265 (LGPL-3.0, unmodified, from the libheif-js npm package), loaded as a separate WebAssembly file only when such a photo is opened. Their notices, license texts, build sources and those of the bundled Emscripten runtime are in [apps/web/public/licenses/libheif.txt](apps/web/public/licenses/libheif.txt), served at `/licenses/libheif.txt`.
+HEIC/HEIF photos the browser can't read are decoded on the device by libheif and libde265 (LGPL-3.0, unmodified, from the libheif-js npm package), loaded as a separate WebAssembly file only when such a photo is opened. The editor links their notice whenever it shows such a photo. The notices, license texts, build sources, steps to run edit.here with a modified libheif, and the notices of the bundled Emscripten runtime are in [apps/web/public/licenses/libheif.txt](apps/web/public/licenses/libheif.txt), served at `/licenses/libheif.txt`.

@@ -30,14 +30,23 @@ build-emscripten.sh (libheif commit 413e2a8) with Emscripten 3.1.61 in
   npm package: https://www.npmjs.com/package/libheif-js/v/1.23.5
   Wrapper source: https://github.com/catdad-experiments/libheif-js
 
-Replacing the library: the decoder is a separate file fetched by URL from this site. You can run
-edit.here with your own build of libheif and libde265 by serving your libheif-*.wasm under the
-same URL (for example with your browser's local overrides), or by rebuilding edit.here, whose
-full source is public at https://github.com/opencoredev/edit.here, against a modified libheif-js.
+Using a modified libheif (LGPL-3.0 section 4(d)(0)): edit.here's complete source, under the MIT
+license, is at https://github.com/opencoredev/edit.here; this site is built from its main branch,
+and apps/web/package.json and pnpm-lock.yaml pin libheif-js 1.23.5. To run edit.here with your
+own libheif or libde265:
 
-Corresponding source: the links above point to the exact upstream releases and build scripts.
-If any of them stops being available, ask at https://github.com/opencoredev/edit.here/issues
-and we will provide the source.
+  1. Build libheif.js and libheif.wasm with libheif's build-emscripten.sh (as the build repo above
+     does) and put them in a copy of the libheif-js package, under libheif-wasm/.
+  2. In a checkout of edit.here: pnpm install, then
+     pnpm --filter @edit-here/web add libheif-js@file:/path/to/your/libheif-js
+  3. pnpm --filter @edit-here/web build, and serve apps/web/dist from any static host.
+
+The build copies your libheif.wasm into dist/assets unchanged, and edit.here uses it for every
+HEIC/HEIF photo the browser can't read.
+
+Corresponding source: the links above point to the exact upstream releases, build repository and
+build scripts. If any of them stops being available, ask at
+https://github.com/opencoredev/edit.here/issues and we will provide the source.
 
 ======================================================================
 libheif license (LGPL-3.0 and GPL-3.0 texts)

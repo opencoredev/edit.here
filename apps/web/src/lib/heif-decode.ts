@@ -3,6 +3,8 @@ import type { HeifRequest, HeifResponse } from "./heif-worker";
 
 /** Bytes enough for the `ftyp` box and its compatible brands. */
 const SNIFF_BYTES = 64;
+/** How long a decode may take, wasm download included, before it is given up. */
+const DECODE_DEADLINE_MS = 60_000;
 
 function aborted(): DOMException {
   return new DOMException("Aborted", "AbortError");
@@ -15,8 +17,13 @@ async function decodeHeif(file: Blob, signal: AbortSignal | undefined): Promise<
     type: "module",
     name: "heif-decode",
   });
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<ImageBitmap>((resolve, reject) => {
+      deadline = setTimeout(
+        () => reject(new Error("The HEIF decoder took too long.")),
+        DECODE_DEADLINE_MS,
+      );
       const onAbort = () => reject(aborted());
       signal?.addEventListener("abort", onAbort, { once: true });
       worker.addEventListener("message", (event: MessageEvent<HeifResponse>) => {
@@ -47,6 +54,7 @@ async function decodeHeif(file: Blob, signal: AbortSignal | undefined): Promise<
       worker.postMessage(request, [bytes]);
     });
   } finally {
+    clearTimeout(deadline);
     worker.terminate();
   }
 }
