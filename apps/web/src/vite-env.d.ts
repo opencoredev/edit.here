@@ -8,3 +8,9 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** The libheif notice of this build, commit included (`libheifNoticePlugin` in libheif-notice.ts). */
+declare module "virtual:libheif-notice" {
+  const notice: string;
+  export default notice;
+}

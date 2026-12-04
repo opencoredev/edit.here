@@ -72,6 +72,7 @@ import { handOffUnlessAborted } from "../../lib/abortable";
 import { randomId } from "../../lib/new-id";
 import { capturedPngAction } from "../../lib/png-fallback";
 import { detectPlatform, isEditableTarget } from "../../lib/platform";
+import { useObjectUrl } from "../../lib/use-object-url";
 import { usePersist } from "../../lib/use-persist";
 import { restoreNotice, useRestoreNotice } from "../restore-notice";
 import type { EditorCommonProps, ExportedFile } from "../types";
@@ -887,6 +888,20 @@ function ImageWorkspace({
   // LGPL-3.0 §4(a): say where libheif is used, next to the photos it decoded.
   const usesLibheif =
     !image.native || Array.from(assets.values()).some((asset) => !asset.image.native);
+  // The decoder chunk is already loaded once libheif has decoded a photo; its notice names the
+  // commit this editor was built from, so a tab left open across a deploy still links its own.
+  const [libheifNotice, setLibheifNotice] = useState<Blob | null>(null);
+  useEffect(() => {
+    if (!usesLibheif) return;
+    let live = true;
+    void import("../../lib/heif-decode").then((decoder) => {
+      if (live) setLibheifNotice(decoder.libheifNotice);
+    });
+    return () => {
+      live = false;
+    };
+  }, [usesLibheif]);
+  const libheifNoticeUrl = useObjectUrl(libheifNotice);
   const cropSource = useCropSource(
     cropLayer?.asset.file ?? file,
     cropLayer?.asset.image ?? image,
@@ -1093,9 +1108,9 @@ function ImageWorkspace({
             if (picked.length > 0) void appendFiles(picked);
           }}
         />
-        {shown.tool !== "crop" && usesLibheif ? (
+        {shown.tool !== "crop" && usesLibheif && libheifNoticeUrl !== null ? (
           <a
-            href="/licenses/libheif.txt"
+            href={libheifNoticeUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="absolute bottom-[calc(var(--dock-bottom)+8px)] left-2 z-20 rounded-xs px-1 text-xs text-ink-muted hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-brand sm:bottom-3 sm:left-3"

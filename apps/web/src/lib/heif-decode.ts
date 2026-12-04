@@ -1,5 +1,12 @@
 import { isHeifContainer } from "@edit-here/core";
+import notice from "virtual:libheif-notice";
 import type { HeifRequest, HeifResponse } from "./heif-worker";
+
+/**
+ * libheif's LGPL notice as this build wrote it, naming this build's commit. It ships in this lazy
+ * chunk so an editor left open across a deploy still shows its own build's notice.
+ */
+export const libheifNotice = new Blob([notice], { type: "text/plain;charset=utf-8" });
 
 /** Bytes enough for the `ftyp` box and its compatible brands. */
 const SNIFF_BYTES = 64;

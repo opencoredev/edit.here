@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import type { Plugin as PostcssPlugin } from "postcss";
 import { defineConfig, type Plugin } from "vite";
-import { libheifNotice, sourceRevision } from "./libheif-notice";
+import { libheifNoticePlugin } from "./libheif-notice";
 import { publicFiles, serviceWorkerSource, vercelRedirects } from "./offline-sw";
 
 const require = createRequire(import.meta.url);
@@ -45,32 +45,6 @@ function offlineServiceWorker(): Plugin {
           }),
         });
       },
-    },
-  };
-}
-
-/**
- * Serves `/licenses/libheif.txt`, the HEIF decoder's notice, with the commit this build is made
- * from and links to that exact source written in (LGPL-3.0 section 4(d)(0)), so every deploy,
- * previews included, names its own source. The service worker precaches it like any other file.
- */
-function libheifLicenseNotice(): Plugin {
-  const fileName = "licenses/libheif.txt";
-  const notice = () =>
-    libheifNotice(
-      readFileSync(new URL(`./${fileName}`, import.meta.url), "utf8"),
-      sourceRevision(process.env, import.meta.dirname),
-    );
-  return {
-    name: "edit-here-libheif-notice",
-    configureServer(server) {
-      server.middlewares.use(`/${fileName}`, (_request, response) => {
-        response.setHeader("Content-Type", "text/plain; charset=utf-8");
-        response.end(notice());
-      });
-    },
-    generateBundle() {
-      this.emitFile({ type: "asset", fileName, source: notice() });
     },
   };
 }
@@ -173,7 +147,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    libheifLicenseNotice(),
+    libheifNoticePlugin(process.env),
     offlineServiceWorker(),
     dropUnmatchableGraphicalRules(),
   ],

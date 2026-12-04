@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { build, type Rollup } from "vite";
 import { describe, expect, it } from "vitest";
-import { libheifNotice, SOURCE_REVISION_SLOT, sourceRevision } from "../libheif-notice";
+import {
+  libheifNotice,
+  libheifNoticePlugin,
+  SOURCE_REVISION_SLOT,
+  sourceRevision,
+} from "../libheif-notice";
 
 const template = readFileSync(
   fileURLToPath(new URL("../licenses/libheif.txt", import.meta.url)),
@@ -44,5 +50,48 @@ describe("the libheif notice", () => {
 
   it("refuses a template without the commit slot", () => {
     expect(() => libheifNotice("no slot", null)).toThrow(SOURCE_REVISION_SLOT);
+  });
+});
+
+/** Builds the fixture app, whose lazy chunk imports the notice the way the HEIF decoder does. */
+async function buildFrom(commit: string): Promise<Rollup.OutputBundle[string][]> {
+  const fixture = fileURLToPath(new URL("./fixtures/libheif-notice/", import.meta.url));
+  const result = await build({
+    configFile: false,
+    logLevel: "silent",
+    root: fixture,
+    plugins: [libheifNoticePlugin({ VERCEL_GIT_COMMIT_SHA: commit })],
+    build: {
+      write: false,
+      minify: false,
+      rolldownOptions: { input: `${fixture}entry.ts`, preserveEntrySignatures: "strict" },
+    },
+  });
+  if (Array.isArray(result) || !("output" in result)) throw new Error("expected one build output");
+  return result.output;
+}
+
+describe("each build's libheif notice", () => {
+  const shaA = "a".repeat(40);
+  const shaB = "b".repeat(40);
+
+  it("ships in the lazy chunk, so an editor left open after a deploy names its own commit", async () => {
+    const [a, b] = await Promise.all([buildFrom(shaA), buildFrom(shaB)]);
+    for (const [output, own, other] of [
+      [a, shaA, shaB],
+      [b, shaB, shaA],
+    ] as const) {
+      const chunks = output.filter((file) => file.type === "chunk");
+      const entry = chunks.find((chunk) => chunk.isEntry);
+      const lazy = chunks.find((chunk) => chunk.isDynamicEntry);
+      expect(entry?.code).not.toContain("built from commit");
+      expect(lazy?.code).toContain(`built from commit ${own}:`);
+      expect(lazy?.code).toContain(`/tree/${own}`);
+      expect(lazy?.code).not.toContain(other);
+      const file = output.find((asset) => asset.fileName === "licenses/libheif.txt");
+      expect(file?.type === "asset" ? file.source : null).toBe(
+        libheifNotice(template, { repo: "opencoredev/edit.here", commit: own, uncommitted: false }),
+      );
+    }
   });
 });

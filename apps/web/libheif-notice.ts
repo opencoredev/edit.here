@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import type { Plugin } from "vite";
 
 /** The commit a build is made from and the GitHub repository that holds it. */
 export interface SourceRevision {
@@ -65,4 +67,49 @@ export function libheifNotice(template: string, revision: SourceRevision | null)
           `  Download: https://github.com/${revision.repo}/archive/${revision.commit}.tar.gz`,
         ];
   return template.replace(SOURCE_REVISION_SLOT, text.join("\n"));
+}
+
+/** The module the lazy HEIF decoder imports its build's notice text from. */
+export const LIBHEIF_NOTICE_MODULE = "virtual:libheif-notice";
+
+/**
+ * Builds the libheif notice with the commit this build is made from and links to that exact source
+ * written in (LGPL-3.0 section 4(d)(0)). The text goes into the lazy HEIF decoder chunk as
+ * `virtual:libheif-notice`, so an editor that is still open after a newer deploy shows its own
+ * build's notice, not the newest one. `/licenses/libheif.txt` carries the same text for readers
+ * outside the app; the editor never links to it.
+ */
+export function libheifNoticePlugin(env: Readonly<Record<string, string | undefined>>): Plugin {
+  const fileName = "licenses/libheif.txt";
+  const resolvedId = `\0${LIBHEIF_NOTICE_MODULE}`;
+  const notice = () =>
+    libheifNotice(
+      readFileSync(new URL(`./${fileName}`, import.meta.url), "utf8"),
+      sourceRevision(env, import.meta.dirname),
+    );
+  let built: string | undefined;
+  return {
+    name: "edit-here-libheif-notice",
+    buildStart() {
+      built = undefined;
+    },
+    resolveId(id) {
+      return id === LIBHEIF_NOTICE_MODULE ? resolvedId : null;
+    },
+    load(id) {
+      if (id !== resolvedId) return null;
+      built ??= notice();
+      return `export default ${JSON.stringify(built)};`;
+    },
+    configureServer(server) {
+      server.middlewares.use(`/${fileName}`, (_request, response) => {
+        response.setHeader("Content-Type", "text/plain; charset=utf-8");
+        response.end(notice());
+      });
+    },
+    generateBundle() {
+      built ??= notice();
+      this.emitFile({ type: "asset", fileName, source: built });
+    },
+  };
 }
