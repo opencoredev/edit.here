@@ -66,7 +66,7 @@ function storedZlib(pixels: ImageData): Bytes {
   let a = 1;
   let b = 0;
   const write = (source: Uint8ClampedArray | Uint8Array): void => {
-    for (let i = 0; i < source.length; ) {
+    for (let i = 0; i < source.length;) {
       if (blockLeft === 0) {
         blockLeft = Math.min(STORED_BLOCK, rawLength - written);
         out[at] = written + blockLeft === rawLength ? 1 : 0;

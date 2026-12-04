@@ -3,6 +3,8 @@ export * from "./errors";
 export * from "./file-detect";
 export * from "./heif";
 export * from "./color-space";
+export * from "./cmyk-profile";
+export * from "./exif-orientation";
 export * from "./operations";
 export * from "./keybinds";
 export * from "./machine";

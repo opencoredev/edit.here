@@ -1,6 +1,6 @@
 import { scaleToFitEdge, type ImageSize, type WorkingColorSpace } from "@edit-here/core";
 import { useEffect, useState } from "react";
-import { sourceColorSpace } from "./source-color";
+import { sourceColor, type SourceColor } from "./source-color";
 
 /** Longest preview edge. Big enough for a sharp stage on a 2× display, small enough to redraw per frame. */
 export const PREVIEW_EDGE = 2560;
@@ -29,15 +29,40 @@ export type ImageSourceState =
 export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<DecodedImage> {
   // Decoding happens off the main thread; EXIF orientation is applied ("from-image"). A HEIC/HEIF
   // photo the browser can't read goes to libheif in a worker, whose code and wasm load only then.
+  // A CMYK JPEG goes to a worker of its own that converts its inks; the browser's decode is the
+  // fallback when that fails.
   let native = true;
-  const [full, colorSpace] = await Promise.all([
+  const source = await sourceColor(file).catch((): SourceColor => ({
+    kind: "rgb",
+    colorSpace: "srgb",
+  }));
+  const browserDecode = (): Promise<ImageBitmap> =>
     createImageBitmap(file).catch(async (cause: unknown) => {
       native = false;
       const { decodeHeifInstead } = await import("../../lib/heif-decode");
       return decodeHeifInstead({ file, cause, signal });
-    }),
-    sourceColorSpace(file).catch((): WorkingColorSpace => "srgb"),
-  ]);
+    });
+  let full: ImageBitmap;
+  let colorSpace: WorkingColorSpace;
+  switch (source.kind) {
+    case "rgb":
+      full = await browserDecode();
+      colorSpace = source.colorSpace;
+      break;
+    case "cmyk": {
+      const { decodeCmykJpeg } = await import("../../lib/cmyk-decode");
+      full = await decodeCmykJpeg(file, signal).catch((cause: unknown) => {
+        if (signal?.aborted === true) throw cause;
+        return browserDecode();
+      });
+      colorSpace = "display-p3";
+      break;
+    }
+    default: {
+      const _exhaustive: never = source;
+      return _exhaustive;
+    }
+  }
   if (signal?.aborted === true) {
     full.close();
     throw new DOMException("Aborted", "AbortError");
