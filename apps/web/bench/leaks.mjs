@@ -70,6 +70,8 @@ const FILMSTRIP_MS = 20_000;
 const FILE_TIMEOUT_MS = 240_000;
 const TOTAL_TIMEOUT_MS = 60 * 60_000;
 const PINNED_BUILD = "chromium_headless_shell-1255";
+/** The Chromium version PINNED_BUILD ships; any other must be chosen on purpose with CHROME_PATH. */
+const PINNED_VERSION = "HeadlessChrome/159.0.8154.6";
 /** Luma (0-255) below which every sampled pixel of a picture counts as black. */
 const BLACK_LUMA = 40;
 
@@ -415,6 +417,20 @@ function pageHelpers(BLACK) {
       [...document.querySelectorAll("img")].filter(
         (img) => visible(img) && img.src.startsWith("data:"),
       ).length,
+    /** The state of the newest Home card for a file: "ok", or what is wrong with its thumbnail. */
+    recentThumbnail: (name) => {
+      const card = [...document.querySelectorAll("button[aria-label]")].find(
+        (b) => visible(b) && b.getAttribute("aria-label").startsWith("Open " + name + ", "),
+      );
+      if (card === undefined) return "no Home card";
+      const img = card.querySelector("img");
+      if (img === null) return "no thumbnail";
+      if (!img.complete) return "thumbnail still loading";
+      if (img.naturalWidth === 0) return "broken thumbnail";
+      return luma(img, 0, 0, img.naturalWidth, img.naturalHeight) < BLACK
+        ? "black thumbnail"
+        : "ok";
+    },
     stageCenter: () => {
       const els = [...document.querySelectorAll("canvas, img")].filter(visible);
       let best = null;
@@ -687,7 +703,7 @@ async function runLane(env, lane, jobs) {
   const cleanup = [];
   const sessions = new Map();
   const pausedOnce = new Set();
-  const state = { downloads: [], choosers: 0, lastChooser: null };
+  const state = { downloads: [], choosers: 0, lastChooser: null, shimFailures: 0 };
   const rows = [];
   const { browserContextId } = await browser.send("Target.createBrowserContext", {
     disposeOnDetach: true,
@@ -753,11 +769,16 @@ async function runLane(env, lane, jobs) {
         pausedOnce.add(sid);
         const frame = params.callFrames?.[0]?.callFrameId;
         const install = shimScript({ scope: "worker", trace });
-        if (frame !== undefined)
-          await browser
-            .send("Debugger.evaluateOnCallFrame", { callFrameId: frame, expression: install }, sid)
-            .catch(() => {});
-        else await browser.send("Runtime.evaluate", { expression: install }, sid).catch(() => {});
+        const installed = await (
+          frame !== undefined
+            ? browser.send(
+                "Debugger.evaluateOnCallFrame",
+                { callFrameId: frame, expression: install },
+                sid,
+              )
+            : browser.send("Runtime.evaluate", { expression: install }, sid)
+        ).catch(() => null);
+        if (installed === null || installed.exceptionDetails !== undefined) state.shimFailures++;
         await browser
           .send(
             "Debugger.removeInstrumentationBreakpoint",
@@ -844,7 +865,7 @@ async function runLane(env, lane, jobs) {
         5_000,
         "evaluate",
       ).catch(() => null);
-      if (result?.result?.value !== undefined) out.push({ type, value: result.result.value });
+      out.push({ type, value: result?.result?.value });
     }
     return out;
   };
@@ -874,9 +895,25 @@ async function runLane(env, lane, jobs) {
       const msgs = await bench("messages()").catch(() => []);
       return "no output" + (msgs.length ? ": " + msgs[0].slice(0, 100) : "");
     }
-    if (got.clip) return got.clip.black ? "black clipboard image" : null;
+    // A browser that can't encode MP4's audio gets WebM in its place; the app says so.
+    const want =
+      job.action === "copy" || job.action === "frame"
+        ? []
+        : job.kind === "image"
+          ? [job.action === "draw" ? "png" : job.action]
+          : job.action === "webm"
+            ? ["webm"]
+            : ["mp4", "webm"];
+    if (got.clip) {
+      if (want.length > 0) return "expected a " + want[0] + " download, got a clipboard image";
+      return got.clip.black ? "black clipboard image" : null;
+    }
     const d = got.download;
     d.seen = true;
+    if (want.length === 0) return "expected a clipboard image, got " + d.name;
+    const gotExt = path.extname(d.name).slice(1).toLowerCase().replace(/^jpg$/, "jpeg");
+    if (!want.includes(gotExt))
+      return "expected a " + want.join(" or ") + " download, got " + d.name;
     const file = path.join(downloadDir, d.guid);
     if (!existsSync(file)) return "download missing";
     const bytes = readFileSync(file);
@@ -997,6 +1034,13 @@ async function runLane(env, lane, jobs) {
     );
     if (!(await waitFor(() => bench("home()").catch(() => false), 15_000)))
       throw new Error("Home never came back after Close");
+    const name = JSON.stringify(path.basename(job.file));
+    const thumb = await waitFor(
+      async () =>
+        (await bench("recentThumbnail(" + name + ")").catch(() => null)) === "ok" ? "ok" : null,
+      10_000,
+    );
+    if (thumb === null) return "Home: " + (await bench("recentThumbnail(" + name + ")"));
     await sleep(200);
     return null;
   };
@@ -1087,12 +1131,15 @@ async function runLane(env, lane, jobs) {
     const thumbs = await bench("thumbnails()").catch(() => 0);
     const blackThumbs = await bench("blackThumbnails()").catch(() => 0);
     const end = await heapMb();
-    const reports = (await everywhere("self.__leaks ? self.__leaks.report() : undefined")).map(
-      (r) => ({
-        type: r.type,
-        ...JSON.parse(r.value),
-      }),
-    );
+    const answers = await everywhere("self.__leaks ? self.__leaks.report() : undefined");
+    const reports = answers
+      .filter((r) => typeof r.value === "string")
+      .map((r) => ({ type: r.type, ...JSON.parse(r.value) }));
+    // The bench serves no sw.js, so a service worker never runs a script to count.
+    const unmeasured = answers
+      .filter((r) => typeof r.value !== "string" && r.type !== "service_worker")
+      .map((r) => r.type);
+    if (!reports.some((r) => r.type === "page")) unmeasured.push("page");
     const { targetInfos } = await browser.send("Target.getTargets");
     const workerUrls = targetInfos
       .filter(
@@ -1105,6 +1152,8 @@ async function runLane(env, lane, jobs) {
       lane,
       rows,
       reports,
+      unmeasured,
+      shimFailures: state.shimFailures,
       workers: workerUrls.length,
       workerUrls,
       thumbs,
@@ -1130,6 +1179,8 @@ async function runSet(env, name, fixtures, total, seed) {
         rows: [],
         error: cause instanceof Error ? cause.message.split("\n")[0] : String(cause),
         reports: [],
+        unmeasured: [],
+        shimFailures: 0,
         workers: 0,
         thumbs: 0,
         blackThumbs: 0,
@@ -1159,6 +1210,16 @@ async function runSet(env, name, fixtures, total, seed) {
         failed++;
         failures.push(row.file + " " + row.action + ": " + row.detail);
       }
+    }
+    for (const type of r.unmeasured) {
+      failed++;
+      failures.push("lane " + r.lane + ": a " + type + " gave no handle counts");
+    }
+    if (r.shimFailures > 0) {
+      failed += r.shimFailures;
+      failures.push(
+        "lane " + r.lane + ": counting shim failed in " + r.shimFailures + " worker(s)",
+      );
     }
     if (r.blackThumbs > 0) {
       failed += r.blackThumbs;
@@ -1201,6 +1262,10 @@ async function main() {
   const settle = arg("--settle") === null ? SETTLE_MS : Number(arg("--settle"));
   const total =
     arg("--files") === null ? (holdout ? HOLDOUT_FILES : FILES) : Number(arg("--files"));
+  if (!Number.isInteger(total) || total < 1)
+    throw new Error("--files must be a positive whole number, got " + arg("--files"));
+  if (!Number.isFinite(settle) || settle < 0)
+    throw new Error("--settle must be a number of milliseconds, got " + arg("--settle"));
   const chromePath = findChrome();
   if (chromePath === null)
     throw new Error(
@@ -1275,9 +1340,8 @@ async function main() {
   await browser.opened;
   cleanup.push(() => browser.close());
   const browserVersion = (await browser.send("Browser.getVersion")).product;
-  if (!browserVersion.includes("/14") && !process.env.CHROME_PATH) {
-    // The pinned build; any other must be chosen on purpose with CHROME_PATH.
-  }
+  if (browserVersion !== PINNED_VERSION && !process.env.CHROME_PATH)
+    blindReasons.push("found " + browserVersion + ", not the pinned " + PINNED_VERSION);
 
   if (blindReasons.length > 0) {
     console.warn("The bench can't see a working app: " + blindReasons.join("; "));
