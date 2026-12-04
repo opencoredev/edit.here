@@ -72,6 +72,7 @@ import { handOffUnlessAborted } from "../../lib/abortable";
 import { randomId } from "../../lib/new-id";
 import { capturedPngAction } from "../../lib/png-fallback";
 import { detectPlatform, isEditableTarget } from "../../lib/platform";
+import { useObjectUrl } from "../../lib/use-object-url";
 import { usePersist } from "../../lib/use-persist";
 import { restoreNotice, useRestoreNotice } from "../restore-notice";
 import type { EditorCommonProps, ExportedFile } from "../types";
@@ -93,14 +94,11 @@ import { RedactionOverlay } from "./RedactionOverlay";
 import { exportImage, warmExportWorker } from "./export-client";
 import { renderThumbnailCanvas, type LayerSources } from "./render";
 import { encodeThumbnailCanvas, THUMBNAIL_EDGE } from "../../lib/thumbnail";
+import { useCropSource } from "./crop-source";
 import { trackEvent } from "../../lib/analytics";
 import type { StageViewportController } from "./use-stage-viewport";
-import {
-  closeDecodedImage,
-  decodeImage,
-  useImageSource,
-  type DecodedImage,
-} from "./use-image-source";
+import { useImageSource, type DecodedImage } from "./use-image-source";
+import { useLayerAssets } from "./use-layer-assets";
 
 export function ImageEditor(props: EditorCommonProps) {
   const source = useImageSource(props.file);
@@ -193,64 +191,6 @@ function targetLayer(target: CropTarget, state: ImageDocumentState): ImageLayer 
 /** How far a duplicate lands from its original, in view space. */
 const DUPLICATE_OFFSET = { x: 0.03, y: 0.03 } as const;
 
-/** A picture on the canvas: its file (kept for saving) and decoded bitmaps. */
-type LayerAsset = { readonly file: File; readonly image: DecodedImage };
-
-/**
- * Decoded pictures for image layers, by asset id. Assets stay while the editor is open, so undo
- * can bring back a deleted layer; their bitmaps are freed when it closes.
- */
-function useLayerAssets(
-  initial: ReadonlyMap<string, File> | undefined,
-  onError: (message: string) => void,
-) {
-  const [assets, setAssets] = useState<ReadonlyMap<string, LayerAsset>>(() => new Map());
-  const owned = useRef(new Map<string, LayerAsset>());
-  const alive = useRef(true);
-
-  const add = useCallback(async (id: string, file: File): Promise<LayerAsset | null> => {
-    try {
-      const image = await decodeImage(file);
-      if (!alive.current) {
-        closeDecodedImage(image);
-        return null;
-      }
-      const asset = { file, image };
-      owned.current.set(id, asset);
-      setAssets(new Map(owned.current));
-      return asset;
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const onErrorRef = useRef(onError);
-  useLayoutEffect(() => {
-    onErrorRef.current = onError;
-  });
-  const initialRef = useRef(initial);
-  useEffect(() => {
-    alive.current = true;
-    const assetsOwned = owned.current;
-    const restore = initialRef.current;
-    if (restore !== undefined) {
-      for (const [id, file] of restore) {
-        void add(id, file).then((asset) => {
-          if (asset === null && alive.current)
-            onErrorRef.current(`Could not restore ${file.name}.`);
-        });
-      }
-    }
-    return () => {
-      alive.current = false;
-      for (const asset of assetsOwned.values()) closeDecodedImage(asset.image);
-      assetsOwned.clear();
-    };
-  }, [add]);
-
-  return { assets, add };
-}
-
 const ARROWS: Readonly<Record<string, Direction>> = {
   ArrowLeft: { dx: -1, dy: 0 },
   ArrowRight: { dx: 1, dy: 0 },
@@ -266,6 +206,7 @@ function ImageWorkspace({
   initialState,
   initialExtraFiles,
   onPersistState,
+  onSaveThumbnail,
 }: EditorCommonProps & { image: DecodedImage }) {
   const [platform] = useState(detectPlatform);
   const [restore] = useState(() => {
@@ -576,6 +517,20 @@ function ImageWorkspace({
           });
         },
   );
+  // The shell makes Home's thumbnail of a newly opened file, but can't draw a photo only libheif
+  // decodes; save one from here once. Only before the project's first edit: an edited project
+  // already has one, and its saved layers may still be loading. It sets the thumbnail alone and
+  // only when none is saved, so a layer another tab added meanwhile is kept.
+  const savedHeifThumbnail = useRef(false);
+  const unedited = initialState === undefined || initialState === null;
+  useEffect(() => {
+    if (image.native || !unedited || savedHeifThumbnail.current) return;
+    if (onSaveThumbnail === undefined) return;
+    const thumbnail = thumbnailOf(persisted.state);
+    if (thumbnail === undefined) return;
+    savedHeifThumbnail.current = true;
+    onSaveThumbnail(thumbnail);
+  }, [image, unedited, onSaveThumbnail, persisted, thumbnailOf]);
 
   // --- export and copy ----------------------------------------------------------------------
   // Load the export worker once the editor is up, so the first Copy or Export doesn't wait for it.
@@ -861,9 +816,31 @@ function ImageWorkspace({
   const cropLayer = useMemo(() => {
     const layer = targetLayer(cropTarget, present);
     const asset = layer === null ? undefined : assets.get(layer.assetId);
-    return layer !== null && asset !== undefined ? { layer, file: asset.file } : null;
+    return layer !== null && asset !== undefined ? { layer, asset } : null;
   }, [cropTarget, present, assets]);
   const cropLayerId = cropLayer?.layer.id ?? null;
+  // LGPL-3.0 §4(a): say where libheif is used, next to the photos it decoded.
+  const usesLibheif =
+    !image.native || Array.from(assets.values()).some((asset) => !asset.image.native);
+  // The decoder chunk is already loaded once libheif has decoded a photo; its notice names the
+  // commit this editor was built from, so a tab left open across a deploy still links its own.
+  const [libheifNotice, setLibheifNotice] = useState<Blob | null>(null);
+  useEffect(() => {
+    if (!usesLibheif) return;
+    let live = true;
+    void import("../../lib/heif-decode").then((decoder) => {
+      if (live) setLibheifNotice(decoder.libheifNotice);
+    });
+    return () => {
+      live = false;
+    };
+  }, [usesLibheif]);
+  const libheifNoticeUrl = useObjectUrl(libheifNotice);
+  const cropSource = useCropSource(
+    cropLayer?.asset.file ?? file,
+    cropLayer?.asset.image ?? image,
+    shown.tool === "crop",
+  );
 
   const onCropCommit = useCallback(
     (geometry: ImageGeometry) =>
@@ -1026,16 +1003,18 @@ function ImageWorkspace({
         ].join(" ")}
       >
         {shown.tool === "crop" ? (
-          <CropStage
-            // zriz reads its image and value once; each target gets its own cropper.
-            key={cropLayerId ?? BASE_TARGET_VALUE}
-            file={cropLayer?.file ?? file}
-            geometry={cropGeometry}
-            aspect={aspect}
-            onCommit={onCropCommit}
-            onLive={setLiveCrop}
-            onError={(message) => onStatus(message, "error")}
-          />
+          cropSource === null ? null : (
+            <CropStage
+              // zriz reads its image and value once; each target gets its own cropper.
+              key={cropLayerId ?? BASE_TARGET_VALUE}
+              src={cropSource}
+              geometry={cropGeometry}
+              aspect={aspect}
+              onCommit={onCropCommit}
+              onLive={setLiveCrop}
+              onError={(message) => onStatus(message, "error")}
+            />
+          )
         ) : (
           <PreviewStage
             image={image}
@@ -1052,7 +1031,7 @@ function ImageWorkspace({
         <input
           ref={pickerRef}
           type="file"
-          accept="image/*"
+          accept="image/*,.heic,.heif"
           multiple
           className="hidden"
           tabIndex={-1}
@@ -1063,6 +1042,16 @@ function ImageWorkspace({
             if (picked.length > 0) void appendFiles(picked);
           }}
         />
+        {shown.tool !== "crop" && usesLibheif && libheifNoticeUrl !== null ? (
+          <a
+            href={libheifNoticeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="absolute bottom-[calc(var(--dock-bottom)+8px)] left-2 z-20 rounded-xs px-1 text-xs text-ink-muted hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-brand sm:bottom-3 sm:left-3"
+          >
+            Decoded with libheif · LGPL
+          </a>
+        ) : null}
       </section>
     </EditorFrame>
   );

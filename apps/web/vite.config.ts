@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import type { Plugin as PostcssPlugin } from "postcss";
 import { defineConfig, type Plugin } from "vite";
+import { libheifNoticePlugin } from "./libheif-notice";
 import { publicFiles, serviceWorkerSource, vercelRedirects } from "./offline-sw";
 
 const require = createRequire(import.meta.url);
@@ -143,7 +144,13 @@ const framerMotionEntry = path.join(
 );
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), offlineServiceWorker(), dropUnmatchableGraphicalRules()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    libheifNoticePlugin(process.env),
+    offlineServiceWorker(),
+    dropUnmatchableGraphicalRules(),
+  ],
   resolve: {
     alias: [{ find: /^motion\/react$/, replacement: framerMotionEntry }],
   },

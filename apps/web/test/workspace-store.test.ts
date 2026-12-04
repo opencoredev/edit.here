@@ -331,6 +331,66 @@ describe("a database that stops taking writes", () => {
   });
 });
 
+describe("a thumbnail saved by a tab that was still decoding", () => {
+  const thumbA = "data:image/png;base64,QQ==";
+  const thumbB = "data:image/png;base64,Qg==";
+
+  it("keeps the layer and picture another tab saved meanwhile", async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await inTab(a, (s) =>
+      s.saveWorkspace(
+        { ...record({ id: "heic" }), thumbnail: Promise.resolve(null) },
+        { activate: true },
+      ),
+    );
+    const layer = { id: "l1", name: "layer.png", type: "image/png", blob: new Blob(["layer"]) };
+    expect(
+      await inTab(b, async (s) => {
+        expect((await s.loadWorkspaceById("heic"))?.state).toBeNull();
+        return s.saveWorkspace(
+          {
+            ...record({ id: "heic", state: { layers: ["l1"] } }),
+            extraFiles: [layer],
+            thumbnail: Promise.resolve(thumbB),
+          },
+          { activate: true },
+        );
+      }),
+    ).toBe(true);
+    await inTab(a, async (s) => {
+      s.saveWorkspaceThumbnail("heic", Promise.resolve(thumbA));
+      await s.listRecentWorkspaces();
+    });
+    const saved = await inTab(await openTab(), (s) => s.loadWorkspaceById("heic"));
+    expect(saved?.state).toEqual({ layers: ["l1"] });
+    expect(saved?.extraFiles.map((extra) => extra.id)).toEqual(["l1"]);
+    expect(await saved?.extraFiles[0]?.blob.text()).toBe("layer");
+    expect(saved?.thumbnail).toBe(thumbB);
+  });
+
+  it("sets the picture when none is saved, and leaves the state alone", async () => {
+    const a = await openTab();
+    const b = await openTab();
+    await inTab(a, (s) =>
+      s.saveWorkspace(
+        { ...record({ id: "heic" }), thumbnail: Promise.resolve(null) },
+        { activate: true },
+      ),
+    );
+    await inTab(b, (s) =>
+      s.saveWorkspace(record({ id: "heic", state: { layers: [] } }), { activate: true }),
+    );
+    await inTab(a, async (s) => {
+      s.saveWorkspaceThumbnail("heic", Promise.resolve(thumbA));
+      await s.listRecentWorkspaces();
+    });
+    const saved = await inTab(await openTab(), (s) => s.loadWorkspaceById("heic"));
+    expect(saved?.state).toEqual({ layers: [] });
+    expect(saved?.thumbnail).toBe(thumbA);
+  });
+});
+
 describe("a write that throws partway", () => {
   it("rolls back the whole save, so the last revision keeps its files", async () => {
     const tab = await openTab();

@@ -707,6 +707,13 @@ export function App() {
     [session, sessionFile, warnUnsaved],
   );
 
+  const onSaveThumbnail = useCallback(
+    (thumbnail: Promise<string | null>) => {
+      if (session !== null) saveWorkspaceThumbnail(session.id, thumbnail);
+    },
+    [session],
+  );
+
   // The rest of a multi-file drop or paste goes to the new editor once it can take files.
   useEffect(() => {
     const pending = pendingAppend.current;
@@ -1029,6 +1036,7 @@ export function App() {
                           onReplaceFile={openFile}
                           colorMode={colorMode}
                           onPersistState={onPersistState}
+                          onSaveThumbnail={onSaveThumbnail}
                           onMediaError={onMediaError}
                           {...(restoring
                             ? { initialState: restore.state, initialExtraFiles: restore.extraFiles }

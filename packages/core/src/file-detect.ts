@@ -10,6 +10,8 @@ const EXTENSION_KINDS: Readonly<Record<string, MediaKind>> = {
   gif: "image",
   avif: "image",
   bmp: "image",
+  heic: "image",
+  heif: "image",
   mp4: "video",
   webm: "video",
   mov: "video",
