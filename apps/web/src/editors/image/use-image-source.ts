@@ -50,12 +50,14 @@ export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<Dec
       colorSpace = source.colorSpace;
       break;
     case "cmyk": {
-      const { decodeCmykJpeg } = await import("../../lib/cmyk-decode");
-      full = await decodeCmykJpeg(file, signal).catch((cause: unknown) => {
-        if (signal?.aborted === true) throw cause;
-        return browserDecode();
-      });
-      colorSpace = "display-p3";
+      const converted = await import("../../lib/cmyk-decode")
+        .then(({ decodeCmykJpeg }) => decodeCmykJpeg(file, signal))
+        .catch((cause: unknown) => {
+          if (signal?.aborted === true) throw cause;
+          return null;
+        });
+      full = converted ?? (await browserDecode());
+      colorSpace = converted === null ? "srgb" : "display-p3";
       break;
     }
     default: {

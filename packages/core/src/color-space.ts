@@ -34,6 +34,11 @@ const SRGB_COLORANTS = [
 ] as const;
 /** Different sRGB profiles round their colorants differently; real wide gamuts are far off. */
 const COLORANT_TOLERANCE = 0.003;
+/** Profile IDs of the ICC registry's sRGB v4 profiles, which describe sRGB with lookup tables only. */
+const SRGB_PROFILE_IDS: ReadonlySet<string> = new Set([
+  "34562abf994ccd066d2c5721d0d68c5d",
+  "fc66337837e2886bfd72e9838228f1b8",
+]);
 
 /** sRGB's white, red, green and blue chromaticities, as a PNG cHRM chunk lists them. */
 const SRGB_CHROMATICITIES = [0.3127, 0.329, 0.64, 0.33, 0.3, 0.6, 0.15, 0.06] as const;
@@ -242,12 +247,14 @@ function iccColorants(profile: Uint8Array): number[][] | null {
 }
 
 /**
- * The working space for an ICC profile. An RGB profile whose colorants are sRGB's stays in sRGB
- * whatever its tone curve; any other RGB profile, including one with only lookup tables, needs
- * Display P3. Gray and other profiles stay in sRGB, which holds every gray.
+ * The working space for an ICC profile. An RGB profile whose colorants are sRGB's, or one of the
+ * registry's sRGB v4 profiles, stays in sRGB whatever its tone curve; any other RGB profile,
+ * including one with only lookup tables, needs Display P3. Gray and other profiles stay in sRGB, which holds every gray.
  */
 export function iccWorkingColorSpace(profile: Uint8Array): WorkingColorSpace {
   if (profile.length < 132 || ascii(profile, 16, 4) !== "RGB ") return "srgb";
+  const id = Array.from(profile.subarray(84, 100), (b) => b.toString(16).padStart(2, "0")).join("");
+  if (SRGB_PROFILE_IDS.has(id)) return "srgb";
   const colorants = iccColorants(profile);
   if (colorants === null) return "display-p3";
   const srgb = colorants.every((xyz, i) =>

@@ -147,6 +147,17 @@ const segment = (index: number, bytes: readonly number[]) => [
   ...bytes,
 ];
 
+const lutProfile = (id: string) => {
+  const profile = new Uint8Array(132);
+  profile.set(ascii("RGB "), 16);
+  profile.set(ascii("Lab "), 20);
+  profile.set(
+    id.match(/../g)!.map((byte) => Number.parseInt(byte, 16)),
+    84,
+  );
+  return { kind: "icc", profile } as const;
+};
+
 describe("CMYK to Display P3", () => {
   it("matches LittleCMS on every patch of the press profile fixture", () => {
     const profile = new Uint8Array(readFileSync(`${fixtures}cmyk.jpg.icc`));
@@ -241,5 +252,11 @@ describe("color declarations", () => {
       const profile = new Uint8Array(readFileSync(`${fixtures}${file}`));
       expect({ file, space: workingColorSpace({ kind: "icc", profile }) }).toEqual({ file, space });
     }
+  });
+
+  it("keeps the registry's lookup-table sRGB v4 profiles in sRGB and other ones in Display P3", () => {
+    expect(workingColorSpace(lutProfile("34562abf994ccd066d2c5721d0d68c5d"))).toBe("srgb");
+    expect(workingColorSpace(lutProfile("fc66337837e2886bfd72e9838228f1b8"))).toBe("srgb");
+    expect(workingColorSpace(lutProfile("00112233445566778899aabbccddeeff"))).toBe("display-p3");
   });
 });
