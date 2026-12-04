@@ -12,6 +12,9 @@ export type PngColorTag =
   | { readonly kind: "icc"; readonly profile: Uint8Array }
   | { readonly kind: "cicp"; readonly primaries: number; readonly transfer: number };
 
+/** Straight-alpha RGBA rows, as `ImageData` holds them. */
+export type Pixels = Pick<ImageData, "width" | "height" | "data">;
+
 const SIGNATURE: Bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const COLOR_RGBA = 6;
 /** The largest stored deflate block. */
@@ -52,7 +55,7 @@ function chunk(type: string, data: Bytes): readonly Bytes[] {
 }
 
 /** The scanlines of `pixels`, each behind filter byte 0, as a zlib stream of stored blocks. */
-function storedZlib(pixels: ImageData): Bytes {
+function storedZlib(pixels: Pixels): Bytes {
   const row = pixels.width * 4;
   const rawLength = pixels.height * (row + 1);
   const blocks = Math.max(1, Math.ceil(rawLength / STORED_BLOCK));
@@ -130,7 +133,7 @@ async function tagChunk(tag: PngColorTag): Promise<readonly Bytes[]> {
 }
 
 /** A PNG holding exactly `pixels` (straight alpha) that declares them to be in `tag`'s space. */
-export async function taggedPng(pixels: ImageData, tag: PngColorTag): Promise<Blob> {
+export async function taggedPng(pixels: Pixels, tag: PngColorTag): Promise<Blob> {
   const header = new Uint8Array(13);
   const view = new DataView(header.buffer);
   view.setUint32(0, pixels.width);

@@ -77,7 +77,7 @@ function jpegDeclaration(bytes: Uint8Array): ColorDeclaration {
     at = end;
   }
   if (parts.size === 0) return NONE;
-  const ordered = [...parts.entries()].sort(([a], [b]) => a - b).map(([, part]) => part);
+  const ordered = [...parts.entries()].toSorted(([a], [b]) => a - b).map(([, part]) => part);
   return { kind: "icc", profile: concat(ordered) };
 }
 
