@@ -224,16 +224,28 @@ const rows: {
 }[] = [];
 
 describe("smart-render score", () => {
-  test("case list is complete and the floor is below a full re-encode", () => {
+  test("case list is complete and every fixture whose codec can be copied has cases that copy", () => {
     expect(cases.length).toBe(EXPECTED_CASES);
     const floors = cases.map((c) => {
       const gop = GOPS[c.fixture];
       return gop === undefined ? -1 : floorFor(c, gop);
     });
-    const frames = cases.map((c) => c.ranges.reduce((n, r) => n + r.end - r.first, 0));
     expect(floors.every((f) => f >= 0)).toBe(true);
-    const below = floors.filter((f, i) => f < (frames[i] ?? 0)).length;
-    expect(below).toBeGreaterThan(cases.length / 2);
+    const copying = new Set(
+      cases
+        .filter((c, i) => (floors[i] ?? 0) < c.ranges.reduce((n, r) => n + r.end - r.first, 0))
+        .map((c) => c.fixture),
+    );
+    const copyable = new Set(
+      cases
+        .filter((c) => {
+          const gop = GOPS[c.fixture];
+          return gop !== undefined && !c.transform && codecCopies(gop.codec, c.format);
+        })
+        .map((c) => c.fixture),
+    );
+    expect(copyable.size).toBeGreaterThan(0);
+    expect([...copyable].filter((f) => !copying.has(f))).toEqual([]);
   });
 
   for (const c of cases) {
