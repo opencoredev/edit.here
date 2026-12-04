@@ -19,15 +19,15 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { parseFixtureArgs } from "./fixture-args.mjs";
 
-const here = path.dirname(new URL(import.meta.url).pathname);
-const set = process.argv.includes("--set")
-  ? process.argv[process.argv.indexOf("--set") + 1]
-  : "all";
-if (set !== "main" && set !== "holdout" && set !== "all") {
-  console.error("--set must be main, holdout or all, got " + String(set));
+const parsed = parseFixtureArgs(process.argv.slice(2));
+if (parsed.kind === "invalid") {
+  console.error(parsed.message + "\nusage: node make-format-fixtures.mjs [--set main|holdout|all]");
   process.exit(2);
 }
+const set = parsed.set;
+const here = path.dirname(new URL(import.meta.url).pathname);
 const scratch = mkdtempSync(path.join(tmpdir(), "format-fixtures-"));
 process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
 const FP = 32;
