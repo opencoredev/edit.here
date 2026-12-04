@@ -417,16 +417,57 @@ function pageHelpers(BLACK) {
       [...document.querySelectorAll("img")].filter(
         (img) => visible(img) && img.src.startsWith("data:"),
       ).length,
-    /** The state of the newest Home card for a file: "ok", or what is wrong with its thumbnail. */
-    recentThumbnail: (name) => {
-      const card = [...document.querySelectorAll("button[aria-label]")].find(
-        (b) => visible(b) && b.getAttribute("aria-label").startsWith("Open " + name + ", "),
-      );
-      if (card === undefined) return "no Home card";
-      const img = card.querySelector("img");
-      if (img === null) return "no thumbnail";
-      if (!img.complete) return "thumbnail still loading";
-      if (img.naturalWidth === 0) return "broken thumbnail";
+    /** The project saved last (its IndexedDB header), or null when none can be read. */
+    newestProject: () =>
+      new Promise((resolve) => {
+        const open = indexedDB.open("edit-here-db");
+        open.onerror = () => resolve(null);
+        open.onsuccess = () => {
+          const db = open.result;
+          const rows = [];
+          let request;
+          try {
+            request = db.transaction("projects", "readonly").objectStore("projects").openCursor();
+          } catch {
+            db.close();
+            resolve(null);
+            return;
+          }
+          request.onerror = () => {
+            db.close();
+            resolve(null);
+          };
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (cursor !== null) {
+              rows.push({ ...cursor.value, id: String(cursor.key) });
+              cursor.continue();
+              return;
+            }
+            db.close();
+            const newest = rows.toSorted((a, b) => b.updatedAt - a.updatedAt)[0];
+            resolve(
+              newest === undefined
+                ? null
+                : { id: newest.id, fileName: newest.fileName, thumbnail: newest.thumbnail ?? null },
+            );
+          };
+        };
+      }),
+    /** "ok" when the project saved last is a new one for this file with a picture as its thumbnail. */
+    projectThumbnail: async (name, previousId) => {
+      const project = await window.__bench.newestProject();
+      if (project === null) return "no saved project";
+      if (project.id === previousId) return "no new saved project";
+      if (project.fileName !== name) return "the newest saved project is " + project.fileName;
+      if (project.thumbnail === null) return "no thumbnail";
+      const img = new Image();
+      img.src = project.thumbnail;
+      try {
+        await img.decode();
+      } catch {
+        return "broken thumbnail";
+      }
       return luma(img, 0, 0, img.naturalWidth, img.naturalHeight) < BLACK
         ? "black thumbnail"
         : "ok";
@@ -571,7 +612,10 @@ const MAGIC = {
     b.subarray(0, 4).toString("latin1") === "RIFF" &&
     b.subarray(8, 12).toString("latin1") === "WEBP",
   mp4: (b) => b.subarray(4, 8).toString("latin1") === "ftyp",
-  webm: (b) => b.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])),
+  // Matroska shares the EBML signature; WebM names itself in the header's DocType.
+  webm: (b) =>
+    b.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) &&
+    b.subarray(0, 64).includes(Buffer.from("webm")),
 };
 
 function serveDist(dist) {
@@ -611,6 +655,31 @@ function serveDist(dist) {
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
+
+/** Whether a fixture has an audio track, by path relative to bench/fixtures. */
+const hasAudio = (() => {
+  const known = new Map();
+  return (file) => {
+    if (!known.has(file)) {
+      const out = execFileSync(
+        "ffprobe",
+        [
+          "-v",
+          "error",
+          "-select_streams",
+          "a",
+          "-show_entries",
+          "stream=index",
+          "-of",
+          "csv=p=0",
+        ].concat(path.join(fixtureRoot, file)),
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      );
+      known.set(file, out.trim() !== "");
+    }
+    return known.get(file);
+  };
+})();
 
 /** Frames of an exported file whose every sampled pixel is black, and how many were decoded. */
 function blackFrames(file) {
@@ -704,6 +773,8 @@ async function runLane(env, lane, jobs) {
   const sessions = new Map();
   const pausedOnce = new Set();
   const state = { downloads: [], choosers: 0, lastChooser: null, shimFailures: 0 };
+  /** Worker sessions, so one that never paused for the shim counts as unmeasured. */
+  const attachedWorkers = new Set();
   const rows = [];
   const { browserContextId } = await browser.send("Target.createBrowserContext", {
     disposeOnDetach: true,
@@ -808,7 +879,14 @@ async function runLane(env, lane, jobs) {
           );
         }
         calls.push(browser.send("Runtime.runIfWaitingForDebugger", {}, child));
-        await withTimeout(Promise.allSettled(calls), 5_000, "worker attach").catch(() => {});
+        const settled = await withTimeout(Promise.allSettled(calls), 5_000, "worker attach").catch(
+          () => null,
+        );
+        if (type === "worker" || type === "shared_worker") {
+          attachedWorkers.add(child);
+          if (settled === null || settled.slice(2, 4).some((s) => s.status === "rejected"))
+            state.shimFailures++;
+        }
       }
       if (method === "Target.detachedFromTarget" && params.sessionId)
         sessions.delete(params.sessionId);
@@ -895,7 +973,7 @@ async function runLane(env, lane, jobs) {
       const msgs = await bench("messages()").catch(() => []);
       return "no output" + (msgs.length ? ": " + msgs[0].slice(0, 100) : "");
     }
-    // A browser that can't encode MP4's audio gets WebM in its place; the app says so.
+    // A browser that can't encode MP4's audio gets WebM in its place for a source with sound.
     const want =
       job.action === "copy" || job.action === "frame"
         ? []
@@ -903,7 +981,9 @@ async function runLane(env, lane, jobs) {
           ? [job.action === "draw" ? "png" : job.action]
           : job.action === "webm"
             ? ["webm"]
-            : ["mp4", "webm"];
+            : hasAudio(job.file)
+              ? ["mp4", "webm"]
+              : ["mp4"];
     if (got.clip) {
       if (want.length > 0) return "expected a " + want[0] + " download, got a clipboard image";
       return got.clip.black ? "black clipboard image" : null;
@@ -927,6 +1007,7 @@ async function runLane(env, lane, jobs) {
   };
 
   const runJob = async (job) => {
+    const previous = (await bench("newestProject()").catch(() => null))?.id ?? null;
     // Open.
     const choosers = state.choosers;
     await click(
@@ -1034,13 +1115,17 @@ async function runLane(env, lane, jobs) {
     );
     if (!(await waitFor(() => bench("home()").catch(() => false), 15_000)))
       throw new Error("Home never came back after Close");
-    const name = JSON.stringify(path.basename(job.file));
+    const check =
+      "projectThumbnail(" +
+      JSON.stringify(path.basename(job.file)) +
+      ", " +
+      JSON.stringify(previous) +
+      ")";
     const thumb = await waitFor(
-      async () =>
-        (await bench("recentThumbnail(" + name + ")").catch(() => null)) === "ok" ? "ok" : null,
-      10_000,
+      async () => ((await bench(check).catch(() => null)) === "ok" ? "ok" : null),
+      15_000,
     );
-    if (thumb === null) return "Home: " + (await bench("recentThumbnail(" + name + ")"));
+    if (thumb === null) return "saved project: " + (await bench(check).catch(String));
     await sleep(200);
     return null;
   };
@@ -1153,7 +1238,8 @@ async function runLane(env, lane, jobs) {
       rows,
       reports,
       unmeasured,
-      shimFailures: state.shimFailures,
+      shimFailures:
+        state.shimFailures + [...attachedWorkers].filter((sid) => !pausedOnce.has(sid)).length,
       workers: workerUrls.length,
       workerUrls,
       thumbs,
@@ -1259,13 +1345,13 @@ async function main() {
   const jsonOut = arg("--json");
   const holdout = process.argv.includes("--holdout");
   const trace = process.argv.includes("--trace");
+  for (const name of ["--files", "--settle"])
+    if (arg(name) !== null && !/^\d+$/.test(arg(name)))
+      throw new Error(name + " must be a whole number, got " + JSON.stringify(arg(name)));
   const settle = arg("--settle") === null ? SETTLE_MS : Number(arg("--settle"));
   const total =
     arg("--files") === null ? (holdout ? HOLDOUT_FILES : FILES) : Number(arg("--files"));
-  if (!Number.isInteger(total) || total < 1)
-    throw new Error("--files must be a positive whole number, got " + arg("--files"));
-  if (!Number.isFinite(settle) || settle < 0)
-    throw new Error("--settle must be a number of milliseconds, got " + arg("--settle"));
+  if (total < 1) throw new Error("--files must be at least 1");
   const chromePath = findChrome();
   if (chromePath === null)
     throw new Error(
