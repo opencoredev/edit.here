@@ -28,9 +28,11 @@
  *
  * Score: SCORE <live handles + 100 per failed file>. A file fails when it can't be opened, edited,
  * exported or closed, when an export, copy, filmstrip tile or Home thumbnail is black or missing
- * (a frame closed too early; Home's thumbnail is judged from a screenshot of where it paints, so
- * CSS that hides, clips or darkens it counts as missing), when a video export of a source with sound lacks its audio track or
- * changes its channel count (or keeps a track after the edit muted every clip), or when it never
+ * (a frame closed too early; an export is judged composited onto black, so a transparent one
+ * counts as black; every column of the filmstrip must be drawn; Home's thumbnail is judged from a
+ * screenshot of where it paints, so CSS that hides, clips or darkens it counts as missing), when
+ * a video export of a source with sound lacks its audio track or changes its channel count (or
+ * keeps a track after the edit muted every clip), or when it never
  * ran. HEAP_DELTA_MB is the JS heap of each page after garbage collection at the end, minus the
  * same after its first WARMUP files, averaged over the pages; it is reported, not scored.
  * --holdout runs a disjoint file set in another order and prints the same lines with HOLDOUT_ in
@@ -396,10 +398,27 @@ function pageHelpers(BLACK, THUMB_DIFF) {
         .filter(visible)
         .map((el) => (el.innerText || el.textContent || "").trim().replace(/\s+/g, " "))
         .filter((t) => t.length > 0),
-    /** Every eighth of the filmstrip drawn and not black: "ok", or what is wrong. */
+    /**
+     * Every column of the filmstrip drawn and every eighth of it not black: "ok", or what is
+     * wrong. Tiles cover their slots edge to edge, so a run of undrawn columns is a missing tile.
+     */
     filmstrip: () => {
       const c = filmstrip();
       if (!c) return "no filmstrip";
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      const d = ctx.getImageData(0, 0, c.width, c.height).data;
+      const gaps = [];
+      let gap = -1;
+      for (let x = 0; x <= c.width; x++) {
+        let drawn = x === c.width;
+        for (let y = 0; !drawn && y < c.height; y++) drawn = d[(y * c.width + x) * 4 + 3] >= 128;
+        if (!drawn && gap < 0) gap = x;
+        if (drawn && gap >= 0) {
+          if (x - gap > 1) gaps.push("gap " + gap + "-" + x + "/" + c.width);
+          gap = -1;
+        }
+      }
+      if (gaps.length > 0) return gaps.join(",");
       const slots = 8;
       const bad = [];
       for (let i = 0; i < slots; i++) {
@@ -813,7 +832,10 @@ const sourceAudio = (() => {
 
 const hasAudio = (file) => sourceAudio(file).length > 0;
 
-/** Frames of an exported file whose every sampled pixel is black, and how many were decoded. */
+/**
+ * Frames of an exported file whose every sampled pixel is black once composited onto black (so a
+ * transparent image counts as black), and how many were decoded.
+ */
 function blackFrames(file) {
   const out = execFileSync(
     "ffmpeg",
@@ -825,7 +847,7 @@ function blackFrames(file) {
       "-map",
       "0:v:0",
       "-vf",
-      "scale=64:36,signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-",
+      "format=gbrap,premultiply=inplace=1,scale=64:36,signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-",
       "-f",
       "null",
       "-",
@@ -1136,7 +1158,7 @@ async function runLane(env, lane, jobs) {
     const audio = job.kind === "video" ? audioTracks(file) : [];
     rmSync(file, { force: true });
     if (frames === 0) return "export has no decodable frames";
-    if (black > 0) return black + " of " + frames + " exported frames black";
+    if (black > 0) return black + " of " + frames + " exported frames black or transparent";
     if (job.kind === "video") {
       // "play" mutes every clip, and an export with every clip muted writes no audio track.
       const expected = job.action === "play" ? [] : sourceAudio(job.file).slice(0, 1);
