@@ -271,6 +271,7 @@ function ImageWorkspace({
   initialState,
   initialExtraFiles,
   onPersistState,
+  onSaveThumbnail,
 }: EditorCommonProps & { image: DecodedImage }) {
   const [platform] = useState(detectPlatform);
   const [restore] = useState(() => {
@@ -583,17 +584,18 @@ function ImageWorkspace({
   );
   // The shell makes Home's thumbnail of a newly opened file, but can't draw a photo only libheif
   // decodes; save one from here once. Only before the project's first edit: an edited project
-  // already has one, and its saved layers may still be loading.
+  // already has one, and its saved layers may still be loading. It sets the thumbnail alone and
+  // only when none is saved, so a layer another tab added meanwhile is kept.
   const savedHeifThumbnail = useRef(false);
   const unedited = initialState === undefined || initialState === null;
   useEffect(() => {
     if (image.native || !unedited || savedHeifThumbnail.current) return;
-    if (onPersistState === undefined) return;
+    if (onSaveThumbnail === undefined) return;
     const thumbnail = thumbnailOf(persisted.state);
     if (thumbnail === undefined) return;
     savedHeifThumbnail.current = true;
-    onPersistState({ state: persisted.state, extraFiles: persisted.files, thumbnail });
-  }, [image, unedited, onPersistState, persisted, thumbnailOf]);
+    onSaveThumbnail(thumbnail);
+  }, [image, unedited, onSaveThumbnail, persisted, thumbnailOf]);
 
   // --- export and copy ----------------------------------------------------------------------
   // Load the export worker once the editor is up, so the first Copy or Export doesn't wait for it.

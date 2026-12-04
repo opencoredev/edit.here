@@ -107,6 +107,11 @@ export type EditorCommonProps = {
    */
   onPersistState?: (snapshot: PersistSnapshot) => void;
   /**
+   * Give the saved project a Home thumbnail if it has none yet. Only the thumbnail is written, so a
+   * newer save from another tab keeps its state and files.
+   */
+  onSaveThumbnail?: (thumbnail: Promise<string | null>) => void;
+  /**
    * The file could not be loaded or decoded. The shell closes the editor and shows `message`
    * on Home, next to Choose file.
    */

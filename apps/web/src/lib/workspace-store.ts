@@ -1034,7 +1034,10 @@ async function writeQueuedSave({ record, activate, onUnsaved }: QueuedSave): Pro
   return true;
 }
 
-/** Sets project `id`'s thumbnail, if the project is still saved. */
+/**
+ * Gives project `id` a thumbnail if it is still saved and has none. It writes only the thumbnail,
+ * so a newer save from another tab keeps its state, files and picture.
+ */
 export function saveWorkspaceThumbnail(id: string, thumbnail: Promise<string | null>): void {
   void enqueue(async () => {
     const url = await withTimeout(thumbnail, THUMBNAIL_WAIT_MS, null);
@@ -1044,7 +1047,8 @@ export function saveWorkspaceThumbnail(id: string, thumbnail: Promise<string | n
     const done = transactionDone(tx);
     const projects = tx.objectStore(PROJECTS);
     const header = decodeHeader(await requestValue(projects.get(id)));
-    if (header !== null) projects.put({ ...header, thumbnail: url }, id);
+    if (header !== null && header.thumbnail === null)
+      projects.put({ ...header, thumbnail: url }, id);
     await done;
   }, undefined);
 }

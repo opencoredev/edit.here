@@ -31,13 +31,14 @@ build-emscripten.sh (libheif commit 413e2a8) with Emscripten 3.1.61 in
   Wrapper source: https://github.com/catdad-experiments/libheif-js
 
 Using a modified libheif (LGPL-3.0 section 4(d)(0)): edit.here's complete source, under the MIT
-license, is at https://github.com/opencoredev/edit.here; this site is built from its main branch,
-and apps/web/package.json and pnpm-lock.yaml pin libheif-js 1.23.5. To run edit.here with your
-own libheif or libde265:
+license, is at https://github.com/opencoredev/edit.here.
+{{SOURCE_REVISION}}
+That source's apps/web/package.json and pnpm-lock.yaml pin libheif-js 1.23.5. To run edit.here
+with your own libheif or libde265:
 
   1. Build libheif.js and libheif.wasm with libheif's build-emscripten.sh (as the build repo above
      does) and put them in a copy of the libheif-js package, under libheif-wasm/.
-  2. In a checkout of edit.here: pnpm install, then
+  2. In a checkout of that commit: pnpm install, then
      pnpm --filter @edit-here/web add libheif-js@file:/path/to/your/libheif-js
   3. pnpm --filter @edit-here/web build, and serve apps/web/dist from any static host.
 
