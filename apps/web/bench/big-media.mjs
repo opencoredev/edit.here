@@ -138,7 +138,8 @@ const P48 = [6048, 8064];
 const P100 = [11552, 8664];
 
 /**
- * Layer edits: the base edited lightly, two full-size photos drawn over it, a stroke on top.
+ * Layer edits: the base edited lightly, two full-size photos drawn over it, a stroke on top;
+ * onP12Blur instead blurs the whole base under them.
  * `extras` are the pictures stored with the project; the last one of each set is never drawn.
  */
 const LAYER_EDITS = {
@@ -162,6 +163,18 @@ const LAYER_EDITS = {
       layer("bm-l2", "bm-x2", ...P48, { x: 0.5, y: 0.1, width: 0.45, height: 0.8 }) +
       "," +
       "{ id: 'bm-a1', kind: 'arrow', color: '#ffcc00', size: 0.006, from: { x: 0.8, y: 0.15 }, to: { x: 0.6, y: 0.4 } }]," +
+      " selectedAnnotationId: null, transparent: false })",
+    extras: { "bm-x1": "p48.jpg", "bm-x2": "p48.jpg", "bm-x3": "p48.jpg" },
+  },
+  onP12Blur: {
+    body:
+      "({ ...s, tool: 'select', redactions: [" +
+      "{ id: 'bm-r1', rect: { x: 0, y: 0, width: 1, height: 1 }, style: 'blur', intensity: 0.7 }]," +
+      " selectedRedactionId: null, annotations: [" +
+      layer("bm-l1", "bm-x1", ...P48, { x: 0.05, y: 0.05, width: 0.5, height: 0.89 }) +
+      "," +
+      layer("bm-l2", "bm-x2", ...P48, { x: 0.5, y: 0.1, width: 0.45, height: 0.8 }) +
+      "]," +
       " selectedAnnotationId: null, transparent: false })",
     extras: { "bm-x1": "p48.jpg", "bm-x2": "p48.jpg", "bm-x3": "p48.jpg" },
   },
@@ -247,6 +260,15 @@ CASES.push(
     psnr: 30,
   },
   {
+    id: "p12/layers-blur-jpeg",
+    set: "main",
+    file: "p12.jpg",
+    edits: "onP12Blur",
+    action: "export",
+    format: "jpeg",
+    psnr: 30,
+  },
+  {
     id: "h64/layers-png",
     set: "holdout",
     file: "h64.jpg",
@@ -292,7 +314,7 @@ CASES.push(
     psnr: 40,
   },
 );
-const EXPECTED = { main: 19, holdout: 5 };
+const EXPECTED = { main: 20, holdout: 5 };
 
 const FAILURE =
   /fail|error|went wrong|couldn['’]?t|could not|can['’]?t|cannot|unable|problem|crash|too (large|big)/i;

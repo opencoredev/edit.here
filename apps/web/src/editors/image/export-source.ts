@@ -23,14 +23,47 @@ import { headerSize, withoutOrientation, type ImageHeader } from "../../lib/imag
 import { context2d, createCanvas, exportImageBlob, layoutForState } from "./render";
 import { exportImageStrips, isStripFormat } from "./strip-export";
 
-export type ExportSource =
-  /** The file itself, which the browser decodes. */
-  | { readonly kind: "file"; readonly file: Blob; readonly header: ImageHeader }
-  /** Pixels already decoded and oriented. */
-  | { readonly kind: "bitmap"; readonly bitmap: ImageBitmap };
+/** The file itself, which the browser decodes. */
+export type FileSource = {
+  readonly kind: "file";
+  readonly file: Blob;
+  readonly header: ImageHeader;
+};
 
-/** A source another owner can take: a bitmap is copied, so the caller keeps its own; a file is shared. */
-export async function copySource(source: ExportSource): Promise<ExportSource> {
+export type ExportSource =
+  | FileSource
+  | {
+      readonly kind: "bitmap";
+      /** Pixels already decoded and oriented. */
+      readonly bitmap: ImageBitmap;
+      /**
+       * The JPEG or PNG they were decoded from, in a browser that limits canvases: an export in
+       * strips reads it a region at a time instead, so no full-size copy is made for it.
+       */
+      readonly file?: FileSource | undefined;
+    };
+
+/** Whether an export of these pictures draws in strips: a picture is a file and the format streams. */
+export function drawsInStrips(args: {
+  readonly source: ExportSource;
+  readonly layers: ReadonlyMap<string, ExportSource>;
+  readonly format: ImageExportFormat;
+}): boolean {
+  const files = [args.source, ...args.layers.values()].some((picture) => picture.kind === "file");
+  return files && isStripFormat(args.format);
+}
+
+/** What an export in strips reads of a picture: its file when it has one. */
+function stripSource(source: ExportSource): ExportSource {
+  return source.kind === "bitmap" && source.file !== undefined ? source.file : source;
+}
+
+/**
+ * A source another owner can take: a bitmap is copied, so the caller keeps its own; a file is
+ * shared, and so is a bitmap's file when the export draws in strips.
+ */
+export async function copySource(source: ExportSource, strips = false): Promise<ExportSource> {
+  if (strips) source = stripSource(source);
   switch (source.kind) {
     case "bitmap":
       return { kind: "bitmap", bitmap: await createImageBitmap(source.bitmap) };
@@ -171,11 +204,12 @@ export function sourceBitmaps(sources: readonly ExportSource[]): ImageBitmap[] {
 
 /**
  * A layer's file decoded whole at scale of its size and oriented, so a large picture drawn small
- * holds about the pixels it is drawn at.
+ * holds about the pixels it is drawn at. Once `signal` aborts, a decoded picture is not turned.
  */
 async function openScaled(
   source: Extract<ExportSource, { kind: "file" }>,
   scale: number,
+  signal: AbortSignal | undefined,
 ): Promise<OpenedImage> {
   const { header } = source;
   // Turned here rather than by the browser, which may apply the resize before or after turning.
@@ -189,6 +223,7 @@ async function openScaled(
     return { image, close: () => image.close() };
   }
   try {
+    signal?.throwIfAborted();
     const size = { width: image.width, height: image.height };
     const turn = orientationMatrix(orientation, size);
     const turned = affineRectBounds(turn, { x: 0, y: 0, ...size });
@@ -250,7 +285,7 @@ function fileScales(args: {
 /**
  * Renders the result at full resolution and encodes it. When the base image or a drawn layer is
  * a file and the format streams, the result is drawn in strips (`strip-export.ts`), reading every
- * picture a region at a time.
+ * picture, or the file a bitmap was decoded from, a region at a time.
  * Otherwise the base is decoded whole for `exportImageBlob`, and a layer's file no larger than
  * it is drawn. Only drawn layers are read; once `signal` aborts, no further picture is decoded,
  * and everything decoded here is let go.
@@ -261,13 +296,14 @@ export async function exportWithSources(
 ): Promise<Blob> {
   const { source, sourceSize, state, format } = args;
   const layers = drawnLayers(state, args.layers);
-  const files = [source, ...layers.values()].some((picture) => picture.kind === "file");
-  if (files && isStripFormat(format)) {
+  if (drawsInStrips({ source, layers, format }) && isStripFormat(format)) {
     return exportImageStrips({
-      regions: sourceRegions(source),
+      regions: sourceRegions(stripSource(source)),
       sourceSize,
       state,
-      layers: new Map([...layers].map(([assetId, layer]) => [assetId, sourceRegions(layer)])),
+      layers: new Map(
+        [...layers].map(([assetId, layer]) => [assetId, sourceRegions(stripSource(layer))]),
+      ),
       format,
       signal,
     });
@@ -281,7 +317,7 @@ export async function exportWithSources(
       const scale = scales.get(assetId) ?? 1;
       const picture =
         layer.kind === "file" && scale < 1
-          ? await openScaled(layer, scale)
+          ? await openScaled(layer, scale, signal)
           : await openWhole(layer);
       opened.push(picture);
       decoded.set(assetId, picture.image);

@@ -49,8 +49,26 @@ function stateWith(layers: readonly ImageLayer[]): ImageDocumentState {
   return { ...createImageDocument(SOURCE), annotations: layers };
 }
 
-function fileLayer() {
-  return { kind: "file", file: new Blob(["jpeg"]), header: HEADER } as const;
+function fileLayer(header: ImageHeader = HEADER) {
+  return { kind: "file", file: new Blob(["jpeg"]), header } as const;
+}
+
+/** A canvas whose 2D context accepts any call, so exports draw without a browser. */
+function stubCanvas(): void {
+  const noop = (): undefined => undefined;
+  const context = new Proxy({}, { get: () => noop, set: () => true });
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      constructor(
+        public width: number,
+        public height: number,
+      ) {}
+      getContext(): unknown {
+        return context;
+      }
+    },
+  );
 }
 
 describe("exportWithSources decoding image layers", () => {
@@ -122,6 +140,36 @@ describe("exportWithSources decoding image layers", () => {
     expect(pageExport).not.toHaveBeenCalled();
   });
 
+  it("turns no EXIF-turned layer once cancelled during its scaled decode", async () => {
+    stubCanvas();
+    const { exportWithSources } = await import("../src/editors/image/export-source");
+    const controller = new AbortController();
+    const exporting = exportWithSources(
+      {
+        source: { kind: "bitmap", bitmap: new FakeBitmap() as unknown as ImageBitmap },
+        sourceSize: SOURCE,
+        state: stateWith([layer("a", { x: 0, y: 0, width: 0.25, height: 0.25 })]),
+        layers: new Map([["a", fileLayer({ ...HEADER, orientation: 6 })]]),
+        format: "image/webp",
+      },
+      controller.signal,
+    );
+    const failed = exporting.then(
+      () => null,
+      (cause: unknown) => cause,
+    );
+    await untilDecodes(1);
+    expect(decodes[0]?.args[1]).toMatchObject({ resizeQuality: "high" });
+    controller.abort();
+    const inFlight = decodes[0]?.settle();
+    const cause = await failed;
+    expect((cause as DOMException).name).toBe("AbortError");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(decodes).toHaveLength(1);
+    expect(inFlight?.closed).toBe(true);
+    expect(pageExport).not.toHaveBeenCalled();
+  });
+
   it("rejects a cancelled page export at once while a layer decodes, and decodes nothing after", async () => {
     vi.stubGlobal("Worker", undefined);
     const { exportImage } = await import("../src/editors/image/export-client");
@@ -154,21 +202,7 @@ describe("exportWithSources decoding image layers", () => {
   });
 
   it("stops reading layer regions once cancelled while drawing strips", async () => {
-    // A canvas whose 2D context accepts any call, so the strips draw without a browser.
-    const noop = (): undefined => undefined;
-    const context = new Proxy({}, { get: () => noop, set: () => true });
-    vi.stubGlobal(
-      "OffscreenCanvas",
-      class {
-        constructor(
-          public width: number,
-          public height: number,
-        ) {}
-        getContext(): unknown {
-          return context;
-        }
-      },
-    );
+    stubCanvas();
     const { exportWithSources } = await import("../src/editors/image/export-source");
     const controller = new AbortController();
     const exporting = exportWithSources(
@@ -204,6 +238,24 @@ describe("exportWithSources decoding image layers", () => {
     expect(decodes).toHaveLength(1);
     expect(inFlight?.closed).toBe(true);
     expect(pageExport).not.toHaveBeenCalled();
+  });
+
+  it("reads a bitmap's file in regions, rather than copying the bitmap, when drawing strips", async () => {
+    const { copySource, drawsInStrips } = await import("../src/editors/image/export-source");
+    const file = fileLayer();
+    const bitmap = new FakeBitmap() as unknown as ImageBitmap;
+    const source = { kind: "bitmap", bitmap, file } as const;
+    const layers = new Map([["a", fileLayer()]]);
+    expect(drawsInStrips({ source, layers, format: "image/jpeg" })).toBe(true);
+    expect(drawsInStrips({ source, layers: new Map(), format: "image/jpeg" })).toBe(false);
+    expect(drawsInStrips({ source, layers, format: "image/webp" })).toBe(false);
+    expect(await copySource(source, true)).toBe(file);
+    expect(decodes).toHaveLength(0);
+    const copying = copySource(source, false);
+    await untilDecodes(1);
+    expect(decodes[0]?.args).toEqual([bitmap]);
+    const copy = decodes[0]?.settle();
+    expect(await copying).toEqual({ kind: "bitmap", bitmap: copy });
   });
 
   it("decodes a layer file drawn smaller than its picture at the size it is drawn", async () => {

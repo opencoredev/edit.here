@@ -9,6 +9,7 @@ import { untilAborted } from "../../lib/abortable";
 import type { ExportRequest, ExportResponse } from "./export-protocol";
 import {
   copySource,
+  drawsInStrips,
   drawnLayers,
   exportWithSources,
   sourceBitmaps,
@@ -133,12 +134,13 @@ async function exportInWorker(
   const id = nextId;
   nextId += 1;
   // Copies, so the editor keeps its own bitmaps; transferring hands these to the worker.
+  const strips = drawsInStrips(args);
   const [source, layers] = await untilAborted(
     Promise.all([
-      copySource(args.source),
+      copySource(args.source, strips),
       Promise.all(
         [...args.layers].map(
-          async ([assetId, layer]) => [assetId, await copySource(layer)] as const,
+          async ([assetId, layer]) => [assetId, await copySource(layer, strips)] as const,
         ),
       ),
     ]),

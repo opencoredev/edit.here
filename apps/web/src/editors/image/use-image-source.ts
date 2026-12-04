@@ -70,14 +70,20 @@ function limitsCanvases(): boolean {
   return /Macintosh/.test(userAgent) && maxTouchPoints > 1;
 }
 
+function sameSize(a: ImageSize, b: ImageSize): boolean {
+  return a.width === b.width && a.height === b.height;
+}
+
 /**
  * Decodes an image file into what an export draws and a preview-sized bitmap: a large JPEG or PNG
- * stays a file in a browser that limits canvases, anything else is decoded at full size.
+ * stays a file in a browser that limits canvases, anything else is decoded at full size (there
+ * keeping its JPEG or PNG, which an export in strips reads instead).
  */
 export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<DecodedImage> {
   // A file whose start can't be read decodes the usual way, which reports the failure.
   const header = await readImageHeader(file).catch(() => null);
-  if (header !== null && isLargePhoto(header) && limitsCanvases()) {
+  const limited = limitsCanvases();
+  if (header !== null && isLargePhoto(header) && limited) {
     return decodeLargePhoto(file, header, signal);
   }
   // Decoding happens off the main thread; EXIF orientation is applied ("from-image"). A HEIC/HEIF
@@ -94,7 +100,11 @@ export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<Dec
   }
   const size = { width: full.width, height: full.height };
   const scale = scaleToFitEdge(size, PREVIEW_EDGE);
-  const source = { kind: "bitmap", bitmap: full } as const;
+  const fromFile =
+    limited && native && header !== null && sameSize(headerSize(header), size)
+      ? ({ kind: "file", file, header } as const)
+      : undefined;
+  const source = { kind: "bitmap", bitmap: full, file: fromFile } as const;
   if (scale === 1) return { source, preview: full, size, native };
   const preview = await createImageBitmap(full, {
     resizeWidth: Math.max(1, Math.round(size.width * scale)),

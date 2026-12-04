@@ -61,6 +61,10 @@
       "width": 4000,
       "height": 3000
     },
+    "p12/layers-blur-jpeg": {
+      "width": 4000,
+      "height": 3000
+    },
     "p100/copy": {
       "width": 7990,
       "height": 10358
@@ -81,13 +85,13 @@
       "width": 9797,
       "height": 5472
     },
-    "h64/layers-png": {
-      "width": 10800,
-      "height": 6128
-    },
     "htall/copy": {
       "width": 1418,
       "height": 26128
+    },
+    "h64/layers-png": {
+      "width": 10800,
+      "height": 6128
     }
   }
 }
