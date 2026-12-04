@@ -11,7 +11,10 @@ import {
 } from "@edit-here/core";
 import { exportImage } from "../src/editors/image/export-client";
 import type { ExportSource } from "../src/editors/image/export-source";
-import { closeDecodedImage, decodeImage } from "../src/editors/image/use-image-source";
+import * as imageSource from "../src/editors/image/use-image-source";
+
+/** What main's decodeImage returns; the timing bench runs this harness against main too. */
+type MainDecodedImage = { readonly full: ImageBitmap; readonly preview: ImageBitmap };
 
 export type SizeCase = {
   readonly fixture: string;
@@ -42,7 +45,8 @@ async function toBase64(blob: Blob): Promise<string> {
 async function run(spec: SizeCase, runs: number): Promise<SizeResult> {
   const response = await fetch("/bench/fixtures/size/" + spec.fixture);
   if (!response.ok) throw new Error("Fixture " + spec.fixture + ": HTTP " + response.status);
-  const image = await decodeImage(await response.blob());
+  const image = await imageSource.decodeImage(await response.blob());
+  const main = "source" in image ? null : (image as unknown as MainDecodedImage);
   const base = createImageDocument(image.size);
   const state: ImageDocumentState = {
     ...base,
@@ -51,7 +55,7 @@ async function run(spec: SizeCase, runs: number): Promise<SizeResult> {
     exportFormat: spec.format,
   };
   const args = {
-    source: image.source,
+    source: main === null ? image.source : (main.full as unknown as ExportSource),
     sourceSize: image.size,
     state,
     layers: new Map<string, ExportSource>(),
@@ -72,7 +76,11 @@ async function run(spec: SizeCase, runs: number): Promise<SizeResult> {
     if (last === null) throw new Error("No timed run.");
     return { base64: first, type: last.type, times, stable };
   } finally {
-    closeDecodedImage(image);
+    if (main === null) imageSource.closeDecodedImage(image);
+    else {
+      main.full.close();
+      if (main.preview !== main.full) main.preview.close();
+    }
   }
 }
 

@@ -13,8 +13,8 @@ export const PREVIEW_EDGE = 2560;
 
 export type DecodedImage = {
   /**
-   * What an export draws: the file for a large JPEG or PNG, decoded again only while exporting,
-   * otherwise the full-resolution bitmap.
+   * What an export draws: the file for a large JPEG or PNG in a browser that limits canvases,
+   * decoded again only while exporting, otherwise the full-resolution bitmap.
    */
   readonly source: ExportSource;
   /** Downscaled copy for the live preview (the source's bitmap when the image is small). */
@@ -57,13 +57,29 @@ async function decodeLargePhoto(
 }
 
 /**
+ * Whether this browser limits canvases the way phones do (iOS Safari: 16.7 MP each and a few
+ * hundred MB in all), so a large photo must export in strips. An iPad asking for desktop sites
+ * reports a Mac user agent and is told apart by its touch points. Other browsers decode a large
+ * photo whole, as they do a small one, which exports faster.
+ */
+function limitsCanvases(): boolean {
+  const { userAgent, maxTouchPoints } = navigator;
+  if (/iPhone|iPad|iPod|Android/.test(userAgent)) return true;
+  if (/Macintosh/.test(userAgent) && maxTouchPoints > 1) return true;
+  const { deviceMemory } = navigator as Navigator & { readonly deviceMemory?: number };
+  return deviceMemory !== undefined && deviceMemory <= 4;
+}
+
+/**
  * Decodes an image file into what an export draws and a preview-sized bitmap: a large JPEG or PNG
- * stays a file, anything else is decoded at full size.
+ * stays a file in a browser that limits canvases, anything else is decoded at full size.
  */
 export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<DecodedImage> {
   // A file whose start can't be read decodes the usual way, which reports the failure.
   const header = await readImageHeader(file).catch(() => null);
-  if (header !== null && isLargePhoto(header)) return decodeLargePhoto(file, header, signal);
+  if (header !== null && isLargePhoto(header) && limitsCanvases()) {
+    return decodeLargePhoto(file, header, signal);
+  }
   // Decoding happens off the main thread; EXIF orientation is applied ("from-image"). A HEIC/HEIF
   // photo the browser can't read goes to libheif in a worker, whose code and wasm load only then.
   let native = true;
