@@ -21,6 +21,7 @@ class DyingWorker extends EventTarget {
 class AnsweringWorker extends EventTarget {
   static all: AnsweringWorker[] = [];
   terminated = false;
+  answered = 0;
   constructor() {
     super();
     AnsweringWorker.all.push(this);
@@ -28,6 +29,7 @@ class AnsweringWorker extends EventTarget {
   postMessage(request: { readonly id: number }): void {
     const blob = new Blob(["worker"], { type: "image/png" });
     setTimeout(() => {
+      this.answered += 1;
       this.dispatchEvent(
         new MessageEvent("message", { data: { id: request.id, kind: "done", blob } }),
       );
@@ -142,11 +144,18 @@ describe("the export worker's lifetime", () => {
   it("starts a fresh worker for the next editor", async () => {
     const { exportImage, holdExportWorker, warmExportWorker } =
       await import("../src/editors/image/export-client");
-    holdExportWorker()();
-    const release = holdExportWorker();
+    const releaseFirst = holdExportWorker();
     warmExportWorker();
     expect(await (await exportImage(args as never)).text()).toBe("worker");
-    release();
+    releaseFirst();
     expect(AnsweringWorker.all.map((worker) => worker.terminated)).toEqual([true]);
+
+    const releaseSecond = holdExportWorker();
+    warmExportWorker();
+    expect(await (await exportImage(args as never)).text()).toBe("worker");
+    expect(AnsweringWorker.all.map((worker) => worker.answered)).toEqual([1, 1]);
+    expect(AnsweringWorker.all.map((worker) => worker.terminated)).toEqual([true, false]);
+    releaseSecond();
+    expect(AnsweringWorker.all.map((worker) => worker.terminated)).toEqual([true, true]);
   });
 });
