@@ -49,6 +49,8 @@ export type EditorContext = {
   readonly session: LoadedMediaMeta | null;
   readonly pending: PendingFile | null;
   readonly toast: ToastMessage | null;
+  /** A toast shown with `hold`: it stays in its own place beside `toast` until dismissed. */
+  readonly heldToast: ToastMessage | null;
   readonly toastSeq: number;
   readonly keybindsOpen: boolean;
   readonly error: string | null;
@@ -63,6 +65,7 @@ export const initialEditorContext: EditorContext = {
   session: null,
   pending: null,
   toast: null,
+  heldToast: null,
   toastSeq: 0,
   keybindsOpen: false,
   error: null,
@@ -71,9 +74,12 @@ export const initialEditorContext: EditorContext = {
   exportKind: null,
 };
 
-/** A toast's action acts on the file that was open, so it goes when that file does. */
-function plainToast(toast: ToastMessage | null): ToastMessage | null {
-  return toast?.action === undefined ? toast : null;
+/**
+ * The toasts left when the open file goes: one with an action acts on that file, and a held one
+ * is about it, so both go with it.
+ */
+function withoutFileToasts(context: EditorContext): Pick<EditorContext, "toast" | "heldToast"> {
+  return { toast: context.toast?.action === undefined ? context.toast : null, heldToast: null };
 }
 
 function endJob(context: EditorContext): EditorContext {
@@ -105,11 +111,15 @@ export const editorMachine = setup({
       "export.cancel": types<{}>(),
       /** `action` puts a way out on the error toast, such as exporting in another format. */
       "export.failed": types<{ message: string; action?: ToastAction }>(),
-      /** A sticky toast, or one with an action, stays until dismissed or replaced. */
+      /**
+       * A sticky toast, or one with an action, stays until dismissed or replaced. A held one shows
+       * in its own place beside the others and stays until it is dismissed or the file closes.
+       */
       "toast.show": types<{
         message: string;
         tone: ToastTone;
         sticky?: boolean;
+        hold?: boolean;
         action?: ToastAction;
       }>(),
       "toast.dismiss": types<{ id: number }>(),
@@ -127,20 +137,17 @@ export const editorMachine = setup({
   on: {
     "toast.show": ({ context, event }, enq) => {
       const id = context.toastSeq + 1;
+      const plain: ToastMessage = { id, message: event.message, tone: event.tone };
+      const toast = event.action === undefined ? plain : { ...plain, action: event.action };
+      if (event.hold === true) return { context: { ...context, toastSeq: id, heldToast: toast } };
       enq.cancel("toast-timeout");
       if (event.sticky !== true && event.action === undefined) {
         enq.raise({ type: "toast.dismiss", id }, { delay: TOAST_DURATION_MS, id: "toast-timeout" });
       }
-      const toast: ToastMessage = { id, message: event.message, tone: event.tone };
-      return {
-        context: {
-          ...context,
-          toastSeq: id,
-          toast: event.action === undefined ? toast : { ...toast, action: event.action },
-        },
-      };
+      return { context: { ...context, toastSeq: id, toast } };
     },
     "toast.dismiss": ({ context, event }) => {
+      if (context.heldToast?.id === event.id) return { context: { ...context, heldToast: null } };
       if (context.toast === null || context.toast.id !== event.id) return;
       return { context: { ...context, toast: null } };
     },
@@ -181,7 +188,7 @@ export const editorMachine = setup({
                 pending: null,
                 error: null,
                 failedId: null,
-                toast: plainToast(context.toast),
+                ...withoutFileToasts(context),
               },
             };
           }
@@ -220,7 +227,7 @@ export const editorMachine = setup({
               keybindsOpen: false,
               error: event.message,
               failedId: event.id,
-              toast: plainToast(context.toast),
+              ...withoutFileToasts(context),
             },
           };
         },
@@ -238,7 +245,7 @@ export const editorMachine = setup({
             ...context,
             session: null,
             keybindsOpen: false,
-            toast: plainToast(context.toast),
+            ...withoutFileToasts(context),
           },
         }),
         // The editor could not load the file: back to Home, which shows why.
@@ -252,7 +259,7 @@ export const editorMachine = setup({
               keybindsOpen: false,
               error: event.message,
               failedId: event.id,
-              toast: plainToast(context.toast),
+              ...withoutFileToasts(context),
             },
           };
         },

@@ -51,7 +51,11 @@ const ASSETS = new Set(["asset"]);
 describe("restoreImageDocumentState", () => {
   it("hands back a readable document as it was", () => {
     const state = edited();
-    expect(restoreImageDocumentState(stored(state), ASSETS, fresh())).toEqual({ state, lost: 0 });
+    expect(restoreImageDocumentState(stored(state), ASSETS, fresh())).toEqual({
+      state,
+      lost: 0,
+      lostRedactions: 0,
+    });
   });
 
   it("skips a tool, an annotation kind and fields a newer build added, without a loss", () => {
@@ -100,6 +104,44 @@ describe("restoreImageDocumentState", () => {
     expect(restored?.state.annotations.map((a) => a.id)).toEqual(["l1"]);
   });
 
+  it("names the redactions it couldn't restore apart from other lost edits", () => {
+    const input = stored(edited());
+    const redactions = input["redactions"] as Record<string, unknown>[];
+    input["redactions"] = [
+      ...redactions,
+      {
+        id: "r2",
+        rect: { x: 0.5, y: 0.5, width: 0.1, height: 0.1 },
+        style: "smudge",
+        intensity: 8,
+      },
+      { id: "r3", rect: null, style: "blackout", intensity: 1 },
+    ];
+    const annotations = input["annotations"] as Record<string, unknown>[];
+    annotations[0] = { ...annotations[0], points: "scribble" };
+    const restored = restoreImageDocumentState(input, ASSETS, fresh());
+    expect(restored?.lost).toBe(3);
+    expect(restored?.lostRedactions).toBe(2);
+    expect(restored?.state.redactions.map((r) => r.id)).toEqual(["r1"]);
+  });
+
+  it("marks redactions lost without a count when the list doesn't read", () => {
+    const input = stored(edited());
+    input["redactions"] = "r1";
+    const restored = restoreImageDocumentState(input, ASSETS, fresh());
+    expect(restored?.lost).toBe(1);
+    expect(restored?.lostRedactions).toBe("unknown");
+    expect(restored?.state.redactions).toEqual([]);
+  });
+
+  it("counts no lost redaction when only other edits are lost", () => {
+    const input = stored(edited());
+    input["rotation"] = 45;
+    const restored = restoreImageDocumentState(input, new Set(), fresh());
+    expect(restored?.lost).toBe(2);
+    expect(restored?.lostRedactions).toBe(0);
+  });
+
   it("counts a picture layer whose file was not stored", () => {
     const restored = restoreImageDocumentState(stored(edited()), new Set(), fresh());
     expect(restored?.lost).toBe(1);
@@ -127,7 +169,11 @@ function editedVideo(): VideoDocumentState {
 describe("restoreVideoDocumentState", () => {
   it("hands back a readable document as it was", () => {
     const state = editedVideo();
-    expect(restoreVideoDocumentState(stored(state), freshVideo())).toEqual({ state, lost: 0 });
+    expect(restoreVideoDocumentState(stored(state), freshVideo())).toEqual({
+      state,
+      lost: 0,
+      lostRedactions: 0,
+    });
   });
 
   it("skips a tool and fields a newer build added, without a loss", () => {
@@ -137,6 +183,7 @@ describe("restoreVideoDocumentState", () => {
     expect(restoreVideoDocumentState(input, freshVideo())).toEqual({
       state: { ...editedVideo(), tool: freshVideo().tool },
       lost: 0,
+      lostRedactions: 0,
     });
   });
 
