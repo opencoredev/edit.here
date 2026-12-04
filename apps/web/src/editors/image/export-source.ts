@@ -20,6 +20,7 @@ import {
   type PixelRect,
 } from "@edit-here/core";
 import { headerSize, withoutOrientation, type ImageHeader } from "../../lib/image-header";
+import { decodeHere, type Decode } from "./decode";
 import { context2d, createCanvas, exportImageBlob, layoutForState } from "./render";
 import { exportImageStrips, isStripFormat } from "./strip-export";
 
@@ -124,10 +125,13 @@ export type SourceRegions = {
 };
 
 /** The whole picture, oriented, as the browser decodes it. */
-export async function openWhole(source: ExportSource): Promise<OpenedImage> {
+export async function openWhole(
+  source: ExportSource,
+  decode: Decode = decodeHere,
+): Promise<OpenedImage> {
   switch (source.kind) {
     case "file": {
-      const image = await createImageBitmap(source.file);
+      const image = await decode(source.file);
       return { image, close: () => image.close() };
     }
     case "bitmap":
@@ -143,7 +147,7 @@ function isSmaller(size: ImageSize | undefined, rect: PixelRect): size is ImageS
   return size !== undefined && (size.width < rect.width || size.height < rect.height);
 }
 
-export function sourceRegions(source: ExportSource): SourceRegions {
+export function sourceRegions(source: ExportSource, decode: Decode = decodeHere): SourceRegions {
   switch (source.kind) {
     case "file": {
       // Chrome decodes a region of an EXIF-turned JPEG from the wrong pixels, so regions come
@@ -156,12 +160,11 @@ export function sourceRegions(source: ExportSource): SourceRegions {
         toSource: orientationMatrix(exifOrientation(header.orientation), header.stored),
         read: async (rect, size) => {
           const image = isSmaller(size, rect)
-            ? await createImageBitmap(unturned, rect.x, rect.y, rect.width, rect.height, {
-                resizeWidth: Math.min(rect.width, size.width),
-                resizeHeight: Math.min(rect.height, size.height),
-                resizeQuality: "high",
+            ? await decode(unturned, rect, {
+                width: Math.min(rect.width, size.width),
+                height: Math.min(rect.height, size.height),
               })
-            : await createImageBitmap(unturned, rect.x, rect.y, rect.width, rect.height);
+            : await decode(unturned, rect);
           return {
             image,
             sx: 0,
@@ -210,13 +213,13 @@ async function openScaled(
   source: Extract<ExportSource, { kind: "file" }>,
   scale: number,
   signal: AbortSignal | undefined,
+  decode: Decode,
 ): Promise<OpenedImage> {
   const { header } = source;
   // Turned here rather than by the browser, which may apply the resize before or after turning.
-  const image = await createImageBitmap(withoutOrientation(source.file, header), {
-    resizeWidth: Math.max(1, Math.round(header.stored.width * scale)),
-    resizeHeight: Math.max(1, Math.round(header.stored.height * scale)),
-    resizeQuality: "high",
+  const image = await decode(withoutOrientation(source.file, header), undefined, {
+    width: Math.max(1, Math.round(header.stored.width * scale)),
+    height: Math.max(1, Math.round(header.stored.height * scale)),
   });
   const orientation = exifOrientation(header.orientation);
   if (orientation.rotation === 0 && !orientation.flipX) {
@@ -288,21 +291,22 @@ function fileScales(args: {
  * picture, or the file a bitmap was decoded from, a region at a time.
  * Otherwise the base is decoded whole for `exportImageBlob`, and a layer's file no larger than
  * it is drawn. Only drawn layers are read; once `signal` aborts, no further picture is decoded,
- * and everything decoded here is let go.
+ * and everything decoded here is let go. Files are decoded with `decode`.
  */
 export async function exportWithSources(
   args: SourceExportArgs,
   signal?: AbortSignal,
+  decode: Decode = decodeHere,
 ): Promise<Blob> {
   const { source, sourceSize, state, format } = args;
   const layers = drawnLayers(state, args.layers);
   if (drawsInStrips({ source, layers, format }) && isStripFormat(format)) {
     return exportImageStrips({
-      regions: sourceRegions(stripSource(source)),
+      regions: sourceRegions(stripSource(source), decode),
       sourceSize,
       state,
       layers: new Map(
-        [...layers].map(([assetId, layer]) => [assetId, sourceRegions(stripSource(layer))]),
+        [...layers].map(([assetId, layer]) => [assetId, sourceRegions(stripSource(layer), decode)]),
       ),
       format,
       signal,
@@ -317,13 +321,13 @@ export async function exportWithSources(
       const scale = scales.get(assetId) ?? 1;
       const picture =
         layer.kind === "file" && scale < 1
-          ? await openScaled(layer, scale, signal)
-          : await openWhole(layer);
+          ? await openScaled(layer, scale, signal, decode)
+          : await openWhole(layer, decode);
       opened.push(picture);
       decoded.set(assetId, picture.image);
     }
     signal?.throwIfAborted();
-    const base = await openWhole(source);
+    const base = await openWhole(source, decode);
     opened.push(base);
     signal?.throwIfAborted();
     return await exportImageBlob({

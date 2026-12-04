@@ -6,6 +6,7 @@
  * larger.
  */
 import { untilAborted } from "../../lib/abortable";
+import { startDecodeWorker } from "./decode-client";
 import type { ExportRequest, ExportResponse } from "./export-protocol";
 import {
   copySource,
@@ -176,7 +177,8 @@ async function exportInWorker(
  * Renders the result at full resolution and encodes it, like `exportWithSources`, preferring the
  * worker. Anything the worker can't do (no worker canvas, no worker fonts, a failure) is done on
  * the page instead, so this fails only where the page's own export fails. Once `signal` aborts it
- * rejects with its reason at once, stops the worker, and drops what the page still encodes.
+ * rejects with its reason at once, stops the worker, and drops what the page still encodes; the
+ * files the page reads are decoded in a worker of their own, which it stops too.
  */
 export async function exportImage(
   args: ExportArgs,
@@ -202,5 +204,17 @@ export async function exportImage(
   if (drawn.state.annotations.some((annotation) => annotation.kind === "text")) {
     await untilAborted(textFontReady(), signal);
   }
-  return untilAborted(exportWithSources(drawn, signal), signal);
+  // The page can't stop a decode it has started, so files are decoded in a worker cancelling stops.
+  const pictures = [drawn.source, ...drawn.layers.values()];
+  const decoder = pictures.some((p) => p.kind === "file" || p.file !== undefined)
+    ? startDecodeWorker()
+    : null;
+  const stop = () => decoder?.stop(signal.reason);
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await untilAborted(exportWithSources(drawn, signal, decoder?.decode), signal);
+  } finally {
+    signal.removeEventListener("abort", stop);
+    decoder?.stop();
+  }
 }

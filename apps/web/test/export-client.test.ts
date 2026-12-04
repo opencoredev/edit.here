@@ -200,3 +200,106 @@ describe("the export worker's lifetime", () => {
     expect(AnsweringWorker.all.map((worker) => worker.terminated)).toEqual([true, true]);
   });
 });
+
+describe("a page export's file decodes", () => {
+  /** A decode worker; it answers only when `answer` is set, as a slow phone decode would not. */
+  class DecodeWorker extends EventTarget {
+    static all: DecodeWorker[] = [];
+    static answer = false;
+    requests: { readonly id: number }[] = [];
+    terminated = false;
+    constructor() {
+      super();
+      DecodeWorker.all.push(this);
+    }
+    postMessage(request: { readonly id: number }): void {
+      this.requests.push(request);
+      if (!DecodeWorker.answer) return;
+      setTimeout(() => {
+        const data = { id: request.id, kind: "done", bitmap: new FakeBitmap() };
+        this.dispatchEvent(new MessageEvent("message", { data }));
+      }, 0);
+    }
+    terminate(): void {
+      this.terminated = true;
+    }
+  }
+
+  let pageDecodes = 0;
+  const args = {
+    source: {
+      kind: "file",
+      file: new Blob(["jpeg"]),
+      header: { stored: { width: 8000, height: 6000 }, orientation: 1, orientationField: null },
+    },
+    sourceSize: { width: 8000, height: 6000 },
+    state: { annotations: [] },
+    layers: new Map(),
+    format: "image/webp",
+  };
+
+  beforeEach(() => {
+    vi.resetModules();
+    pageExport.mockClear();
+    DecodeWorker.all = [];
+    DecodeWorker.answer = false;
+    pageDecodes = 0;
+    vi.stubGlobal("Worker", DecodeWorker);
+    // No worker canvas: the export itself is drawn on the page.
+    vi.stubGlobal("OffscreenCanvas", undefined);
+    vi.stubGlobal("createImageBitmap", () => {
+      pageDecodes += 1;
+      return new Promise(() => undefined);
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("decodes in a worker that cancelling stops at once", async () => {
+    const { exportImage } = await import("../src/editors/image/export-client");
+    const controller = new AbortController();
+    const failed = exportImage(args as never, controller.signal).then(
+      () => null,
+      (cause: unknown) => cause,
+    );
+    await vi.waitFor(() => expect(DecodeWorker.all[0]?.requests).toHaveLength(1), {
+      timeout: 1_000,
+      interval: 1,
+    });
+    const started = performance.now();
+    controller.abort();
+    // The decode stops with its worker, as the abort runs, not when the decode would end.
+    expect(DecodeWorker.all[0]?.terminated).toBe(true);
+    const cause = await failed;
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(cause).toBeInstanceOf(DOMException);
+    expect(pageDecodes).toBe(0);
+    expect(pageExport).not.toHaveBeenCalled();
+  });
+
+  it("stops the decode worker once the export is done", async () => {
+    DecodeWorker.answer = true;
+    const { exportImage } = await import("../src/editors/image/export-client");
+    expect(await (await exportImage(args as never)).text()).toBe("page");
+    expect(DecodeWorker.all).toHaveLength(1);
+    expect(DecodeWorker.all[0]?.terminated).toBe(true);
+    expect(pageDecodes).toBe(0);
+  });
+
+  it("decodes on the page when the decode worker fails to start", async () => {
+    vi.stubGlobal("createImageBitmap", async () => {
+      pageDecodes += 1;
+      return new FakeBitmap();
+    });
+    const { exportImage } = await import("../src/editors/image/export-client");
+    const exporting = exportImage(args as never);
+    await vi.waitFor(() => expect(DecodeWorker.all[0]?.requests).toHaveLength(1), {
+      timeout: 1_000,
+      interval: 1,
+    });
+    DecodeWorker.all[0]?.dispatchEvent(new Event("error"));
+    expect(await (await exporting).text()).toBe("page");
+    expect(pageDecodes).toBe(1);
+  });
+});

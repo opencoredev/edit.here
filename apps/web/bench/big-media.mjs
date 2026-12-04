@@ -206,6 +206,10 @@ const LAYER_EDITS = {
  * full: the least match of the whole decoded output to main's whole output, in dB. A result of at
  * most 12 MP is encoded as main encodes it and differs only in reading layers at about the size
  * they are drawn, so it is held to 40 dB over every pixel.
+ * strips: the rows per output strip of such a result (strip-export's STRIP_PIXELS / 4 / width
+ * with layers). A seam is a step between two rows that main's output lacks: at each strip edge the
+ * row-to-row step may differ from main's by at most SEAM_STEP levels on average, so one row
+ * painted twice, left out or tinted there fails though it barely moves the whole-image PSNR.
  */
 const CASES = [];
 for (const name of ["p12", "p24", "p48", "p100"]) {
@@ -268,6 +272,7 @@ CASES.push(
     format: "jpeg",
     psnr: 30,
     full: 40,
+    strips: 524,
   },
   {
     id: "p12/layers-blur-jpeg",
@@ -278,6 +283,7 @@ CASES.push(
     format: "jpeg",
     psnr: 30,
     full: 40,
+    strips: 524,
   },
   {
     id: "h64/layers-png",
@@ -941,6 +947,30 @@ async function samples(file, info) {
   return out;
 }
 
+/** Mean step difference (0-255) a seam may add at a strip edge; the edges match main's within 2.7. */
+const SEAM_STEP = 5;
+
+/**
+ * The worst strip edge of an rgb24 output against main's: at each multiple of rows, the mean
+ * absolute difference between its row-to-row step and main's, over the steps into the edge row,
+ * the row before and the row after.
+ */
+function worstSeam(out, ref, width, height, rows) {
+  if (out.length !== ref.length || out.length !== width * height * 3) return { y: -1, step: 999 };
+  const line = width * 3;
+  let worst = { y: -1, step: 0 };
+  for (let edge = rows; edge < height; edge += rows) {
+    for (let y = Math.max(1, edge - 1); y <= Math.min(height - 1, edge + 1); y++) {
+      let sum = 0;
+      for (let i = y * line, end = i + line; i < end; i++)
+        sum += Math.abs(out[i] - out[i - line] - (ref[i] - ref[i - line]));
+      const step = sum / line;
+      if (step > worst.step) worst = { y, step };
+    }
+  }
+  return worst;
+}
+
 function psnr(a, b) {
   if (a.length !== b.length || a.length === 0) return -1;
   let sum = 0;
@@ -1422,11 +1452,23 @@ async function judge(env, c, mode) {
                 ")",
             );
           if (c.full !== undefined) {
-            const whole = psnr(
-              await ffmpegRaw(["-i", result.output]),
-              await ffmpegRaw(["-i", path.join(refDir, fullRefName(c))]),
-            );
+            const out = await ffmpegRaw(["-i", result.output]);
+            const ref = await ffmpegRaw(["-i", path.join(refDir, fullRefName(c))]);
+            const whole = psnr(out, ref);
             row.full = Number(whole.toFixed(1));
+            if (c.strips !== undefined) {
+              const seam = worstSeam(out, ref, info.width, info.height, c.strips);
+              row.seam = Number(seam.step.toFixed(1));
+              if (seam.step > SEAM_STEP)
+                problems.push(
+                  "a seam at row " +
+                    seam.y +
+                    ": its step differs from main's by " +
+                    seam.step.toFixed(1) +
+                    " > " +
+                    SEAM_STEP,
+                );
+            }
             if (whole < c.full)
               problems.push(
                 "the output differs from main's (PSNR " +
@@ -1565,6 +1607,7 @@ async function main() {
               (row.size ? "  " + row.size : "") +
               (row.psnr !== undefined ? "  " + row.psnr + " dB" : "") +
               (row.full !== undefined ? "  full " + row.full + " dB" : "") +
+              (row.seam !== undefined ? "  seam " + row.seam : "") +
               (row.detail ? "  [" + row.detail + "]" : ""),
           );
         }
