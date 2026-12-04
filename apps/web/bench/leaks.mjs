@@ -28,7 +28,8 @@
  *
  * Score: SCORE <live handles + 100 per failed file>. A file fails when it can't be opened, edited,
  * exported or closed, when an export, copy, filmstrip tile or Home thumbnail is black or missing
- * (a frame closed too early), when a video export of a source with sound lacks its audio track or
+ * (a frame closed too early; Home's thumbnail is judged from a screenshot of where it paints, so
+ * CSS that hides, clips or darkens it counts as missing), when a video export of a source with sound lacks its audio track or
  * changes its channel count (or keeps a track after the edit muted every clip), or when it never
  * ran. HEAP_DELTA_MB is the JS heap of each page after garbage collection at the end, minus the
  * same after its first WARMUP files, averaged over the pages; it is reported, not scored.
@@ -76,6 +77,8 @@ const PINNED_BUILD = "chromium_headless_shell-1255";
 const PINNED_VERSION = "HeadlessChrome/159.0.8154.6";
 /** Luma (0-255) below which every sampled pixel of a picture counts as black. */
 const BLACK_LUMA = 40;
+/** Mean RGB difference (0-255) over which Home's screenshot is not its thumbnail's picture. */
+const THUMB_DIFF = 24;
 
 // ---------------------------------------------------------------------------
 // Frozen corpus
@@ -333,7 +336,7 @@ function installShim({ scope, trace }) {
 }
 
 /** In-page helpers the bench evaluates; kept as source so the page needs nothing installed. */
-function pageHelpers(BLACK) {
+function pageHelpers(BLACK, THUMB_DIFF) {
   if (window.__bench) return;
   const visible = (el) => {
     if (!el || !el.isConnected) return false;
@@ -486,6 +489,109 @@ function pageHelpers(BLACK) {
         return "Home's thumbnail hasn't loaded";
       if (luma(shown, 0, 0, shown.naturalWidth, shown.naturalHeight) < BLACK)
         return "Home shows a black thumbnail";
+      return "ok";
+    },
+    /**
+     * Where Home's first thumbnail paints its picture (the img box less object-contain's bars), in
+     * viewport pixels, with its source; or what keeps it from being on screen.
+     */
+    thumbnailBox: () => {
+      const img = document.querySelector(
+        "[aria-labelledby='recent-heading'] button[aria-label^='Open '] img",
+      );
+      if (img === null || img.naturalWidth === 0 || img.naturalHeight === 0)
+        return "Home shows no thumbnail";
+      const r = img.getBoundingClientRect();
+      const scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+      const width = Math.floor(img.naturalWidth * scale);
+      const height = Math.floor(img.naturalHeight * scale);
+      const x = Math.ceil(r.x + (r.width - width) / 2);
+      const y = Math.ceil(r.y + (r.height - height) / 2);
+      if (width < 8 || height < 8) return "Home's thumbnail is " + width + "x" + height;
+      if (x < 0 || y < 0 || x + width > innerWidth || y + height > innerHeight)
+        return "Home's thumbnail is off screen";
+      return { x: x + scrollX, y: y + scrollY, width, height, src: img.src };
+    },
+    /**
+     * "ok" when a screenshot of thumbnailBox() shows the thumbnail's picture: not black, not
+     * flatter than the picture, and close to it over a 16 x 16 grid of cell averages.
+     */
+    shownThumbnail: async (shot, src) => {
+      const load = async (url) => {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        return img;
+      };
+      let screen;
+      let picture;
+      try {
+        screen = await load(shot);
+        picture = await load(src);
+      } catch {
+        return "unreadable screenshot";
+      }
+      const w = screen.naturalWidth;
+      const h = screen.naturalHeight;
+      const pixels = (source) => {
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(source, 0, 0, w, h);
+        return ctx.getImageData(0, 0, w, h).data;
+      };
+      const s = pixels(screen);
+      const p = pixels(picture);
+      const GRID = 16;
+      const cells = [];
+      for (let gy = 0; gy < GRID; gy++) {
+        for (let gx = 0; gx < GRID; gx++) {
+          const sum = [0, 0, 0, 0, 0, 0];
+          let n = 0;
+          for (let y = Math.floor((gy * h) / GRID); y < Math.floor(((gy + 1) * h) / GRID); y++) {
+            for (let x = Math.floor((gx * w) / GRID); x < Math.floor(((gx + 1) * w) / GRID); x++) {
+              const i = (y * w + x) * 4;
+              // Transparent parts of the picture show the card behind them; compare only the rest.
+              if (p[i + 3] < 250) continue;
+              for (let k = 0; k < 3; k++) {
+                sum[k] += s[i + k];
+                sum[3 + k] += p[i + k];
+              }
+              n++;
+            }
+          }
+          if (n > 0) cells.push(sum.map((v) => v / n));
+        }
+      }
+      if (cells.length < GRID * 2) return "thumbnail has too few opaque cells to compare";
+      const lumaOf = (c, o) => 0.299 * c[o] + 0.587 * c[o + 1] + 0.114 * c[o + 2];
+      const spread = (o) => {
+        const l = cells.map((c) => lumaOf(c, o));
+        const mean = l.reduce((a, b) => a + b, 0) / l.length;
+        return Math.sqrt(l.reduce((a, b) => a + (b - mean) ** 2, 0) / l.length);
+      };
+      const shownMax = Math.max(...cells.map((c) => lumaOf(c, 0)));
+      const diff =
+        cells.reduce(
+          (a, c) =>
+            a + (Math.abs(c[0] - c[3]) + Math.abs(c[1] - c[4]) + Math.abs(c[2] - c[5])) / 3,
+          0,
+        ) / cells.length;
+      const shownSpread = spread(0);
+      const pictureSpread = spread(3);
+      const stats =
+        " (diff " +
+        diff.toFixed(1) +
+        ", spread " +
+        shownSpread.toFixed(1) +
+        " vs " +
+        pictureSpread.toFixed(1) +
+        ")";
+      if (shownMax < BLACK) return "Home's thumbnail is black on screen" + stats;
+      if (pictureSpread >= 6 && shownSpread < pictureSpread / 2)
+        return "Home's thumbnail is blank on screen" + stats;
+      if (diff > THUMB_DIFF) return "Home's thumbnail on screen isn't its picture" + stats;
       return "ok";
     },
     stageCenter: () => {
@@ -936,7 +1042,8 @@ async function runLane(env, lane, jobs) {
       );
     return result.result.value;
   };
-  const HELPERS = "(" + pageHelpers.toString() + ")(" + BLACK_LUMA + ");";
+  const HELPERS =
+    "(" + pageHelpers.toString() + ")(" + BLACK_LUMA + ", " + THUMB_DIFF + ");";
   const bench = (call) => evaluate(HELPERS + ";window.__bench." + call);
   const press = async (name) => {
     const { text, ...up } = KEYS[name];
@@ -1037,6 +1144,29 @@ async function runLane(env, lane, jobs) {
         return "audio tracks (channels): expected [" + expected + "], got [" + audio + "]";
     }
     return null;
+  };
+
+  /** "ok" when the saved project passes the DOM checks and Home's screenshot shows it. */
+  const thumbnailOnScreen = async (check) => {
+    const saved = await bench(check);
+    if (saved !== "ok") return saved;
+    const box = await bench("thumbnailBox()");
+    if (typeof box === "string") return box;
+    const { data } = await withTimeout(
+      send("Page.captureScreenshot", {
+        format: "png",
+        clip: { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 },
+      }),
+      10_000,
+      "screenshot",
+    );
+    return await bench(
+      "shownThumbnail(" +
+        JSON.stringify("data:image/png;base64," + data) +
+        ", " +
+        JSON.stringify(box.src) +
+        ")",
+    );
   };
 
   const runJob = async (job) => {
@@ -1154,11 +1284,13 @@ async function runLane(env, lane, jobs) {
       ", " +
       JSON.stringify(previous) +
       ")";
-    const thumb = await waitFor(
-      async () => ((await bench(check).catch(() => null)) === "ok" ? "ok" : null),
-      15_000,
-    );
-    if (thumb === null) return "saved project: " + (await bench(check).catch(String));
+    // The DOM checks are quick pre-checks; the screenshot decides what Home really shows.
+    let seen = "not checked";
+    const thumb = await waitFor(async () => {
+      seen = await thumbnailOnScreen(check).catch(String);
+      return seen === "ok" ? "ok" : null;
+    }, 15_000);
+    if (thumb === null) return "saved project: " + seen;
     await sleep(200);
     return null;
   };
