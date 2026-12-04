@@ -17,7 +17,13 @@
  *   - at least as many frames decode bit-identical to the source frame (the checksum of the decoded
  *     planes from ffmpeg's showinfo filter, which hashes the frame as decoded; framemd5 converts
  *     first when the output's colour tags differ from the source's) as the export copied packets
- *     byte for byte, so a copied packet never decodes differently.
+ *     byte for byte, so a copied packet never decodes differently;
+ *   - every frame, copied or encoded, looks like the source frame it should show more than like
+ *     the source frames around it (grey 48x48 thumbnails), so an encoded section can't show a
+ *     neighbouring, repeated or swapped picture;
+ *   - with the default fixtures, every case copies at least one packet, so a change that quietly
+ *     re-encodes everything fails. Files given with --fixtures may copy nothing (some are meant to
+ *     fall back).
  *
  * Fixtures need one packet per frame at strictly increasing times. A file whose packets share a
  * timestamp has no single source time per frame to check against; smart render declines those
@@ -162,6 +168,49 @@ function decodeErrors(file) {
     .join("\n");
 }
 
+const THUMB_SIDE = 48;
+const NEIGHBOURS = 8;
+
+/** Grey 48x48 thumbnail of every decoded frame of the first video stream, in presentation order. */
+function thumbnails(file) {
+  const raw = execFileSync(
+    "ffmpeg",
+    [
+      "-v", "error", "-i", file, "-map", "0:v:0", "-fps_mode", "passthrough",
+      "-vf", "scale=" + THUMB_SIDE + ":" + THUMB_SIDE + ":flags=area,format=gray",
+      "-f", "rawvideo", "-",
+    ],
+    { maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const size = THUMB_SIDE * THUMB_SIDE;
+  return Array.from({ length: Math.floor(raw.length / size) }, (_, index) =>
+    raw.subarray(index * size, (index + 1) * size),
+  );
+}
+
+function meanSquaredError(a, b) {
+  let sum = 0;
+  for (let index = 0; index < a.length; index++) sum += (a[index] - b[index]) ** 2;
+  return sum / a.length;
+}
+
+/**
+ * Whether a decoded thumbnail is clearly closer to a source frame near the one asked for: closer
+ * by more than half the distance between the two source frames, so encoding noise between
+ * near-identical frames doesn't count.
+ */
+function showsAnotherFrame(picture, sourcePictures, frame) {
+  const asked = sourcePictures[frame];
+  const off = meanSquaredError(picture, asked);
+  const last = Math.min(sourcePictures.length - 1, frame + NEIGHBOURS);
+  for (let other = Math.max(0, frame - NEIGHBOURS); other <= last; other++) {
+    if (other === frame) continue;
+    const near = sourcePictures[other];
+    if (off - meanSquaredError(picture, near) > meanSquaredError(asked, near) / 2) return true;
+  }
+  return false;
+}
+
 /** Start and duration of every video packet, in presentation order. */
 function packetTimes(file) {
   return execFileSync(
@@ -182,7 +231,7 @@ function packetTimes(file) {
 }
 
 /** Checks one export against its clips; returns the problems found. */
-function check({ source, out, clips, ranges, copied }) {
+function check({ source, out, clips, ranges, copied, mustCopy }) {
   const problems = [];
   const errors = decodeErrors(out);
   if (errors !== "") problems.push("decode: " + errors.split("\n")[0]);
@@ -210,6 +259,16 @@ function check({ source, out, clips, ranges, copied }) {
     if (got === undefined || Math.abs(got.time - times[0].time - want.time) > 0.0015) late++;
   }
   if (late > 0) problems.push(late + " frames off their output time");
+  const sourcePictures = thumbnails(source);
+  const pictures = thumbnails(out);
+  const wrong = expected.filter(
+    (want, index) =>
+      pictures[index] !== undefined &&
+      sourcePictures[want.frame] !== undefined &&
+      showsAnotherFrame(pictures[index], sourcePictures, want.frame),
+  ).length;
+  if (wrong > 0) problems.push(wrong + " frames show another source frame");
+  if (mustCopy && copied === 0) problems.push("copied no packets");
   const last = times.at(-1);
   const duration = last === undefined ? 0 : last.time - times[0].time + last.duration;
   if (Math.abs(duration - offset) > 0.0015)
@@ -341,6 +400,7 @@ async function main() {
         clips: c.clips,
         ranges: result.ranges,
         copied: result.copied,
+        mustCopy: fixtures === FIXTURES,
       });
       row.frames = verdict.frames;
       row.copied = result.copied;
