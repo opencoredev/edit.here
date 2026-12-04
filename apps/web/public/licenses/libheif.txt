@@ -1,25 +1,43 @@
 HEIC/HEIF decoding in edit.here
 
 When a browser can't read a HEIC or HEIF photo itself, edit.here decodes it on your device with
-these libraries, compiled to WebAssembly and loaded as separate files (/assets/libheif-*.wasm and
-its loader in /assets/heif-worker-*.js). Nothing is sent anywhere. They are used unmodified, as
-shipped in the npm package libheif-js 1.23.5. edit.here's own code is MIT-licensed; these
-libraries keep their own licenses, below.
+the libraries below, compiled to WebAssembly and loaded as separate files only when such a photo
+is opened (/assets/libheif-*.wasm and its loader inside /assets/heif-worker-*.js). Nothing is
+sent anywhere. They are used unmodified, as published in the npm package libheif-js 1.23.5.
+edit.here's own code is MIT-licensed; these components keep their own licenses.
+
+What libheif.wasm contains:
 
 - libheif 1.23.5, Copyright (c) struktur AG, Dirk Farin and contributors.
   GNU Lesser General Public License v3 (text below, with the GNU GPL v3 it builds on).
   Source: https://github.com/strukturag/libheif/releases/tag/v1.23.5
-- libde265 1.0.15, Copyright (c) struktur AG, Dirk Farin and contributors.
+- libde265 1.0.15 (the HEVC decoder), Copyright (c) struktur AG, Dirk Farin and contributors.
   GNU Lesser General Public License v3 (same text as below).
   Source: https://github.com/strukturag/libde265/releases/tag/v1.0.15
-- dav1d, Copyright (c) VideoLAN and dav1d authors. BSD 2-Clause (text at the end).
-  Source: https://code.videolan.org/videolan/dav1d
-- WebAssembly build and JavaScript loader: libheif-js 1.23.5 by Kiril Vatev, LGPL-3.0.
-  Source: https://github.com/catdad-experiments/libheif-js and https://www.npmjs.com/package/libheif-js/v/1.23.5
+- Emscripten 3.1.61 runtime: musl libc (MIT), libc++ and libc++abi (Apache-2.0 WITH
+  LLVM-exception), and the generated JavaScript loader (Emscripten, MIT). The MIT notices are
+  at the end of this file.
+  Source: https://github.com/emscripten-core/emscripten/releases/tag/3.1.61
 
-You may replace the decoder with your own build of these libraries: serve your own
-libheif-*.wasm under the same URL (for example with your browser's local overrides). The
-decoder is loaded only when a HEIC/HEIF file is opened.
+libheif's names for optional codecs (aom, dav1d, openjpeg, libjpeg, openh264 and others) appear
+as text inside the file, but none of those codecs is compiled in: the build enables libde265
+only (ENABLE_AOM=0, ENABLE_OPENJPEG=0 in libheif's build-emscripten.sh).
+
+How it was built: libheif-js 1.23.5 by Kiril Vatev (LGPL-3.0) packages the output of
+https://github.com/catdad-experiments/libheif-emscripten at tag v1.23.5, which runs libheif's
+build-emscripten.sh (libheif commit 413e2a8) with Emscripten 3.1.61 in
+.github/workflows/emscripten.yml.
+  npm package: https://www.npmjs.com/package/libheif-js/v/1.23.5
+  Wrapper source: https://github.com/catdad-experiments/libheif-js
+
+Replacing the library: the decoder is a separate file fetched by URL from this site. You can run
+edit.here with your own build of libheif and libde265 by serving your libheif-*.wasm under the
+same URL (for example with your browser's local overrides), or by rebuilding edit.here, whose
+full source is public at https://github.com/opencoredev/edit.here, against a modified libheif-js.
+
+Corresponding source: the links above point to the exact upstream releases and build scripts.
+If any of them stops being available, ask at https://github.com/opencoredev/edit.here/issues
+and we will provide the source.
 
 ======================================================================
 libheif license (LGPL-3.0 and GPL-3.0 texts)
@@ -899,29 +917,51 @@ SOFTWARE.
 
 
 ======================================================================
-dav1d license (BSD 2-Clause)
+Emscripten license (MIT; Emscripten is dual-licensed MIT and University of Illinois/NCSA)
 ======================================================================
 
-Copyright © 2018-2025, VideoLAN and dav1d authors
-All rights reserved.
+Copyright (c) 2010-2014 Emscripten authors, see AUTHORS file.
 
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
 
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
-ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+======================================================================
+musl libc license (MIT)
+======================================================================
+
+Copyright © 2005-2020 Rich Felker, et al.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

@@ -93,6 +93,7 @@ import { RedactionOverlay } from "./RedactionOverlay";
 import { exportImage, warmExportWorker } from "./export-client";
 import { renderThumbnailCanvas, type LayerSources } from "./render";
 import { encodeThumbnailCanvas, THUMBNAIL_EDGE } from "../../lib/thumbnail";
+import { useCropSource } from "./crop-source";
 import { trackEvent } from "../../lib/analytics";
 import type { StageViewportController } from "./use-stage-viewport";
 import {
@@ -577,15 +578,18 @@ function ImageWorkspace({
         },
   );
   // The shell makes Home's thumbnail of a newly opened file, but can't draw a photo only libheif
-  // decodes; save one from here once.
+  // decodes; save one from here once. Only before the project's first edit: an edited project
+  // already has one, and its saved layers may still be loading.
   const savedHeifThumbnail = useRef(false);
+  const unedited = initialState === undefined || initialState === null;
   useEffect(() => {
-    if (image.native || savedHeifThumbnail.current || onPersistState === undefined) return;
+    if (image.native || !unedited || savedHeifThumbnail.current) return;
+    if (onPersistState === undefined) return;
     const thumbnail = thumbnailOf(persisted.state);
     if (thumbnail === undefined) return;
     savedHeifThumbnail.current = true;
     onPersistState({ state: persisted.state, extraFiles: persisted.files, thumbnail });
-  }, [image, onPersistState, persisted, thumbnailOf]);
+  }, [image, unedited, onPersistState, persisted, thumbnailOf]);
 
   // --- export and copy ----------------------------------------------------------------------
   // Load the export worker once the editor is up, so the first Copy or Export doesn't wait for it.
@@ -871,9 +875,14 @@ function ImageWorkspace({
   const cropLayer = useMemo(() => {
     const layer = targetLayer(cropTarget, present);
     const asset = layer === null ? undefined : assets.get(layer.assetId);
-    return layer !== null && asset !== undefined ? { layer, file: asset.file } : null;
+    return layer !== null && asset !== undefined ? { layer, asset } : null;
   }, [cropTarget, present, assets]);
   const cropLayerId = cropLayer?.layer.id ?? null;
+  const cropSource = useCropSource(
+    cropLayer?.asset.file ?? file,
+    cropLayer?.asset.image ?? image,
+    shown.tool === "crop",
+  );
 
   const onCropCommit = useCallback(
     (geometry: ImageGeometry) =>
@@ -1036,16 +1045,18 @@ function ImageWorkspace({
         ].join(" ")}
       >
         {shown.tool === "crop" ? (
-          <CropStage
-            // zriz reads its image and value once; each target gets its own cropper.
-            key={cropLayerId ?? BASE_TARGET_VALUE}
-            file={cropLayer?.file ?? file}
-            geometry={cropGeometry}
-            aspect={aspect}
-            onCommit={onCropCommit}
-            onLive={setLiveCrop}
-            onError={(message) => onStatus(message, "error")}
-          />
+          cropSource === null ? null : (
+            <CropStage
+              // zriz reads its image and value once; each target gets its own cropper.
+              key={cropLayerId ?? BASE_TARGET_VALUE}
+              src={cropSource}
+              geometry={cropGeometry}
+              aspect={aspect}
+              onCommit={onCropCommit}
+              onLive={setLiveCrop}
+              onError={(message) => onStatus(message, "error")}
+            />
+          )
         ) : (
           <PreviewStage
             image={image}

@@ -39,6 +39,10 @@ async function decodeHeif(file: Blob, signal: AbortSignal | undefined): Promise<
         signal?.removeEventListener("abort", onAbort);
         reject(new Error("The HEIF decoder didn't start."));
       });
+      worker.addEventListener("messageerror", () => {
+        signal?.removeEventListener("abort", onAbort);
+        reject(new Error("This HEIF image couldn't be decoded."));
+      });
       const request: HeifRequest = { bytes };
       worker.postMessage(request, [bytes]);
     });

@@ -5,6 +5,8 @@ declare module "libheif-js/libheif-wasm/libheif.js" {
     get_width(): number;
     get_height(): number;
     is_primary(): boolean;
+    /** True when the alpha is premultiplied into the colors; `display` passes it through as is. */
+    is_premultiplied_alpha(): boolean;
     /** Decodes to 8-bit RGBA into `target` (rotation and mirror applied); null on failure. */
     display(target: ImageData, done: (result: ImageData | null) => void): void;
     free(): void;

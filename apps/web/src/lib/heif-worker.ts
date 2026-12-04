@@ -41,6 +41,15 @@ function display(image: HeifImage): Promise<ImageData> {
   });
 }
 
+/** Turns premultiplied RGBA into the straight alpha ImageData holds, in place. */
+function unpremultiply(data: Uint8ClampedArray): void {
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i + 3]!;
+    if (alpha === 0 || alpha === 255) continue;
+    for (let c = i; c < i + 3; c++) data[c] = Math.round((data[c]! * 255) / alpha);
+  }
+}
+
 async function decode(bytes: ArrayBuffer): Promise<ImageBitmap> {
   const lib = await loadLibheif();
   const images = new lib.HeifDecoder().decode(new Uint8Array(bytes));
@@ -48,7 +57,9 @@ async function decode(bytes: ArrayBuffer): Promise<ImageBitmap> {
     // The primary item is the photo; bursts and multi-image files list others first.
     const image = images.find((candidate) => candidate.is_primary()) ?? images[0];
     if (image === undefined) throw new Error("This HEIF file holds no image.");
-    return await createImageBitmap(await display(image));
+    const pixels = await display(image);
+    if (image.is_premultiplied_alpha()) unpremultiply(pixels.data);
+    return await createImageBitmap(pixels);
   } finally {
     for (const image of images) image.free();
   }

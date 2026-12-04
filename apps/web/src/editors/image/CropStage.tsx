@@ -13,7 +13,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ASPECT_RATIOS, type AspectPreset } from "./aspect";
 
 type CropStageProps = {
-  file: File;
+  /** A picture the browser can decode, upright as the editor shows it. */
+  src: Blob;
   geometry: ImageGeometry;
   aspect: AspectPreset;
   /** A crop gesture ended (drag, resize, keyboard, aspect change). */
@@ -59,7 +60,7 @@ function valueFor(geometry: ImageGeometry): Partial<CropValue> {
  * The crop tool, built on zriz. The editor's history owns the crop; zriz reports gestures
  * through `onCommit`, and undo, redo, rotate and flip are pushed back in with `setValue`.
  */
-export function CropStage({ file, geometry, aspect, onCommit, onLive, onError }: CropStageProps) {
+export function CropStage({ src, geometry, aspect, onCommit, onLive, onError }: CropStageProps) {
   const cropperRef = useRef<CropperApi | null>(null);
   const [ready, setReady] = useState(false);
   // zriz reads defaultValue once; later changes go through setValue.
@@ -83,7 +84,7 @@ export function CropStage({ file, geometry, aspect, onCommit, onLive, onError }:
 
   return (
     <Cropper.Root
-      src={file}
+      src={src}
       actionsRef={cropperRef}
       defaultValue={initialValue}
       aspect={ASPECT_RATIOS[aspect]}
