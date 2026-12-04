@@ -21,7 +21,12 @@ import {
 } from "mediabunny";
 import { exportImage } from "../src/editors/image/export-client";
 import type { ExportRequest, ExportResponse } from "../src/editors/image/export-protocol";
-import { exportImageBlob } from "../src/editors/image/render";
+import {
+  copySource,
+  exportWithSources,
+  sourceBitmaps,
+  type ExportSource,
+} from "../src/editors/image/export-source";
 import { decodeImage } from "../src/editors/image/use-image-source";
 import { encodeFramePng, writeFrameToClipboard } from "../src/editors/video/copy-frame";
 import { exportVideo } from "../src/editors/video/export-video";
@@ -90,7 +95,10 @@ async function exportInWorker(request: Omit<ExportRequest, "id">): Promise<Blob>
       worker.addEventListener("error", () =>
         reject(new Error("The export worker failed to start.")),
       );
-      worker.postMessage({ ...request, id: 1 } satisfies ExportRequest, [request.source]);
+      worker.postMessage(
+        { ...request, id: 1 } satisfies ExportRequest,
+        sourceBitmaps([request.source]),
+      );
     });
     switch (response.kind) {
       case "done":
@@ -116,17 +124,17 @@ async function runImage(args: {
 }): Promise<CaseResult> {
   const image = await decodeImage(await fixture(args.name));
   const request = {
-    source: image.full,
+    source: image.source,
     sourceSize: image.size,
     state: createImageDocument(image.size),
-    layers: new Map<string, ImageBitmap>(),
+    layers: new Map<string, ExportSource>(),
     format: args.format,
   };
   switch (args.path) {
     case "worker": {
       const blob = await exportInWorker({
         ...request,
-        source: await createImageBitmap(image.full),
+        source: await copySource(image.source),
         layers: [],
       });
       return {
@@ -135,7 +143,7 @@ async function runImage(args: {
       };
     }
     case "page": {
-      const blob = await exportImageBlob(request);
+      const blob = await exportWithSources(request);
       return {
         outputs: [await output("file", blob)],
         detail: `page ${blob.type}, center ${await centerPixel(blob)}`,

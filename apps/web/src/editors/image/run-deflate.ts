@@ -164,6 +164,18 @@ export class RunDeflater {
     this.block(symbols, extras, n, counts);
   }
 
+  /** Bytes written and not yet taken. */
+  get written(): number {
+    return this.length;
+  }
+
+  /** Hands over the whole bytes written so far; the bits of a last partial byte stay. */
+  take(): Bytes {
+    const done = this.bytes.slice(0, this.length);
+    this.length = 0;
+    return done;
+  }
+
   /** Ends the stream with an empty final block and the Adler-32 of everything pushed. */
   finish(): Bytes {
     this.reserve(8);

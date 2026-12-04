@@ -77,7 +77,7 @@ describe("exportImage", () => {
     });
     const { exportImage } = await import("../src/editors/image/export-client");
     const args = {
-      source: new FakeBitmap(),
+      source: { kind: "bitmap", bitmap: new FakeBitmap() },
       sourceSize: { width: 10, height: 10 },
       state: { annotations: [] },
       layers: new Map(),
@@ -96,7 +96,7 @@ describe("exportImage", () => {
 
 describe("the export worker's lifetime", () => {
   const args = {
-    source: new FakeBitmap(),
+    source: { kind: "bitmap", bitmap: new FakeBitmap() },
     sourceSize: { width: 10, height: 10 },
     state: { annotations: [] },
     layers: new Map(),

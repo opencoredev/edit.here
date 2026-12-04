@@ -807,6 +807,12 @@ function VideoWorkspace({
     if (plan.kind === "empty") throw new Error("Every segment is cut. Restore one to export.");
     setShuttle(SHUTTLE_PAUSED);
     setExportProgress(0);
+    // The export decodes the file again. Emptying the preview first frees its decoder and frames
+    // (hundreds of MB for a 4K clip), so the two never sit in memory together and a phone's tab
+    // stays under its limit. The preview loads again on the playhead when the export ends.
+    const preview = videoRef.current;
+    preview?.removeAttribute("src");
+    preview?.load();
     try {
       const result = await untilAborted(
         exportVideo({
@@ -840,7 +846,24 @@ function VideoWorkspace({
       for (const warning of result.warnings) window.setTimeout(() => onStatus(warning, "info"), 0);
       return { fileName, format: written, note: result.notice };
     } finally {
-      setExportProgress(null);
+      // The controls stay locked until the preview is back on the playhead, so an early Play
+      // can't start it from zero.
+      if (preview !== null && preview.isConnected && url !== null) {
+        let restored = false;
+        const unlock = () => {
+          if (restored) return;
+          restored = true;
+          preview.removeEventListener("loadedmetadata", unlock);
+          preview.removeEventListener("error", unlock);
+          if (preview.error === null) seekExact(playhead.get());
+          setExportProgress(null);
+        };
+        preview.addEventListener("loadedmetadata", unlock, { once: true });
+        preview.addEventListener("error", unlock, { once: true });
+        preview.src = url;
+      } else {
+        setExportProgress(null);
+      }
     }
   };
 
