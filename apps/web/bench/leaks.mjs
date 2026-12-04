@@ -468,9 +468,18 @@ function pageHelpers(BLACK) {
       } catch {
         return "broken thumbnail";
       }
-      return luma(img, 0, 0, img.naturalWidth, img.naturalHeight) < BLACK
-        ? "black thumbnail"
-        : "ok";
+      if (luma(img, 0, 0, img.naturalWidth, img.naturalHeight) < BLACK) return "black thumbnail";
+      // Home lists newest first, so its first card must be this project, showing that picture.
+      const card = document.querySelector(
+        "[aria-labelledby='recent-heading'] button[aria-label^='Open ']",
+      );
+      if (card === null || !visible(card)) return "Home shows no recent card";
+      if (!card.getAttribute("aria-label").startsWith("Open " + name + ", "))
+        return "Home's first card is " + card.getAttribute("aria-label");
+      const shown = card.querySelector("img");
+      if (shown === null || shown.src !== project.thumbnail) return "Home shows no thumbnail";
+      if (!shown.complete || shown.naturalWidth === 0) return "Home's thumbnail hasn't loaded";
+      return "ok";
     },
     stageCenter: () => {
       const els = [...document.querySelectorAll("canvas, img")].filter(visible);
