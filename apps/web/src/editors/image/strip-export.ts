@@ -63,6 +63,9 @@ export function isStripFormat(format: ImageExportFormat): format is StripFormat 
   return format !== "image/webp";
 }
 
+/** Part of the composition: rows top to bottom, columns left to right. */
+type Area = RowSpan & { readonly left: number; readonly right: number };
+
 /** One step of drawing the composition, in order. */
 type Step =
   | { readonly kind: "base" }
@@ -147,17 +150,22 @@ export async function exportImageStrips(args: {
   /** Each pixelate or blur step's cells, by step index. */
   const cells = new Map<number, AnyCanvas>();
 
-  /** The composition's rows `span`, with the steps before `upto` drawn. */
-  const composition = async (span: RowSpan, upto: number): Promise<AnyCanvas> => {
-    const canvas = createCanvas(content.width, span.bottom - span.top);
+  /** The composition within `span`, with the steps before `upto` drawn. */
+  const composition = async (span: Area, upto: number): Promise<AnyCanvas> => {
+    const canvas = createCanvas(span.right - span.left, span.bottom - span.top);
     const ctx = context2d(canvas);
-    ctx.translate(0, -span.top);
+    ctx.translate(-span.left, -span.top);
     for (const [index, step] of steps.slice(0, upto).entries()) {
       switch (step.kind) {
         case "base": {
           const stored = pixelsDrawnInto({
             toCanvas: storedToContent,
-            rect: { x: 0, y: span.top, width: content.width, height: span.bottom - span.top },
+            rect: {
+              x: span.left,
+              y: span.top,
+              width: span.right - span.left,
+              height: span.bottom - span.top,
+            },
             size: regions.stored,
           });
           if (stored === null) break;
@@ -241,20 +249,25 @@ export async function exportImageStrips(args: {
     const smallCtx = context2d(small);
     const reach = redactionReadReach(placed);
     const rowsPerCell = px.height / rows;
-    const sourceRows = Math.max(1, Math.floor(CELL_SOURCE_PIXELS / content.width) - 2 * reach);
+    // Only the box's columns, and what filtering reads around them, are drawn.
+    const left = Math.max(0, Math.floor(px.x) - reach);
+    const right = Math.min(content.width, Math.ceil(px.x + px.width) + reach);
+    const sourceRows = Math.max(1, Math.floor(CELL_SOURCE_PIXELS / (right - left)) - 2 * reach);
     const chunk = Math.max(1, Math.floor(sourceRows / rowsPerCell));
     for (let first = 0; first < rows; first += chunk) {
       const last = Math.min(rows, first + chunk);
       const y0 = px.y + first * rowsPerCell;
       const y1 = px.y + last * rowsPerCell;
       const span = {
+        left,
+        right,
         top: Math.max(0, Math.floor(y0) - reach),
         bottom: Math.min(content.height, Math.ceil(y1) + reach),
       };
       const under = await composition(span, index);
       smallCtx.drawImage(
         under,
-        px.x,
+        px.x - left,
         y0 - span.top,
         px.width,
         y1 - y0,
@@ -294,7 +307,12 @@ export async function exportImageStrips(args: {
     const top = clampRow(Math.floor(strip.top - layout.content.y) - 1);
     const bottom = clampRow(Math.ceil(strip.bottom - layout.content.y) + 1);
     const image =
-      bottom > top ? { canvas: await composition({ top, bottom }, steps.length), top } : null;
+      bottom > top
+        ? {
+            canvas: await composition({ left: 0, right: content.width, top, bottom }, steps.length),
+            top,
+          }
+        : null;
     paintOutput({ ctx, image, layout, background });
     if (image !== null) release(image.canvas);
     encoder.push(ctx.getImageData(0, 0, output.width, strip.bottom - strip.top));
