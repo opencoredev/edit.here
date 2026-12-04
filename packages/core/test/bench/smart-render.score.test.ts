@@ -12,7 +12,8 @@
  *
  *   SMART_EXCESS <frames re-encoded above the floor, invalid plans costing twice their length>
  *
- * SMART_SET=holdout scores the holdout corpus instead (the frames-ext fixtures, another seed).
+ * SMART_SET=holdout scores the holdout corpus instead (another seed): the frames-ext fixtures, all
+ * H.264, and the smart-holdout fixtures, VP9 WebM built by apps/web/bench/make-smart-fixtures.mjs.
  */
 import { afterAll, describe, expect, test } from "vitest";
 import * as core from "../../src";
@@ -38,9 +39,11 @@ type Segment = { readonly kind: "copy" | "encode"; readonly first: number; reado
 const GOPS: Readonly<Record<string, Gop>> = gops;
 const holdout = process.env.SMART_SET === "holdout";
 const FIXTURES = Object.keys(GOPS).filter((name) =>
-  name.startsWith(holdout ? "frames-ext/" : "frames/"),
+  holdout
+    ? name.startsWith("frames-ext/") || name.startsWith("smart-holdout/")
+    : name.startsWith("frames/"),
 );
-const EXPECTED_CASES = holdout ? 5 * 14 : 7 * 14;
+const EXPECTED_CASES = holdout ? 8 * 14 : 7 * 14;
 
 function rng(seed: number) {
   let a = seed >>> 0;

@@ -12,7 +12,7 @@ import path from "node:path";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const out = path.resolve(here, "../../../packages/core/test/bench/smart-render.gops.json");
-const dirs = ["frames", "frames-ext"];
+const dirs = ["frames", "frames-ext", "smart-holdout"];
 
 function gopMap(file) {
   const probe = (entries) =>

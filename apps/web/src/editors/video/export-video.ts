@@ -507,7 +507,8 @@ type SourceGop = { readonly map: GopMap; readonly packets: readonly EncodedPacke
 
 /**
  * The source's GOP map, or null when its packets aren't one per frame of `frames` at the same
- * times, so frame indices can't name packets.
+ * times, or when two packets start within 2 `SAME_TIME` of each other (WebM stores milliseconds),
+ * so a time can't name one packet: frame indices can't name packets then.
  */
 async function readGop(
   track: InputVideoTrack,
@@ -529,6 +530,9 @@ async function readGop(
   for (const [frame, entry] of order.entries()) {
     const start = frames.starts[frame];
     if (start === undefined || Math.abs(start - entry.timestamp) > SAME_TIME) return null;
+    const previous = order[frame - 1];
+    if (previous !== undefined && entry.timestamp - previous.timestamp <= 2 * SAME_TIME)
+      return null;
     decode[entry.index] = frame;
     if (packets[entry.index]?.type === "key") keyframes.push(frame);
   }
@@ -781,13 +785,22 @@ async function trySmartRender(args: {
         const from = position.get(segment.first);
         const listed = from === undefined ? undefined : gop.packets[from];
         const key = listed === undefined ? null : await sink.getPacket(listed.timestamp);
-        if (from === undefined || key === null || (await track.determinePacketType(key)) !== "key")
+        if (
+          from === undefined ||
+          key === null ||
+          key.sequenceNumber !== listed?.sequenceNumber ||
+          (await track.determinePacketType(key)) !== "key"
+        )
           return null;
         let copied = 0;
         for await (const packet of sink.packets(key, undefined, { verifyKeyPackets: true })) {
           signal.throwIfAborted();
           const frame = gop.map.decode[from + copied];
-          if (frame === undefined) return null;
+          if (
+            frame === undefined ||
+            packet.sequenceNumber !== gop.packets[from + copied]?.sequenceNumber
+          )
+            return null;
           await addVideo(
             packet.clone({
               timestamp: packet.timestamp - start + shift,

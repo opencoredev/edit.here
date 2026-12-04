@@ -5,9 +5,12 @@
  * bit for bit as they do in the source.
  *
  *   node apps/web/bench/smart-render.mjs [--only <regex>] [--json out.json] [--fixtures a,b]
+ *       [--set holdout]
  *
  * --fixtures replaces the WebM fixtures with other files under bench/fixtures (paths relative to
- * it), exported to the container of their extension.
+ * it), exported to the container of their extension. --set holdout runs the VP9 holdout instead
+ * (fixtures/smart-holdout, built by make-smart-fixtures.mjs and never tuned on) with edits drawn
+ * from a fixed seed rather than the ones below.
  *
  * Each case exports clips of a fixture (source frame ranges, each at a speed) through the real
  * export path in headless Chromium, then checks the file with ffmpeg:
@@ -22,12 +25,15 @@
  *     the source frames around it (grey 48x48 thumbnails), so an encoded section can't show a
  *     neighbouring, repeated or swapped picture;
  *   - with the default fixtures, every case copies at least one packet, so a change that quietly
- *     re-encodes everything fails. Files given with --fixtures may copy nothing (some are meant to
- *     fall back).
+ *     re-encodes everything fails; with the holdout, every case copies exactly the packets its
+ *     GOPs allow. Files given with --fixtures may copy nothing (some are meant to fall back);
+ *   - a source whose packets share a timestamp is never spliced: a time can't name one of its
+ *     packets, so smart render must decline it (the whole-packet trim copy, as on main, may still
+ *     copy every packet). Such a source is checked against its packets in file order, its tied
+ *     frames must still show their own pictures, and FFmpeg's complaint that the tied times aren't
+ *     increasing is not counted as a decode error.
  *
- * Fixtures need one packet per frame at strictly increasing times. A file whose packets share a
- * timestamp has no single source time per frame to check against; smart render declines those
- * (its frame times come apart from the packets'), and frame-accuracy.mjs covers their re-encode.
+ * A packet time or the last packet's duration that ffprobe can't read (N/A) fails the case.
  *
  * Output: "SMART_E2E copied <c>/<n> frames, failing <f>" on stdout, then "SCORE <f>" (failing
  * cases). Exit 0 when every case passes, 2 otherwise. SMART_KEEP=<dir> keeps the exported files.
@@ -69,11 +75,71 @@ const EDITS = {
   ],
 };
 
+/**
+ * `copies`: "some" needs every case to copy a packet; "floor" exactly the packets the GOPs allow
+ * (copyFloor); "none" no splice (a whole-packet trim copy may still copy every packet); null any.
+ */
 const FIXTURES = [
-  { name: "frames/vp9-25.webm", format: "webm" },
-  { name: "canary.webm", format: "webm" },
-  { name: "canary-vorbis.webm", format: "webm" },
+  { name: "frames/vp9-25.webm", format: "webm", copies: "some" },
+  { name: "canary.webm", format: "webm", copies: "some" },
+  { name: "canary-vorbis.webm", format: "webm", copies: "some" },
+  { name: "smart/vp9-shared-key-time.webm", format: "webm", copies: "none" },
 ];
+
+const HOLDOUT_DIR = "smart-holdout";
+
+/** Same generator as the planner scorer, so holdout edits depend only on the seed. */
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Seeded holdout edits over `count` frames, as [first, end, speed] frame clips. */
+function holdoutEdits(name, count) {
+  let seed = 7919;
+  for (const char of name) seed = (Math.imul(seed, 31) + char.charCodeAt(0)) >>> 0;
+  const random = rng(seed);
+  const pick = (lo, hi) => lo + Math.floor(random() * Math.max(1, hi - lo));
+  const a = pick(1, Math.floor(count / 3));
+  const b = pick(Math.floor((2 * count) / 3), count - 1);
+  const m = pick(a + 2, b - 1);
+  const c = pick(m + 1, b - 1);
+  const t1 = pick(0, Math.floor(count / 5));
+  const t2 = pick(t1 + 3, Math.floor((2 * count) / 5));
+  const t3 = pick(t2 + 2, Math.floor((3 * count) / 5));
+  const t4 = pick(t3 + 3, Math.floor((4 * count) / 5));
+  const t5 = pick(t4 + 2, count - 1);
+  const short = pick(1, count - 4);
+  return {
+    trim: [[a, b, 1]],
+    "trim-start": [[0, m, 1]],
+    "trim-end": [[m, count, 1]],
+    "trim-short": [[short, short + 3, 1]],
+    cut: [
+      [a, m, 1],
+      [c, b, 1],
+    ],
+    "cut-three": [
+      [t1, t2, 1],
+      [t3, t4, 1],
+      [t5, count, 1],
+    ],
+    split: [
+      [a, m, 1],
+      [m, b, 1],
+    ],
+    "speed-split": [
+      [a, m, 2],
+      [m, b, 1],
+    ],
+  };
+}
 
 function findChrome() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
@@ -155,7 +221,7 @@ function frameHashes(file) {
  * Errors ffmpeg reports decoding every video packet of the file. Probing still reads a few audio
  * packets, and lines from the audio decoders are left out: this bench checks the picture.
  */
-function decodeErrors(file) {
+function decodeErrors(file, { tiedSource }) {
   const result = spawnSync(
     "ffmpeg",
     [
@@ -167,6 +233,7 @@ function decodeErrors(file) {
   return (result.stderr ?? "")
     .split("\n")
     .filter((line) => line !== "" && !/^\[(opus|vorbis|aac) @/.test(line))
+    .filter((line) => !tiedSource || !/non monotonically increasing dts to muxer/.test(line))
     .join("\n");
 }
 
@@ -213,14 +280,14 @@ function showsAnotherFrame(picture, sourcePictures, frame) {
   return false;
 }
 
-/** Start, duration and SHA-256 of every video packet, in presentation order. */
+/** Start, duration, key flag and SHA-256 of every video packet, in presentation order. */
 function packetTimes(file) {
   const { packets } = JSON.parse(
     execFileSync(
       "ffprobe",
       [
         "-v", "error", "-select_streams", "v:0", "-show_data_hash", "sha256",
-        "-show_entries", "packet=pts_time,duration_time,data_hash", "-of", "json", file,
+        "-show_entries", "packet=pts_time,duration_time,flags,data_hash", "-of", "json", file,
       ],
       { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
     ),
@@ -229,15 +296,40 @@ function packetTimes(file) {
     .map((packet) => ({
       time: Number(packet.pts_time),
       duration: Number(packet.duration_time),
+      key: packet.flags.startsWith("K"),
       hash: packet.data_hash,
     }))
     .toSorted((a, b) => a.time - b.time);
 }
 
+/**
+ * Packets a smart render copies at best from a VP8/VP9 source (decode order is presentation
+ * order): in each run of speed-1 clips that meet in the source, every frame from its first
+ * keyframe on.
+ */
+function copyFloor(sourcePackets, clips) {
+  const runs = [];
+  for (const [first, end, speed] of clips) {
+    const last = runs.at(-1);
+    if (speed !== 1) runs.push(null);
+    else if (last !== undefined && last !== null && last.end === first) last.end = end;
+    else runs.push({ first, end });
+  }
+  let floor = 0;
+  for (const run of runs) {
+    if (run === null) continue;
+    const key = sourcePackets.findIndex(
+      (p, frame) => p.key && frame >= run.first && frame < run.end,
+    );
+    if (key >= 0) floor += run.end - key;
+  }
+  return floor;
+}
+
 /** Checks one export against its clips; returns the problems found. */
-function check({ source, out, clips, ranges, copied, mustCopy }) {
+function check({ source, out, clips, ranges, copied, packets, copies }) {
   const problems = [];
-  const errors = decodeErrors(out);
+  const errors = decodeErrors(out, { tiedSource: copies === "none" });
   if (errors !== "") problems.push("decode: " + errors.split("\n")[0]);
   const sourceFrames = frameHashes(source);
   const sourcePackets = packetTimes(source);
@@ -265,7 +357,7 @@ function check({ source, out, clips, ranges, copied, mustCopy }) {
     if (same) identical++;
     const got = times[index];
     if (got !== undefined && sourceHashes.has(got.hash) && !same) copiedChanged++;
-    if (got === undefined || Math.abs(got.time - times[0].time - want.time) > 0.0015) late++;
+    if (got === undefined || !(Math.abs(got.time - times[0].time - want.time) <= 0.0015)) late++;
   }
   if (late > 0) problems.push(late + " frames off their output time");
   const sourcePictures = thumbnails(source);
@@ -277,11 +369,23 @@ function check({ source, out, clips, ranges, copied, mustCopy }) {
       showsAnotherFrame(pictures[index], sourcePictures, want.frame),
   ).length;
   if (wrong > 0) problems.push(wrong + " frames show another source frame");
-  if (mustCopy && copied === 0) problems.push("copied no packets");
+  if (copies === "some" && copied === 0) problems.push("copied no packets");
+  if (copies === "floor") {
+    const floor = copyFloor(sourcePackets, clips);
+    if (copied !== floor) problems.push("copied " + copied + " packets, the GOPs allow " + floor);
+  }
+  // A whole-packet trim copy keeps the source's ties as they are; a splice must not happen.
+  if (copies === "none" && copied > 0 && copied < packets)
+    problems.push("spliced " + copied + " copied packets into a source smart render must decline");
   const last = times.at(-1);
   const duration = last === undefined ? 0 : last.time - times[0].time + last.duration;
-  if (Math.abs(duration - offset) > 0.0015)
-    problems.push("lasts " + duration.toFixed(4) + " s, expected " + offset.toFixed(4));
+  if (!(Math.abs(duration - offset) <= 0.0015))
+    problems.push(
+      "lasts " +
+        (Number.isFinite(duration) ? duration.toFixed(4) + " s" : "an unreadable time") +
+        ", expected " +
+        offset.toFixed(4),
+    );
   if (copiedChanged > 0)
     problems.push(copiedChanged + " copied packets don't decode to the source frame they should show");
   return { problems, identical, frames: expected.length };
@@ -301,16 +405,34 @@ async function main() {
   const cleanup = [() => rmSync(scratch, { recursive: true, force: true, maxRetries: 5 })];
   process.on("exit", () => cleanup.toReversed().forEach((fn) => fn()));
 
+  const set = process.argv.includes("--set")
+    ? process.argv[process.argv.indexOf("--set") + 1]
+    : "default";
+  if (set !== "default" && set !== "holdout") throw new Error("--set is default or holdout.");
   const fixtures = process.argv.includes("--fixtures")
     ? process.argv[process.argv.indexOf("--fixtures") + 1]
         .split(",")
-        .map((name) => ({ name, format: name.endsWith(".webm") ? "webm" : "mp4" }))
-    : FIXTURES;
-  const cases = fixtures.flatMap((fixture) => {
-    const times = packetTimes(path.join(here, "fixtures", fixture.name));
-    if (times.some((packet, index) => index > 0 && packet.time <= times[index - 1].time))
-      throw new Error(fixture.name + " has packets that share a timestamp; see the header.");
+        .map((name) => ({ name, format: name.endsWith(".webm") ? "webm" : "mp4", copies: null }))
+    : set === "holdout"
+      ? readdirSync(path.join(here, "fixtures", HOLDOUT_DIR))
+          .filter((name) => name.endsWith(".webm"))
+          .toSorted()
+          .map((name) => ({ name: HOLDOUT_DIR + "/" + name, format: "webm", copies: "floor" }))
+      : FIXTURES;
+  if (fixtures.length === 0) throw new Error("No fixtures.");
+  const cases = fixtures.flatMap((listed) => {
+    const times = packetTimes(path.join(here, "fixtures", listed.name));
+    const tied = times.some((packet, index) => index > 0 && packet.time <= times[index - 1].time);
+    if (tied && (listed.copies === "some" || listed.copies === "floor"))
+      throw new Error(listed.name + " has packets that share a timestamp; see the header.");
+    const fixture = tied ? { ...listed, copies: "none" } : listed;
     const count = times.length;
+    if (set === "holdout")
+      return Object.entries(holdoutEdits(fixture.name, count)).map(([edit, clips]) => ({
+        id: fixture.name + " " + edit,
+        fixture,
+        clips,
+      }));
     return Object.entries(EDITS).map(([edit, clips]) => ({
       id: fixture.name + " " + edit,
       fixture,
@@ -409,7 +531,8 @@ async function main() {
         clips: c.clips,
         ranges: result.ranges,
         copied: result.copied,
-        mustCopy: fixtures === FIXTURES,
+        packets: result.packets,
+        copies: c.fixture.copies,
       });
       row.frames = verdict.frames;
       row.copied = result.copied;
