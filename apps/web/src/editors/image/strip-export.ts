@@ -9,7 +9,8 @@
  *   per cell) are taken first, from the composition as it stands before the box, and each strip
  *   paints the box from them;
  * - each output strip paints background, shadow and composition, then goes to a streaming PNG or
- *   JPEG encoder.
+ *   JPEG encoder; a result of at most 12 MP (a small photo under large layers) is painted into one
+ *   canvas instead and encoded by the browser, as `exportImageBlob` encodes it.
  */
 import {
   affineRectBounds,
@@ -36,11 +37,13 @@ import {
   type RowSpan,
 } from "@edit-here/core";
 import type { SourceRegions } from "./export-source";
+import { LARGE_PHOTO_PIXELS } from "../../lib/image-header";
 import { JpegStream } from "./jpeg-encode";
 import { paintCanvasBackground } from "./paint-background";
 import { PngStream, type RgbaPixels } from "./png-encode";
 import {
   BLACKOUT,
+  canvasToBlob,
   context2d,
   createCanvas,
   drawAnnotationsThen,
@@ -481,10 +484,18 @@ export async function exportImageStrips(args: {
     transparent: state.transparent,
     format: args.format,
   });
-  const encoder: Encoder =
-    args.format === "image/jpeg"
-      ? new JpegStream({ ...output, quality: exportFormatInfo(args.format).quality ?? 0.92 })
-      : new PngStream({ ...output, alpha: !paintsOpaque(background) });
+  const { quality } = exportFormatInfo(args.format);
+  // A result no larger than a photo decoded whole is painted strip by strip into one canvas and
+  // encoded as a whole-canvas export is, so it differs from one only in how layers are read.
+  const sink: { readonly whole: AnyCanvas } | { readonly encoder: Encoder } =
+    output.width * output.height <= LARGE_PHOTO_PIXELS
+      ? { whole: createCanvas(output.width, output.height) }
+      : {
+          encoder:
+            args.format === "image/jpeg"
+              ? new JpegStream({ ...output, quality: quality ?? 0.92 })
+              : new PngStream({ ...output, alpha: !paintsOpaque(background) }),
+        };
   const clampRow = (row: number) => Math.max(0, Math.min(content.height, row));
   try {
     for (const [index, step] of steps.entries()) {
@@ -497,10 +508,16 @@ export async function exportImageStrips(args: {
       maxRows: (layers.size > 0 ? STRIP_PIXELS / 4 : STRIP_PIXELS) / output.width,
     })) {
       signal?.throwIfAborted();
-      const canvas = createCanvas(output.width, strip.bottom - strip.top);
+      const rows = strip.bottom - strip.top;
+      const canvas = "whole" in sink ? sink.whole : createCanvas(output.width, rows);
       try {
         const ctx = context2d(canvas);
-        ctx.translate(0, -strip.top);
+        ctx.save();
+        if ("whole" in sink) {
+          ctx.beginPath();
+          ctx.rect(0, strip.top, output.width, rows);
+          ctx.clip();
+        } else ctx.translate(0, -strip.top);
         // A row more on each side, so the composition is filtered alike across strips.
         const top = clampRow(Math.floor(strip.top - layout.content.y) - 1);
         const bottom = clampRow(Math.ceil(strip.bottom - layout.content.y) + 1);
@@ -519,14 +536,18 @@ export async function exportImageStrips(args: {
         } finally {
           if (image !== null) release(image.canvas);
         }
+        ctx.restore();
         signal?.throwIfAborted();
-        encoder.push(ctx.getImageData(0, 0, output.width, strip.bottom - strip.top));
+        if ("encoder" in sink) sink.encoder.push(ctx.getImageData(0, 0, output.width, rows));
       } finally {
-        release(canvas);
+        if ("encoder" in sink) release(canvas);
       }
     }
-    return encoder.finish();
+    return "whole" in sink
+      ? await canvasToBlob(sink.whole, args.format, quality)
+      : sink.encoder.finish();
   } finally {
+    if ("whole" in sink) release(sink.whole);
     for (const small of cells.values()) release(small);
   }
 }

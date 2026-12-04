@@ -11,87 +11,108 @@
   "items": {
     "p12/export-jpeg": {
       "width": 2892,
-      "height": 3712
+      "height": 3712,
+      "peak": 262915000
     },
     "p12/export-png": {
       "width": 2892,
-      "height": 3712
+      "height": 3712,
+      "peak": 262915000
     },
     "p12/copy": {
       "width": 2892,
-      "height": 3712
+      "height": 3712,
+      "peak": 261308544
     },
     "p24/export-jpeg": {
       "width": 4015,
-      "height": 5176
+      "height": 5176,
+      "peak": 440217952
     },
     "p24/export-png": {
       "width": 4015,
-      "height": 5176
+      "height": 5176,
+      "peak": 440217952
     },
     "p24/copy": {
       "width": 4015,
-      "height": 5176
+      "height": 5176,
+      "peak": 438602860
     },
     "p48/export-jpeg": {
       "width": 7450,
-      "height": 5514
+      "height": 5514,
+      "peak": 802318640
     },
     "p48/export-png": {
       "width": 7450,
-      "height": 5514
+      "height": 5514,
+      "peak": 802318640
     },
     "p100/export-jpeg": {
       "width": 7990,
-      "height": 10358
+      "height": 10358,
+      "peak": 1551461060
     },
     "p48/copy": {
       "width": 7450,
-      "height": 5514
+      "height": 5514,
+      "peak": 800723316
     },
     "p100/export-png": {
       "width": 7990,
-      "height": 10358
+      "height": 10358,
+      "peak": 1551461060
     },
     "p48/layers-png": {
       "width": 6240,
-      "height": 8256
+      "height": 8256,
+      "peak": 2530242096
     },
     "p12/layers-jpeg": {
       "width": 4000,
-      "height": 3000
+      "height": 3000,
+      "peak": 1520406528
     },
     "p12/layers-blur-jpeg": {
       "width": 4000,
-      "height": 3000
+      "height": 3000,
+      "peak": 1627275816
     },
     "p100/copy": {
       "width": 7990,
-      "height": 10358
+      "height": 10358,
+      "peak": 1550822008
     },
     "p48/layers-copy": {
       "width": 6240,
-      "height": 8256
+      "height": 8256,
+      "peak": 2529638400
     },
     "h64/export-jpeg": {
       "width": 9797,
-      "height": 5472
+      "height": 5472,
+      "peak": 1004224140
     },
     "htall/export-png": {
       "width": 1418,
-      "height": 26128
+      "height": 26128,
+      "peak": 557223856
     },
     "h64/export-png": {
       "width": 9797,
-      "height": 5472
-    },
-    "htall/copy": {
-      "width": 1418,
-      "height": 26128
+      "height": 5472,
+      "peak": 1004963120
     },
     "h64/layers-png": {
       "width": 10800,
-      "height": 6128
+      "height": 6128,
+      "peak": 2747260128
+    },
+    "htall/copy": {
+      "width": 1418,
+      "height": 26128,
+      "peak": 557180432
     }
   }
 }

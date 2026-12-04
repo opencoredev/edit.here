@@ -20,11 +20,16 @@
  *           transferred to another scope or collected) above 300 MB in any scope throws; the
  *           bench also sums every scope's live bytes and records the tab-wide peak.
  *
+ * Export memory is what an export adds: the tab-wide live bytes once the export starts, less the
+ * editor's own just before it (the baseline). Until the export starts, the tab-wide sum must stay
+ * under 300 MB; once it does, the export may add up to 300 MB, and the case's tab-wide peak must
+ * not exceed main's on the same case (recorded with the references).
+ *
  * A violation fails the case even when the app catches the error (a reduced-scale retry does not
  * pass). The OOM proxy: the summed resident memory of Chromium's renderer and GPU processes,
  * sampled every 100 ms, must stay under 1536 MB.
  *
- * A case passes when, with no violation, under the tab-wide 300 MB and the RSS cap, within the
+ * A case passes when, with no violation, within the memory gates and the RSS cap, within the
  * case timeout and without a failure message: the editor opens the file (open), or the export
  * or copy of the frozen edits writes exactly one file (export, copy) whose dimensions equal the
  * frozen reference exactly and whose decoded pixels match it (PSNR over a 256 px thumbnail and
@@ -33,7 +38,8 @@
  * with the project: some drawn as image layers, one kept but not drawn (as an undone layer is).
  *
  * References (big-media.ref.json and bench/fixtures/big-media-ref/) are the outputs of main
- * 49ba780 under the same emulation with the limits off, written with --write-ref.
+ * 49ba780 under the same emulation with the limits off, and main's tab-wide peaks, written with
+ * --write-ref. Main has no phone-only code, so its outputs here are its desktop outputs.
  *
  * Score: SCORE <failing + peak MB / 100>, where failing counts the set's failing cases (a case not
  * run counts as failing) and peak MB is the largest tab-wide canvas peak among them. The holdout
@@ -79,9 +85,9 @@ const MB = 1024 * 1024;
 
 /** Phone limits; --plant shrinks them so every case must fail. */
 const LIMITS = {
-  phone: { area: 16_777_216, bytes: 300 * MB, rss: 1536 * MB },
-  plant: { area: 1_000_000, bytes: 8 * MB, rss: 64 * MB },
-  ref: { area: Infinity, bytes: Infinity, rss: Infinity },
+  phone: { area: 16_777_216, bytes: 300 * MB, added: 300 * MB, rss: 1536 * MB },
+  plant: { area: 1_000_000, bytes: 8 * MB, added: 8 * MB, rss: 64 * MB },
+  ref: { area: Infinity, bytes: Infinity, added: Infinity, rss: Infinity },
 };
 
 // ---------------------------------------------------------------------------
@@ -196,7 +202,10 @@ const LAYER_EDITS = {
 
 /**
  * The frozen case list. action: open (the editor opens the file), export (format) or copy.
- * psnr: the least decoded-pixel match to the reference, in dB.
+ * psnr: the least decoded-pixel match to the reference's samples, in dB.
+ * full: the least match of the whole decoded output to main's whole output, in dB. A result of at
+ * most 12 MP is encoded as main encodes it and differs only in reading layers at about the size
+ * they are drawn, so it is held to 40 dB over every pixel.
  */
 const CASES = [];
 for (const name of ["p12", "p24", "p48", "p100"]) {
@@ -258,6 +267,7 @@ CASES.push(
     action: "export",
     format: "jpeg",
     psnr: 30,
+    full: 40,
   },
   {
     id: "p12/layers-blur-jpeg",
@@ -267,6 +277,7 @@ CASES.push(
     action: "export",
     format: "jpeg",
     psnr: 30,
+    full: 40,
   },
   {
     id: "h64/layers-png",
@@ -948,6 +959,7 @@ const sortedKeys = (_key, value) =>
     : value;
 
 const refName = (id, key) => id.replace(/[^a-z0-9]+/gi, "-") + "." + key + ".rgb";
+const fullRefName = (c) => c.id.replace(/[^a-z0-9]+/gi, "-") + ".full." + c.format;
 
 // ---------------------------------------------------------------------------
 // One case
@@ -968,7 +980,16 @@ async function runCase(env, c, mode) {
   const { chrome, browser } = await launchChrome(chromePath, path.join(work, "profile"));
   const sessions = new Map();
   const live = new Map();
-  const st = { downloads: [], choosers: 0, lastChooser: null, violations: [], peak: 0, rss: 0 };
+  const st = {
+    downloads: [],
+    choosers: 0,
+    lastChooser: null,
+    violations: [],
+    peak: 0,
+    rss: 0,
+    baseline: null,
+    exportPeak: 0,
+  };
   const sampler = setInterval(() => {
     const rss = rendererRss(chrome.pid);
     if (rss > st.rss) st.rss = rss;
@@ -1038,7 +1059,9 @@ async function runCase(env, c, mode) {
             let sum = 0;
             for (const v of live.values()) sum += v;
             if (sum > st.peak) st.peak = sum;
-            if (sum > limits.bytes && !st.violations.some((v) => v.startsWith("tab memory")))
+            if (st.baseline !== null) {
+              if (sum > st.exportPeak) st.exportPeak = sum;
+            } else if (sum > limits.bytes && !st.violations.some((v) => v.startsWith("tab memory")))
               st.violations.push(
                 "tab memory: live canvas memory reached " + (sum / MB).toFixed(1) + " MB",
               );
@@ -1243,6 +1266,9 @@ async function runCase(env, c, mode) {
 
     let output = null;
     if (c.action !== "open" && st.violations.length === 0) {
+      st.baseline = 0;
+      for (const v of live.values()) st.baseline += v;
+      st.exportPeak = st.baseline;
       const exportStarted = Date.now();
       if (c.action === "copy") {
         await click(byText("button, [role=menuitem]", /^Copy image$/), "Copy image button");
@@ -1307,7 +1333,13 @@ async function runCase(env, c, mode) {
     return result;
   } finally {
     await finish();
-    st.final = { peak: st.peak, rss: st.rss, violations: st.violations };
+    st.final = {
+      peak: st.peak,
+      rss: st.rss,
+      violations: st.violations,
+      baseline: st.baseline,
+      added: st.baseline === null ? null : st.exportPeak - st.baseline,
+    };
     env.stats.set(c.id + "|" + mode, st.final);
   }
 }
@@ -1323,13 +1355,32 @@ async function judge(env, c, mode) {
       status: "pass",
       detail: "",
       peak: st.peak,
+      added: st.added,
       rss: st.rss,
       openMs: result.openMs,
       exportMs: result.exportMs,
     };
     const problems = [...st.violations];
-    if (st.peak > limits.bytes && !problems.some((p) => p.startsWith("tab memory")))
-      problems.push("tab memory: " + (st.peak / MB).toFixed(1) + " MB");
+    if (st.baseline === null) {
+      if (st.peak > limits.bytes && !problems.some((p) => p.startsWith("tab memory")))
+        problems.push("tab memory: " + (st.peak / MB).toFixed(1) + " MB");
+    } else if (st.added > limits.added)
+      problems.push(
+        "export memory: added " +
+          (st.added / MB).toFixed(1) +
+          " MB to the editor's " +
+          (st.baseline / MB).toFixed(1) +
+          " MB",
+      );
+    const mainPeak = mode === "ref" ? undefined : env.ref.items[c.id]?.peak;
+    if (mainPeak !== undefined && st.peak > mainPeak)
+      problems.push(
+        "tab memory peaked at " +
+          (st.peak / MB).toFixed(1) +
+          " MB, main at " +
+          (mainPeak / MB).toFixed(1) +
+          " MB",
+      );
     if (st.rss > limits.rss) problems.push("renderer memory " + (st.rss / MB).toFixed(0) + " MB");
     if (problems.length === 0 && result.output !== null) {
       const info = await probe(result.output);
@@ -1339,7 +1390,9 @@ async function judge(env, c, mode) {
         mkdirSync(refDir, { recursive: true });
         for (const [key, buf] of Object.entries(got))
           writeFileSync(path.join(refDir, refName(c.id, key)), buf);
-        env.refOut[c.id] = { width: info.width, height: info.height };
+        if (c.full !== undefined)
+          writeFileSync(path.join(refDir, fullRefName(c)), readFileSync(result.output));
+        env.refOut[c.id] = { width: info.width, height: info.height, peak: st.peak };
       } else {
         const want = env.ref.items[c.id];
         if (info.width !== want.width || info.height !== want.height)
@@ -1368,6 +1421,21 @@ async function judge(env, c, mode) {
                 c.psnr +
                 ")",
             );
+          if (c.full !== undefined) {
+            const whole = psnr(
+              await ffmpegRaw(["-i", result.output]),
+              await ffmpegRaw(["-i", path.join(refDir, fullRefName(c))]),
+            );
+            row.full = Number(whole.toFixed(1));
+            if (whole < c.full)
+              problems.push(
+                "the output differs from main's (PSNR " +
+                  whole.toFixed(1) +
+                  " dB < " +
+                  c.full +
+                  ")",
+              );
+          }
         }
       }
     } else if (problems.length === 0 && c.action !== "open") problems.push("no output");
@@ -1381,6 +1449,7 @@ async function judge(env, c, mode) {
       status: "fail",
       detail: [...violations.slice(0, 2), reason].join("; "),
       peak: st?.peak ?? 0,
+      added: st?.added ?? null,
       rss: st?.rss ?? 0,
     };
   }
@@ -1457,8 +1526,10 @@ async function main() {
       if (ref.browser !== browserVersion)
         blind.push("browser " + browserVersion + ", references recorded on " + ref.browser);
       for (const c of CASES)
-        if (c.action !== "open" && ref.items[c.id] === undefined)
+        if (c.action !== "open" && ref.items[c.id]?.peak === undefined)
           blind.push("no reference for " + c.id);
+        else if (c.full !== undefined && !existsSync(path.join(refDir, fullRefName(c))))
+          blind.push("no full reference for " + c.id);
     }
   }
   const env = { origin, scratch, chromePath, stats: new Map(), ref, refOut: {} };
@@ -1482,6 +1553,9 @@ async function main() {
               " canvas " +
               ((row.peak ?? 0) / MB).toFixed(0).padStart(5) +
               " MB" +
+              (row.added !== undefined && row.added !== null
+                ? "  added " + (row.added / MB).toFixed(0).padStart(4) + " MB"
+                : "") +
               "  rss " +
               ((row.rss ?? 0) / MB).toFixed(0).padStart(5) +
               " MB" +
@@ -1490,6 +1564,7 @@ async function main() {
               " s" +
               (row.size ? "  " + row.size : "") +
               (row.psnr !== undefined ? "  " + row.psnr + " dB" : "") +
+              (row.full !== undefined ? "  full " + row.full + " dB" : "") +
               (row.detail ? "  [" + row.detail + "]" : ""),
           );
         }

@@ -953,7 +953,7 @@ export function paintOutput(args: {
 // ---------------------------------------------------------------------------
 // Export
 
-async function canvasToBlob(
+export async function canvasToBlob(
   canvas: AnyCanvas,
   type: ImageExportFormat,
   quality: number | undefined,
