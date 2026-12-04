@@ -3,6 +3,7 @@
  * browser can't encode WebP). They are kept with the project in IndexedDB, so they stay small.
  */
 import type { MediaKind } from "@edit-here/core";
+import { headerSize, isLargePhoto, readImageHeader } from "./image-header";
 
 /** Longest edge of a thumbnail, in pixels: sharp on a 2× display at card size. */
 export const THUMBNAIL_EDGE = 320;
@@ -96,8 +97,21 @@ export function encodeThumbnail(
   return encodeThumbnailCanvas(canvas);
 }
 
+/** The file decoded whole, or straight to thumbnail size when it is a large photo. */
+async function thumbnailBitmap(file: File): Promise<ImageBitmap> {
+  const header = await readImageHeader(file).catch(() => null);
+  if (header === null || !isLargePhoto(header)) return createImageBitmap(file);
+  const { width, height } = headerSize(header);
+  const scale = THUMBNAIL_EDGE / Math.max(width, height);
+  return createImageBitmap(file, {
+    resizeWidth: Math.max(1, Math.round(width * scale)),
+    resizeHeight: Math.max(1, Math.round(height * scale)),
+    resizeQuality: "high",
+  });
+}
+
 async function imageThumbnail(file: File): Promise<string | null> {
-  const bitmap = await createImageBitmap(file);
+  const bitmap = await thumbnailBitmap(file);
   try {
     return await encodeThumbnail(bitmap, bitmap.width, bitmap.height);
   } finally {

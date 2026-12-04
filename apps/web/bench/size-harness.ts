@@ -10,7 +10,8 @@ import {
   type ImageExportFormat,
 } from "@edit-here/core";
 import { exportImage } from "../src/editors/image/export-client";
-import { decodeImage } from "../src/editors/image/use-image-source";
+import type { ExportSource } from "../src/editors/image/export-source";
+import { closeDecodedImage, decodeImage } from "../src/editors/image/use-image-source";
 
 export type SizeCase = {
   readonly fixture: string;
@@ -50,10 +51,10 @@ async function run(spec: SizeCase, runs: number): Promise<SizeResult> {
     exportFormat: spec.format,
   };
   const args = {
-    source: image.full,
+    source: image.source,
     sourceSize: image.size,
     state,
-    layers: new Map<string, ImageBitmap>(),
+    layers: new Map<string, ExportSource>(),
     format: spec.format,
   };
   try {
@@ -71,8 +72,7 @@ async function run(spec: SizeCase, runs: number): Promise<SizeResult> {
     if (last === null) throw new Error("No timed run.");
     return { base64: first, type: last.type, times, stable };
   } finally {
-    image.full.close();
-    if (image.preview !== image.full) image.preview.close();
+    closeDecodedImage(image);
   }
 }
 

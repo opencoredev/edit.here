@@ -1,15 +1,26 @@
 /**
  * Exports through a worker (`export-worker.ts`) where the browser can render there, and on the
- * page otherwise. Both run the same `exportImageBlob` and show the same picture; the worker keeps
- * the page responsive, skips the main thread's idle-time encoding, and alone writes PNGs with the
- * compact encoder (`png-encode.ts`), so a PNG from the page is larger.
+ * page otherwise. Both run the same `exportWithSources` and show the same picture; the worker
+ * keeps the page responsive, skips the main thread's idle-time encoding, and alone writes PNGs
+ * of a decoded bitmap with the compact encoder (`png-encode.ts`), so such a PNG from the page is
+ * larger.
  */
 import { untilAborted } from "../../lib/abortable";
 import type { ExportRequest, ExportResponse } from "./export-protocol";
-import { exportImageBlob } from "./render";
+import {
+  copySource,
+  exportWithSources,
+  sourceBitmaps,
+  type ExportSource,
+  type SourceExportArgs,
+} from "./export-source";
 import { textFontReady } from "./text-fonts";
 
-type ExportArgs = Parameters<typeof exportImageBlob>[0];
+type ExportArgs = SourceExportArgs;
+
+function closeBitmaps(sources: readonly ExportSource[]): void {
+  for (const bitmap of sourceBitmaps(sources)) bitmap.close();
+}
 
 type WorkerState =
   | { readonly kind: "idle" }
@@ -123,23 +134,20 @@ async function exportInWorker(
   // Copies, so the editor keeps its own bitmaps; transferring hands these to the worker.
   const [source, layers] = await untilAborted(
     Promise.all([
-      createImageBitmap(args.source),
+      copySource(args.source),
       Promise.all(
         [...args.layers].map(
-          async ([assetId, bitmap]) => [assetId, await createImageBitmap(bitmap)] as const,
+          async ([assetId, layer]) => [assetId, await copySource(layer)] as const,
         ),
       ),
     ]),
     signal,
-    ([lateSource, lateLayers]) => {
-      lateSource.close();
-      for (const [, bitmap] of lateLayers) bitmap.close();
-    },
+    ([lateSource, lateLayers]) => closeBitmaps([lateSource, ...lateLayers.map(([, s]) => s)]),
   );
+  const owned = [source, ...layers.map(([, layer]) => layer)];
   // The worker may have failed while the copies were made; then nothing would ever answer.
   if (state.kind !== "running" || state.worker !== worker) {
-    source.close();
-    for (const [, bitmap] of layers) bitmap.close();
+    closeBitmaps(owned);
     return { id, kind: "unsupported" };
   }
   const request: ExportRequest = {
@@ -151,7 +159,7 @@ async function exportInWorker(
     format: args.format,
   };
   const response = new Promise<ExportResponse>((resolve) => pending.set(id, resolve));
-  worker.postMessage(request, [source, ...layers.map(([, bitmap]) => bitmap)]);
+  worker.postMessage(request, sourceBitmaps(owned));
   const stop = () => stopWorker(worker);
   signal.addEventListener("abort", stop, { once: true });
   try {
@@ -162,7 +170,7 @@ async function exportInWorker(
 }
 
 /**
- * Renders the result at full resolution and encodes it, like `exportImageBlob`, preferring the
+ * Renders the result at full resolution and encodes it, like `exportWithSources`, preferring the
  * worker. Anything the worker can't do (no worker canvas, no worker fonts, a failure) is done on
  * the page instead, so this fails only where the page's own export fails. Once `signal` aborts it
  * rejects with its reason at once, stops the worker, and drops what the page still encodes.
@@ -189,5 +197,5 @@ export async function exportImage(
   if (args.state.annotations.some((annotation) => annotation.kind === "text")) {
     await untilAborted(textFontReady(), signal);
   }
-  return untilAborted(exportImageBlob(args), signal);
+  return untilAborted(exportWithSources(args), signal);
 }

@@ -1,13 +1,23 @@
 import { scaleToFitEdge, type ImageSize } from "@edit-here/core";
 import { useEffect, useState } from "react";
+import {
+  headerSize,
+  isLargePhoto,
+  readImageHeader,
+  type ImageHeader,
+} from "../../lib/image-header";
+import type { ExportSource } from "./export-source";
 
 /** Longest preview edge. Big enough for a sharp stage on a 2× display, small enough to redraw per frame. */
 export const PREVIEW_EDGE = 2560;
 
 export type DecodedImage = {
-  /** Full-resolution pixels, used for export. */
-  readonly full: ImageBitmap;
-  /** Downscaled copy for the live preview (the same bitmap when the image is small). */
+  /**
+   * What an export draws: the file for a large JPEG or PNG, decoded again only while exporting,
+   * otherwise the full-resolution bitmap.
+   */
+  readonly source: ExportSource;
+  /** Downscaled copy for the live preview (the source's bitmap when the image is small). */
   readonly preview: ImageBitmap;
   readonly size: ImageSize;
   /**
@@ -22,8 +32,38 @@ export type ImageSourceState =
   | { readonly kind: "ready"; readonly image: DecodedImage }
   | { readonly kind: "error" };
 
-/** Decodes an image file into a full-size bitmap and a preview-sized one. */
+function abortedError(): DOMException {
+  return new DOMException("Aborted", "AbortError");
+}
+
+/** A large photo decodes straight to its preview, so the page never holds it at full size. */
+async function decodeLargePhoto(
+  file: Blob,
+  header: ImageHeader,
+  signal: AbortSignal | undefined,
+): Promise<DecodedImage> {
+  const size = headerSize(header);
+  const scale = scaleToFitEdge(size, PREVIEW_EDGE);
+  const preview = await createImageBitmap(file, {
+    resizeWidth: Math.max(1, Math.round(size.width * scale)),
+    resizeHeight: Math.max(1, Math.round(size.height * scale)),
+    resizeQuality: "high",
+  });
+  if (signal?.aborted === true) {
+    preview.close();
+    throw abortedError();
+  }
+  return { source: { kind: "file", file, header }, preview, size, native: true };
+}
+
+/**
+ * Decodes an image file into what an export draws and a preview-sized bitmap: a large JPEG or PNG
+ * stays a file, anything else is decoded at full size.
+ */
 export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<DecodedImage> {
+  // A file whose start can't be read decodes the usual way, which reports the failure.
+  const header = await readImageHeader(file).catch(() => null);
+  if (header !== null && isLargePhoto(header)) return decodeLargePhoto(file, header, signal);
   // Decoding happens off the main thread; EXIF orientation is applied ("from-image"). A HEIC/HEIF
   // photo the browser can't read goes to libheif in a worker, whose code and wasm load only then.
   let native = true;
@@ -34,23 +74,25 @@ export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<Dec
   });
   if (signal?.aborted === true) {
     full.close();
-    throw new DOMException("Aborted", "AbortError");
+    throw abortedError();
   }
   const size = { width: full.width, height: full.height };
   const scale = scaleToFitEdge(size, PREVIEW_EDGE);
-  if (scale === 1) return { full, preview: full, size, native };
+  const source = { kind: "bitmap", bitmap: full } as const;
+  if (scale === 1) return { source, preview: full, size, native };
   const preview = await createImageBitmap(full, {
     resizeWidth: Math.max(1, Math.round(size.width * scale)),
     resizeHeight: Math.max(1, Math.round(size.height * scale)),
     resizeQuality: "high",
   });
-  return { full, preview, size, native };
+  return { source, preview, size, native };
 }
 
 /** Frees a decoded image's bitmaps. */
 export function closeDecodedImage(image: DecodedImage): void {
-  image.full.close();
-  if (image.preview !== image.full) image.preview.close();
+  image.preview.close();
+  const { source } = image;
+  if (source.kind === "bitmap" && source.bitmap !== image.preview) source.bitmap.close();
 }
 
 /**
