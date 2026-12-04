@@ -176,9 +176,10 @@ async function exportInWorker(
 /**
  * Renders the result at full resolution and encodes it, like `exportWithSources`, preferring the
  * worker. Anything the worker can't do (no worker canvas, no worker fonts, a failure) is done on
- * the page instead, so this fails only where the page's own export fails. Once `signal` aborts it
- * rejects with its reason at once, stops the worker, and drops what the page still encodes; the
- * files the page reads are decoded in a worker of their own, which it stops too.
+ * the page instead. The files the page reads are decoded in a worker of their own; if that worker
+ * fails, the export fails rather than decode on the page, where cancelling could not stop it.
+ * Once `signal` aborts it rejects with its reason at once, stops both workers, and drops what the
+ * page still encodes.
  */
 export async function exportImage(
   args: ExportArgs,

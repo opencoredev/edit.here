@@ -287,19 +287,74 @@ describe("a page export's file decodes", () => {
     expect(pageDecodes).toBe(0);
   });
 
-  it("decodes on the page when the decode worker fails to start", async () => {
-    vi.stubGlobal("createImageBitmap", async () => {
-      pageDecodes += 1;
-      return new FakeBitmap();
-    });
+  it("fails the export, without decoding on the page, when the decode worker fails", async () => {
     const { exportImage } = await import("../src/editors/image/export-client");
-    const exporting = exportImage(args as never);
+    const { DECODER_FAILED_MESSAGE } = await import("../src/editors/image/decode-client");
+    const failed = exportImage(args as never).then(
+      () => null,
+      (cause: unknown) => cause,
+    );
     await vi.waitFor(() => expect(DecodeWorker.all[0]?.requests).toHaveLength(1), {
       timeout: 1_000,
       interval: 1,
     });
     DecodeWorker.all[0]?.dispatchEvent(new Event("error"));
-    expect(await (await exporting).text()).toBe("page");
-    expect(pageDecodes).toBe(1);
+    const cause = await failed;
+    expect(cause).toBeInstanceOf(Error);
+    expect(cause).toHaveProperty("message", DECODER_FAILED_MESSAGE);
+    expect(DecodeWorker.all[0]?.terminated).toBe(true);
+    expect(pageDecodes).toBe(0);
+    expect(pageExport).not.toHaveBeenCalled();
+  });
+
+  it("cancels within a second after the decode worker fails", async () => {
+    const { exportImage } = await import("../src/editors/image/export-client");
+    const controller = new AbortController();
+    const failed = exportImage(args as never, controller.signal).then(
+      () => null,
+      (cause: unknown) => cause,
+    );
+    await vi.waitFor(() => expect(DecodeWorker.all[0]?.requests).toHaveLength(1), {
+      timeout: 1_000,
+      interval: 1,
+    });
+    DecodeWorker.all[0]?.dispatchEvent(new Event("error"));
+    const started = performance.now();
+    controller.abort();
+    const cause = await failed;
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(cause).toBeInstanceOf(Error);
+    // Nothing is left decoding on the page, where the cancel could not stop it.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pageDecodes).toBe(0);
+    expect(pageExport).not.toHaveBeenCalled();
+  });
+
+  it("decodes nothing on the page once its worker has failed", async () => {
+    const { startDecodeWorker, DECODER_FAILED_MESSAGE } =
+      await import("../src/editors/image/decode-client");
+    const decoder = startDecodeWorker();
+    const first = decoder.decode(new Blob(["jpeg"])).catch((cause: unknown) => cause);
+    DecodeWorker.all[0]?.dispatchEvent(new Event("error"));
+    const later = decoder.decode(new Blob(["png"])).catch((cause: unknown) => cause);
+    expect(await first).toHaveProperty("message", DECODER_FAILED_MESSAGE);
+    expect(await later).toHaveProperty("message", DECODER_FAILED_MESSAGE);
+    expect(DecodeWorker.all).toHaveLength(1);
+    expect(DecodeWorker.all[0]?.requests).toHaveLength(1);
+    expect(pageDecodes).toBe(0);
+    decoder.stop();
+  });
+
+  it("fails a file the worker can't decode instead of decoding it on the page", async () => {
+    const { startDecodeWorker } = await import("../src/editors/image/decode-client");
+    const decoder = startDecodeWorker();
+    const decoding = decoder.decode(new Blob(["bad"])).catch((cause: unknown) => cause);
+    const worker = DecodeWorker.all[0];
+    const id = worker?.requests[0]?.id;
+    worker?.dispatchEvent(new MessageEvent("message", { data: { id, kind: "failed" } }));
+    expect(await decoding).toBeInstanceOf(Error);
+    expect(pageDecodes).toBe(0);
+    decoder.stop();
+    expect(worker?.terminated).toBe(true);
   });
 });

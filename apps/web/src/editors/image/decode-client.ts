@@ -1,7 +1,8 @@
 /**
  * Decodes files in a worker (`decode-worker.ts`) for an export drawn on the page. The browser
  * can't stop a `createImageBitmap` it has started, but it can stop a worker: cancelling the
- * export stops the worker, and with it the decode.
+ * export stops the worker, and with it the decode. Once the worker has started, nothing is decoded
+ * on the page, where cancelling could not stop it.
  */
 import { decodeHere, type Decode, type DecodeRequest, type DecodeResponse } from "./decode";
 
@@ -11,17 +12,27 @@ export type FileDecoder = {
   readonly stop: (reason?: unknown) => void;
 };
 
-const onPage = ({ file, rect, size }: DecodeRequest) => decodeHere(file, rect, size);
+/** The decode worker failed (its script did not load, or it crashed). */
+export const DECODER_FAILED_MESSAGE =
+  "The image decoder couldn't run. Reload edit.here and export again.";
+/** The worker could not decode a file. */
+const DECODE_FAILED_MESSAGE = "The browser could not decode an image in this export.";
 
 type Waiting = {
-  readonly request: DecodeRequest;
-  readonly resolve: (bitmap: ImageBitmap | Promise<ImageBitmap>) => void;
+  readonly resolve: (bitmap: ImageBitmap) => void;
   readonly reject: (cause: unknown) => void;
 };
 
+type DecoderState =
+  | { readonly kind: "running" }
+  /** The worker failed; this export's decodes reject with `cause`. */
+  | { readonly kind: "broken"; readonly cause: Error }
+  | { readonly kind: "stopped" };
+
 /**
- * A worker that decodes for one export. Where no worker can start, or once it fails, files are
- * decoded on the page instead; a file the worker can't decode is tried on the page too.
+ * A worker that decodes for one export. Where no worker can start, files are decoded on the page
+ * as before. Once it has started, a worker that fails, or can't decode a file, fails the export
+ * instead.
  */
 export function startDecodeWorker(): FileDecoder {
   let worker: Worker;
@@ -36,7 +47,15 @@ export function startDecodeWorker(): FileDecoder {
   }
   const waiting = new Map<number, Waiting>();
   let nextId = 1;
-  let state: "running" | "broken" | "stopped" = "running";
+  let state: DecoderState = { kind: "running" };
+
+  const end = (next: Exclude<DecoderState, { kind: "running" }>, reason: unknown) => {
+    if (state.kind !== "running") return;
+    state = next;
+    worker.terminate();
+    for (const entry of waiting.values()) entry.reject(reason);
+    waiting.clear();
+  };
 
   worker.addEventListener("message", (event: MessageEvent<DecodeResponse>) => {
     const response = event.data;
@@ -46,45 +65,50 @@ export function startDecodeWorker(): FileDecoder {
       return;
     }
     waiting.delete(response.id);
-    entry.resolve(response.kind === "done" ? response.bitmap : onPage(entry.request));
+    switch (response.kind) {
+      case "done":
+        entry.resolve(response.bitmap);
+        break;
+      case "failed":
+        entry.reject(new Error(DECODE_FAILED_MESSAGE));
+        break;
+      default: {
+        const _exhaustive: never = response;
+        return _exhaustive;
+      }
+    }
   });
-  // The script did not load or threw: the page decodes what was asked and what follows.
+  // The script did not load, or the worker crashed: this export fails rather than decode on the
+  // page, where cancelling it could not stop the decode.
   const fail = () => {
-    if (state !== "running") return;
-    state = "broken";
-    worker.terminate();
-    for (const entry of waiting.values()) entry.resolve(onPage(entry.request));
-    waiting.clear();
+    const cause = new Error(DECODER_FAILED_MESSAGE);
+    end({ kind: "broken", cause }, cause);
   };
   worker.addEventListener("error", fail);
   worker.addEventListener("messageerror", fail);
 
   return {
     decode: (file, rect, size) => {
-      const request: DecodeRequest = { id: nextId++, file, rect, size };
-      switch (state) {
+      switch (state.kind) {
         case "broken":
-          return onPage(request);
+          return Promise.reject(state.cause);
         case "stopped":
           return Promise.reject(new DOMException("The decode was stopped.", "AbortError"));
-        case "running":
+        case "running": {
+          const request: DecodeRequest = { id: nextId++, file, rect, size };
           return new Promise<ImageBitmap>((resolve, reject) => {
-            waiting.set(request.id, { request, resolve, reject });
+            waiting.set(request.id, { resolve, reject });
             // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a page posts to its own worker; there is no origin to name
             worker.postMessage(request);
           });
+        }
         default: {
           const _exhaustive: never = state;
           return _exhaustive;
         }
       }
     },
-    stop: (reason = new DOMException("The decode was stopped.", "AbortError")) => {
-      if (state === "stopped") return;
-      state = "stopped";
-      worker.terminate();
-      for (const entry of waiting.values()) entry.reject(reason);
-      waiting.clear();
-    },
+    stop: (reason = new DOMException("The decode was stopped.", "AbortError")) =>
+      end({ kind: "stopped" }, reason),
   };
 }
