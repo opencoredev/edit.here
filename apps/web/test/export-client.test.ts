@@ -17,6 +17,27 @@ class DyingWorker extends EventTarget {
   terminate(): void {}
 }
 
+/** A worker that renders every export it is sent and answers with a blob. */
+class AnsweringWorker extends EventTarget {
+  static all: AnsweringWorker[] = [];
+  terminated = false;
+  constructor() {
+    super();
+    AnsweringWorker.all.push(this);
+  }
+  postMessage(request: { readonly id: number }): void {
+    const blob = new Blob(["worker"], { type: "image/png" });
+    setTimeout(() => {
+      this.dispatchEvent(
+        new MessageEvent("message", { data: { id: request.id, kind: "done", blob } }),
+      );
+    }, 0);
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
 class FakeBitmap {
   closed = false;
   close(): void {
@@ -68,5 +89,64 @@ describe("exportImage", () => {
     expect(pageExport).toHaveBeenCalledTimes(1);
     expect(DyingWorker.last?.posted).toBe(0);
     expect(copies.every((copy) => copy.closed)).toBe(true);
+  });
+});
+
+describe("the export worker's lifetime", () => {
+  const args = {
+    source: new FakeBitmap(),
+    sourceSize: { width: 10, height: 10 },
+    state: { annotations: [] },
+    layers: new Map(),
+    format: "image/png",
+  };
+
+  beforeEach(() => {
+    vi.resetModules();
+    AnsweringWorker.all = [];
+    vi.stubGlobal("Worker", AnsweringWorker);
+    vi.stubGlobal("OffscreenCanvas", function OffscreenCanvas() {});
+    vi.stubGlobal("createImageBitmap", async () => new FakeBitmap());
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the worker while an editor holds it and stops it when the editor lets go", async () => {
+    const { exportImage, holdExportWorker, warmExportWorker } =
+      await import("../src/editors/image/export-client");
+    const release = holdExportWorker();
+    warmExportWorker();
+    const blob = await exportImage(args as never);
+    expect(await blob.text()).toBe("worker");
+    await exportImage(args as never);
+    expect(AnsweringWorker.all).toHaveLength(1);
+    expect(AnsweringWorker.all[0]?.terminated).toBe(false);
+    release();
+    release();
+    expect(AnsweringWorker.all[0]?.terminated).toBe(true);
+  });
+
+  it("lets an export started after the editor closed finish, then stops the worker", async () => {
+    const { exportImage, holdExportWorker, warmExportWorker } =
+      await import("../src/editors/image/export-client");
+    const release = holdExportWorker();
+    warmExportWorker();
+    const exporting = exportImage(args as never);
+    release();
+    expect(AnsweringWorker.all[0]?.terminated).toBe(false);
+    expect(await (await exporting).text()).toBe("worker");
+    expect(AnsweringWorker.all[0]?.terminated).toBe(true);
+  });
+
+  it("starts a fresh worker for the next editor", async () => {
+    const { exportImage, holdExportWorker, warmExportWorker } =
+      await import("../src/editors/image/export-client");
+    holdExportWorker()();
+    const release = holdExportWorker();
+    warmExportWorker();
+    expect(await (await exportImage(args as never)).text()).toBe("worker");
+    release();
+    expect(AnsweringWorker.all.map((worker) => worker.terminated)).toEqual([true]);
   });
 });

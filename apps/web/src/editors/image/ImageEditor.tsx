@@ -91,7 +91,7 @@ import {
 } from "./ImageDock";
 import { PreviewStage } from "./PreviewStage";
 import { RedactionOverlay } from "./RedactionOverlay";
-import { exportImage, warmExportWorker } from "./export-client";
+import { exportImage, holdExportWorker, warmExportWorker } from "./export-client";
 import { renderThumbnailCanvas, type LayerSources } from "./render";
 import { encodeThumbnailCanvas, THUMBNAIL_EDGE } from "../../lib/thumbnail";
 import { useCropSource } from "./crop-source";
@@ -533,14 +533,22 @@ function ImageWorkspace({
   }, [image, unedited, onSaveThumbnail, persisted, thumbnailOf]);
 
   // --- export and copy ----------------------------------------------------------------------
-  // Load the export worker once the editor is up, so the first Copy or Export doesn't wait for it.
+  // Load the export worker once the editor is up, so the first Copy or Export doesn't wait for it,
+  // and let it stop when the editor closes.
   useEffect(() => {
+    const release = holdExportWorker();
     if (typeof requestIdleCallback === "undefined") {
       const timer = setTimeout(warmExportWorker, 1000);
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        release();
+      };
     }
     const handle = requestIdleCallback(warmExportWorker, { timeout: 2000 });
-    return () => cancelIdleCallback(handle);
+    return () => {
+      cancelIdleCallback(handle);
+      release();
+    };
   }, []);
 
   const presentRef = useRef(present);
