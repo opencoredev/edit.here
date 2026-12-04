@@ -236,7 +236,7 @@ describe("smart-render score", () => {
         .filter((c, i) => (floors[i] ?? 0) < c.ranges.reduce((n, r) => n + r.end - r.first, 0))
         .map((c) => c.fixture),
     );
-    const copyable = new Set(
+    const copyCodec = new Set(
       cases
         .filter((c) => {
           const gop = GOPS[c.fixture];
@@ -244,8 +244,8 @@ describe("smart-render score", () => {
         })
         .map((c) => c.fixture),
     );
-    expect(copyable.size).toBeGreaterThan(0);
-    expect([...copyable].filter((f) => !copying.has(f))).toEqual([]);
+    expect(copyCodec.size).toBeGreaterThan(0);
+    expect([...copyCodec].filter((f) => !copying.has(f))).toEqual([]);
   });
 
   for (const c of cases) {
