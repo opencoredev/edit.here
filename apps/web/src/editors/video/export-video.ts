@@ -603,9 +603,11 @@ async function readPackets(track: InputTrack, signal: AbortSignal): Promise<Enco
 type EncodedVideoRun = {
   readonly packets: readonly EncodedPacket[];
   readonly codec: string;
+  readonly codedWidth: number;
+  readonly codedHeight: number;
 };
 
-/** The video packets of a file the browser just encoded, and their codec string. */
+/** The video packets of a file the browser just encoded, their codec string and picture size. */
 async function readEncodedVideo(
   buffer: ArrayBuffer,
   signal: AbortSignal,
@@ -615,7 +617,12 @@ async function readEncodedVideo(
     const track = await input.getPrimaryVideoTrack();
     const codec = await track?.getCodecParameterString();
     if (track === null || codec === null || codec === undefined) return null;
-    return { packets: await readPackets(track, signal), codec };
+    return {
+      packets: await readPackets(track, signal),
+      codec,
+      codedWidth: await track.getCodedWidth(),
+      codedHeight: await track.getCodedHeight(),
+    };
   } finally {
     input.dispose();
   }
@@ -656,7 +663,8 @@ type FrameRange = {
  * Smart rendering: keeps the source's own packets wherever the edit leaves the frames alone and
  * encodes, with the source's codec, only the frames that change or that can't be decoded without
  * a picture the edit cut away, then splices both into one track. Null when nothing can be copied
- * or the pieces can't be spliced, so the caller re-encodes everything as before.
+ * or the pieces can't be spliced, so the caller re-encodes everything as before; the caller also
+ * re-encodes when it throws for any reason but a cancel.
  */
 async function trySmartRender(args: {
   readonly input: Input;
@@ -674,12 +682,19 @@ async function trySmartRender(args: {
     return null;
   const track = await input.getPrimaryVideoTrack();
   if (track === null) return null;
-  const [sourceString, sourceConfig, rotation] = await Promise.all([
-    track.getCodecParameterString(),
-    track.getDecoderConfig(),
-    track.getRotation(),
-  ]);
+  const [sourceString, sourceConfig, rotation, aspect, transparent, codedWidth, codedHeight] =
+    await Promise.all([
+      track.getCodecParameterString(),
+      track.getDecoderConfig(),
+      track.getRotation(),
+      track.getPixelAspectRatio(),
+      track.canBeTransparent(),
+      track.getCodedWidth(),
+      track.getCodedHeight(),
+    ]);
   if (sourceString === null || sourceConfig === null) return null;
+  // The encoder writes square, upright, opaque pictures; copied frames would keep the source's.
+  if (rotation !== 0 || aspect.num !== aspect.den || transparent) return null;
   const gop = await readGop(track, frames, signal);
   if (gop === null) return null;
 
@@ -720,7 +735,7 @@ async function trySmartRender(args: {
     target: new BufferTarget(),
   });
   const videoSource = new EncodedVideoPacketSource(sourceCodec);
-  output.addVideoTrack(videoSource, { rotation });
+  output.addVideoTrack(videoSource);
   const audioSource = audioRun === null ? null : new EncodedAudioPacketSource(audioRun.codec);
   if (audioSource !== null) output.addAudioTrack(audioSource);
   await output.start();
@@ -729,6 +744,7 @@ async function trySmartRender(args: {
   const addAudioUntil = async (time: number) => {
     if (audioRun === null || audioSource === null) return;
     for (; audioAt < audioRun.packets.length; audioAt++) {
+      signal.throwIfAborted();
       const packet = audioRun.packets[audioAt];
       if (packet === undefined || packet.timestamp >= time) return;
       await audioSource.add(
@@ -738,10 +754,12 @@ async function trySmartRender(args: {
     }
   };
   let added = 0;
+  let videoEnd = 0;
   const addVideo = async (packet: EncodedPacket) => {
     await addAudioUntil(packet.timestamp);
     await videoSource.add(packet, added === 0 ? { decoderConfig: sourceConfig } : undefined);
     added++;
+    videoEnd = Math.max(videoEnd, packet.timestamp + packet.duration);
   };
 
   try {
@@ -762,11 +780,19 @@ async function trySmartRender(args: {
         const from = position.get(segment.first);
         const listed = from === undefined ? undefined : gop.packets[from];
         const key = listed === undefined ? null : await sink.getPacket(listed.timestamp);
-        if (key === null || key.type !== "key") return null;
+        if (from === undefined || key === null || (await track.determinePacketType(key)) !== "key")
+          return null;
         let copied = 0;
         for await (const packet of sink.packets(key, undefined, { verifyKeyPackets: true })) {
           signal.throwIfAborted();
-          await addVideo(packet.clone({ timestamp: packet.timestamp - start + shift }));
+          const frame = gop.map.decode[from + copied];
+          if (frame === undefined) return null;
+          await addVideo(
+            packet.clone({
+              timestamp: packet.timestamp - start + shift,
+              duration: timeOf(frame + 1) - timeOf(frame),
+            }),
+          );
           if (++copied === count) break;
         }
         if (copied !== count) return null;
@@ -795,6 +821,8 @@ async function trySmartRender(args: {
         if (
           encoded === null ||
           encoded.packets.length !== count ||
+          encoded.codedWidth !== codedWidth ||
+          encoded.codedHeight !== codedHeight ||
           !spliceable(sourceString, encoded.codec)
         )
           return null;
@@ -803,7 +831,9 @@ async function trySmartRender(args: {
       }
       exportArgs.onProgress((done + 1) / segments.length);
     }
+    if (Math.abs(videoEnd - outputTime) > SAME_TIME) return null;
     await addAudioUntil(Infinity);
+    signal.throwIfAborted();
     await output.finalize();
   } finally {
     if (output.state !== "finalized") await output.cancel();
@@ -909,7 +939,12 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
         : null;
     const smart =
       copied === null && !cutsShared
-        ? await trySmartRender({ input, exportArgs: args, ranges, trim, audio })
+        ? await trySmartRender({ input, exportArgs: args, ranges, trim, audio }).catch(
+            (cause: unknown) => {
+              if (signal.aborted) throw cause;
+              return null;
+            },
+          )
         : null;
     const result =
       copied ??
