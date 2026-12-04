@@ -17,6 +17,8 @@ export default defineConfig({
     // Effect's `_tag` discriminant and the `_exhaustive: never` pattern are intentional.
     "no-underscore-dangle": "off",
     "import/no-unassigned-import": ["warn", { allow: ["**/*.css"] }],
+    // fc.assert throws the property's first failing case, so it counts as an assertion.
+    "vitest/expect-expect": ["error", { assertFunctionNames: ["expect", "fc.assert"] }],
     // @effect/vitest test blocks.
     "vitest/no-standalone-expect": [
       "error",
@@ -30,5 +32,7 @@ export default defineConfig({
     "apps/web/src/components/graphical/**",
     ".agents/**",
     "gui/**",
+    // Deliberately invalid tests that the invariant scorer must reject.
+    "packages/core/test/invariant-score-fixtures/**",
   ],
 });
