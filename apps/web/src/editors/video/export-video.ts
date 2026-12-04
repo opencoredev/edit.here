@@ -9,6 +9,7 @@ import {
   audioEncodeUnsupportedMessage,
   audioNeedsProcessing,
   canCopyVideoCodec,
+  planSmartRender,
   chooseAudioExport,
   chooseVideoEncoder,
   computeAudioGainAt,
@@ -33,6 +34,7 @@ import {
   type ExportRange,
   type ExportVideoCodec,
   type FrameTimes,
+  type GopMap,
   type KeptRange,
   type VideoExportFormat,
   type VideoExportPlan,
@@ -41,19 +43,24 @@ import {
   ALL_FORMATS,
   AudioSample,
   BlobSource,
+  BufferSource,
   BufferTarget,
   canEncodeAudio,
   canEncodeVideo,
   Conversion,
+  EncodedAudioPacketSource,
   EncodedPacketSink,
+  EncodedVideoPacketSource,
   Input,
   Mp4OutputFormat,
   Output,
   QUALITY_HIGH,
   WebMOutputFormat,
+  type AudioCodec,
   type ConversionAudioOptions,
   type ConversionVideoOptions,
   type EncodedPacket,
+  type InputTrack,
   type InputVideoTrack,
   type VideoCodec,
   type VideoSample,
@@ -492,6 +499,326 @@ async function reencode(args: {
   return converted;
 }
 
+/** Two times within this are the same frame start (WebM stores milliseconds). */
+const SAME_TIME = 5e-4;
+
+/** A source track's packets in decode order (metadata only) and the GOP map they make. */
+type SourceGop = { readonly map: GopMap; readonly packets: readonly EncodedPacket[] };
+
+/**
+ * The source's GOP map, or null when its packets aren't one per frame of `frames` at the same
+ * times, so frame indices can't name packets.
+ */
+async function readGop(
+  track: InputVideoTrack,
+  frames: FrameTimes,
+  signal: AbortSignal,
+): Promise<SourceGop | null> {
+  const packets: EncodedPacket[] = [];
+  const sink = new EncodedPacketSink(track);
+  for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+    signal.throwIfAborted();
+    packets.push(packet);
+  }
+  if (packets.length !== frames.starts.length) return null;
+  const order = packets
+    .map((packet, index) => ({ timestamp: packet.timestamp, index }))
+    .toSorted((a, b) => a.timestamp - b.timestamp || a.index - b.index);
+  const decode = Array.from({ length: packets.length }, () => -1);
+  const keyframes: number[] = [];
+  for (const [frame, entry] of order.entries()) {
+    const start = frames.starts[frame];
+    if (start === undefined || Math.abs(start - entry.timestamp) > SAME_TIME) return null;
+    decode[entry.index] = frame;
+    if (packets[entry.index]?.type === "key") keyframes.push(frame);
+  }
+  return { map: { keyframes, decode }, packets };
+}
+
+/** The frame that starts at `time` (the frame count at the end), or null between frame starts. */
+function frameStartingAt(frames: FrameTimes, time: number): number | null {
+  if (Math.abs(time - frames.end) <= SAME_TIME) return frames.starts.length;
+  const index = frames.starts.findIndex((start) => Math.abs(start - time) <= SAME_TIME);
+  return index < 0 ? null : index;
+}
+
+/**
+ * Whether packets the browser encoded can follow the source's in one track: a decoder can't switch
+ * VP9 profile or bit depth mid-track.
+ */
+function spliceable(source: string, encoded: string): boolean {
+  const [sourceCodec, sourceProfile, , sourceDepth] = source.split(".");
+  const [encodedCodec, encodedProfile, , encodedDepth] = encoded.split(".");
+  if (sourceCodec !== encodedCodec) return false;
+  return sourceCodec === "vp8" || (sourceProfile === encodedProfile && sourceDepth === encodedDepth);
+}
+
+/** Runs a conversion into memory; null when it would drop a track it was asked to keep. */
+async function convertToBuffer(args: {
+  readonly input: Input;
+  readonly format: VideoExportFormat;
+  readonly trim: Trim;
+  readonly video: ConversionVideoOptions;
+  readonly audio: ConversionAudioOptions;
+  readonly signal: AbortSignal;
+}): Promise<ArrayBuffer | null> {
+  const output = new Output({
+    format: args.format === "mp4" ? new Mp4OutputFormat() : new WebMOutputFormat(),
+    target: new BufferTarget(),
+  });
+  const conversion = await Conversion.init({
+    input: args.input,
+    output,
+    tracks: "primary",
+    trim: args.trim,
+    video: args.video,
+    audio: args.audio,
+    tags: {},
+    showWarnings: false,
+  });
+  const dropped = conversion.discardedTracks.some((d) => d.reason !== "discarded_by_user");
+  if (!conversion.isValid || dropped) return null;
+  args.signal.throwIfAborted();
+  const cancel = () => void conversion.cancel().catch(() => undefined);
+  args.signal.addEventListener("abort", cancel, { once: true });
+  try {
+    await conversion.execute();
+  } finally {
+    args.signal.removeEventListener("abort", cancel);
+  }
+  args.signal.throwIfAborted();
+  return output.target.buffer;
+}
+
+/** Every packet of a track, in decode order. */
+async function readPackets(track: InputTrack, signal: AbortSignal): Promise<EncodedPacket[]> {
+  const packets: EncodedPacket[] = [];
+  for await (const packet of new EncodedPacketSink(track).packets()) {
+    signal.throwIfAborted();
+    packets.push(packet);
+  }
+  return packets;
+}
+
+type EncodedVideoRun = {
+  readonly packets: readonly EncodedPacket[];
+  readonly codec: string;
+};
+
+/** The video packets of a file the browser just encoded, and their codec string. */
+async function readEncodedVideo(
+  buffer: ArrayBuffer,
+  signal: AbortSignal,
+): Promise<EncodedVideoRun | null> {
+  const input = new Input({ source: new BufferSource(buffer), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    const codec = await track?.getCodecParameterString();
+    if (track === null || codec === null || codec === undefined) return null;
+    return { packets: await readPackets(track, signal), codec };
+  } finally {
+    input.dispose();
+  }
+}
+
+type EncodedAudioRun = {
+  readonly packets: readonly EncodedPacket[];
+  readonly codec: AudioCodec;
+  readonly config: AudioDecoderConfig;
+};
+
+/** The audio packets of a file the browser just wrote, with what a muxer needs to carry them. */
+async function readEncodedAudio(
+  buffer: ArrayBuffer,
+  signal: AbortSignal,
+): Promise<EncodedAudioRun | null> {
+  const input = new Input({ source: new BufferSource(buffer), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryAudioTrack();
+    if (track === null || track.codec === null) return null;
+    const config = await track.getDecoderConfig();
+    if (config === null) return null;
+    return { packets: await readPackets(track, signal), codec: track.codec, config };
+  } finally {
+    input.dispose();
+  }
+}
+
+/** A kept range as source frames [first, end) and where it starts on the output timeline. */
+type FrameRange = {
+  readonly range: ExportRange;
+  readonly first: number;
+  readonly end: number;
+  readonly outputStart: number;
+};
+
+/**
+ * Smart rendering: keeps the source's own packets wherever the edit leaves the frames alone and
+ * encodes, with the source's codec, only the frames that change or that can't be decoded without
+ * a picture the edit cut away, then splices both into one track. Null when nothing can be copied
+ * or the pieces can't be spliced, so the caller re-encodes everything as before.
+ */
+async function trySmartRender(args: {
+  readonly input: Input;
+  readonly exportArgs: ExportArgs;
+  readonly ranges: readonly ExportRange[];
+  readonly trim: Trim;
+  readonly audio: ConversionAudioOptions;
+}): Promise<Converted | null> {
+  const { exportArgs, input } = args;
+  const { plan, frames, signal } = exportArgs;
+  const sourceCodec = exportArgs.sourceCodec;
+  if (sourceCodec !== "vp9" && sourceCodec !== "vp8") return null;
+  if (!canCopyVideoCodec({ format: plan.format, sourceCodec })) return null;
+  if (plan.rotation !== 0 || plan.flipX || (plan.kind === "reencode" && plan.crop !== null))
+    return null;
+  const track = await input.getPrimaryVideoTrack();
+  if (track === null) return null;
+  const [sourceString, sourceConfig, rotation] = await Promise.all([
+    track.getCodecParameterString(),
+    track.getDecoderConfig(),
+    track.getRotation(),
+  ]);
+  if (sourceString === null || sourceConfig === null) return null;
+  const gop = await readGop(track, frames, signal);
+  if (gop === null) return null;
+
+  const bounds: FrameRange[] = [];
+  let outputTime = 0;
+  for (const range of args.ranges) {
+    const first = frameStartingAt(frames, range.start);
+    const end = frameStartingAt(frames, range.end);
+    if (first === null || end === null) return null;
+    bounds.push({ range, first, end, outputStart: outputTime });
+    outputTime += (range.end - range.start) / range.speed;
+  }
+  const segments = planSmartRender({
+    gop: gop.map,
+    ranges: bounds.map((b) => ({ first: b.first, end: b.end, copy: b.range.speed === 1 })),
+  });
+  if (!segments.some((segment) => segment.kind === "copy")) return null;
+
+  const audioRun =
+    "discard" in args.audio && args.audio.discard === true
+      ? null
+      : await (async () => {
+          const buffer = await convertToBuffer({
+            input,
+            format: plan.format,
+            trim: args.trim,
+            video: { discard: true },
+            audio: args.audio,
+            signal,
+          });
+          return buffer === null ? undefined : readEncodedAudio(buffer, signal);
+        })();
+  if (audioRun === undefined) return null;
+
+  const output = new Output({
+    format:
+      plan.format === "mp4" ? new Mp4OutputFormat({ fastStart: "in-memory" }) : new WebMOutputFormat(),
+    target: new BufferTarget(),
+  });
+  const videoSource = new EncodedVideoPacketSource(sourceCodec);
+  output.addVideoTrack(videoSource, { rotation });
+  const audioSource = audioRun === null ? null : new EncodedAudioPacketSource(audioRun.codec);
+  if (audioSource !== null) output.addAudioTrack(audioSource);
+  await output.start();
+  let audioAt = 0;
+  /** Adds the audio packets that start before `time`, so the muxer can interleave as it goes. */
+  const addAudioUntil = async (time: number) => {
+    if (audioRun === null || audioSource === null) return;
+    for (; audioAt < audioRun.packets.length; audioAt++) {
+      const packet = audioRun.packets[audioAt];
+      if (packet === undefined || packet.timestamp >= time) return;
+      await audioSource.add(
+        packet,
+        audioAt === 0 ? { decoderConfig: audioRun.config } : undefined,
+      );
+    }
+  };
+  let added = 0;
+  const addVideo = async (packet: EncodedPacket) => {
+    await addAudioUntil(packet.timestamp);
+    await videoSource.add(packet, added === 0 ? { decoderConfig: sourceConfig } : undefined);
+    added++;
+  };
+
+  try {
+    const sink = new EncodedPacketSink(track);
+    const position = new Map(gop.map.decode.map((frame, index) => [frame, index]));
+    const timeOf = (frame: number) => frames.starts[frame] ?? frames.end;
+    let at = 0;
+    for (const [done, segment] of segments.entries()) {
+      while ((bounds[at]?.end ?? Infinity) <= segment.first) at++;
+      const bound = bounds[at];
+      if (bound === undefined) return null;
+      const { speed } = bound.range;
+      const start = timeOf(segment.first);
+      const end = timeOf(segment.end);
+      const shift = bound.outputStart + (start - bound.range.start) / speed;
+      const count = segment.end - segment.first;
+      if (segment.kind === "copy") {
+        const from = position.get(segment.first);
+        const listed = from === undefined ? undefined : gop.packets[from];
+        const key = listed === undefined ? null : await sink.getPacket(listed.timestamp);
+        if (key === null || key.type !== "key") return null;
+        let copied = 0;
+        for await (const packet of sink.packets(key, undefined, { verifyKeyPackets: true })) {
+          signal.throwIfAborted();
+          await addVideo(packet.clone({ timestamp: packet.timestamp - start + shift }));
+          if (++copied === count) break;
+        }
+        if (copied !== count) return null;
+      } else {
+        const buffer = await convertToBuffer({
+          input,
+          format: plan.format,
+          trim: { start, end },
+          video: {
+            codec: sourceCodec,
+            forceTranscode: true,
+            quality: QUALITY_HIGH,
+            ...(speed === 1
+              ? {}
+              : {
+                  process: retimeVideo(
+                    { ranges: [{ ...bound.range, start, end }], trimStart: start },
+                    frames,
+                  ),
+                }),
+          },
+          audio: { discard: true },
+          signal,
+        });
+        const encoded = buffer === null ? null : await readEncodedVideo(buffer, signal);
+        if (
+          encoded === null ||
+          encoded.packets.length !== count ||
+          !spliceable(sourceString, encoded.codec)
+        )
+          return null;
+        for (const packet of encoded.packets)
+          await addVideo(packet.clone({ timestamp: packet.timestamp + shift }));
+      }
+      exportArgs.onProgress((done + 1) / segments.length);
+    }
+    await addAudioUntil(Infinity);
+    await output.finalize();
+  } finally {
+    if (output.state !== "finalized") await output.cancel();
+  }
+  signal.throwIfAborted();
+  const buffer = output.target.buffer;
+  if (buffer === null) return null;
+  return {
+    buffer,
+    encodedMetadata: { kind: "clean", scrubbed: 0 },
+    mimeType: await output.getMimeType(),
+    warnings: [],
+  };
+}
+
 /**
  * Exports `selected`, copying the source audio where it can. Audio whose copied packets keep data
  * the scrub can't remove (an AAC program config element) is exported again, encoded.
@@ -580,8 +907,13 @@ async function exportWith(selected: ExportArgs): Promise<ExportResult> {
       plan.kind === "trim" && !cutsShared
         ? await tryCopyTrim({ input, exportArgs: args, range: plan.range, audio })
         : null;
+    const smart =
+      copied === null && !cutsShared
+        ? await trySmartRender({ input, exportArgs: args, ranges, trim, audio })
+        : null;
     const result =
       copied ??
+      smart ??
       (await reencode({
         input,
         exportArgs: args,

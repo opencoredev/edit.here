@@ -10,6 +10,8 @@ import {
   planVideoExport,
   type ImageExportFormat,
   type VideoDocumentState,
+  type VideoExportFormat,
+  type VideoExportPlan,
 } from "@edit-here/core";
 import {
   ALL_FORMATS,
@@ -350,7 +352,92 @@ async function referenceProfiles(): Promise<readonly CaseOutput[]> {
   return Promise.all(blobs.map((blob, index) => output(`reference ${index}`, blob)));
 }
 
-const bench = { runImage, runVideo, runFrame, referenceProfiles };
+/** Source frames [first, end) of one clip, played at `speed`. */
+export type SmartClip = readonly [first: number, end: number, speed: number];
+
+export type SmartResult = CaseResult & {
+  /** Output video packets that are byte for byte a source packet. */
+  readonly copied: number;
+  readonly packets: number;
+  readonly milliseconds: number;
+  /** The clips in source seconds, as exported. */
+  readonly ranges: readonly { readonly start: number; readonly end: number; readonly speed: number }[];
+};
+
+/** Exports clips of a fixture, planned like the editor plans them, and counts the copied packets. */
+async function runSmart(args: {
+  readonly name: string;
+  readonly clips: readonly SmartClip[];
+  readonly format: VideoExportFormat;
+}): Promise<SmartResult> {
+  const file = await fixture(args.name);
+  const probed = await probeVideo(file);
+  if (probed.kind !== "ready") throw new Error(probed.message);
+  const { probe } = probed;
+  probe.input.dispose();
+  const timeOf = (frame: number) => probe.frames.starts[frame] ?? probe.frames.end;
+  const ranges = args.clips.map(([first, end, speed]) => ({
+    start: timeOf(first),
+    end: timeOf(end),
+    speed,
+    volume: 1,
+    muted: false,
+  }));
+  const [head, ...rest] = ranges;
+  if (head === undefined) throw new Error("No clips.");
+  const settings = {
+    muted: false,
+    format: args.format,
+    outputDuration: ranges.reduce((sum, r) => sum + (r.end - r.start) / r.speed, 0),
+    rotation: 0,
+    flipX: false,
+    fadeIn: 0,
+    fadeOut: 0,
+  } as const;
+  const plan: Exclude<VideoExportPlan, { kind: "empty" }> =
+    rest.length === 0 && head.speed === 1
+      ? { ...settings, kind: "trim", range: head }
+      : {
+          ...settings,
+          kind: "reencode",
+          ranges: [head, ...rest],
+          crop: null,
+          outputWidth: probe.width,
+          outputHeight: probe.height,
+        };
+  const started = performance.now();
+  const result = await exportVideo({
+    file,
+    plan,
+    sourceCodec: probe.videoCodec,
+    sourceAudio: probe.sourceAudio,
+    width: probe.width,
+    height: probe.height,
+    frameRate: probe.frameRate,
+    frames: probe.frames,
+    keyHints: false,
+    onProgress: () => undefined,
+    signal: new AbortController().signal,
+  });
+  const milliseconds = performance.now() - started;
+  const [before, after, decoded] = await Promise.all([
+    packetHashes(file, "video"),
+    packetHashes(result.blob, "video"),
+    decodeAll(result.blob),
+  ]);
+  const known = new Set(before);
+  const copied = after.filter((hash) => known.has(hash)).length;
+  return {
+    outputs: [await output("file", result.blob)],
+    detail: `${result.format}, copied ${copied}/${after.length} packets, decoded ${decoded}`,
+    copied,
+    packets: after.length,
+    milliseconds,
+    ranges: ranges.map(({ start, end, speed }) => ({ start, end, speed })),
+  };
+}
+
+const bench = { runImage, runVideo, runFrame, runSmart, referenceProfiles };
 
 declare global {
   interface Window {

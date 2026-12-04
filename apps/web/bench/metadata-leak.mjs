@@ -45,7 +45,8 @@ const VIDEO_EDITS = ["trim-copy", "trim-reencode", "crop", "cut-speed", "webm", 
  * scrub allow: H.264 and AAC into MP4 (exercising the MP4 scrub of both), VP9 into WebM.
  * mediabunny re-encodes these Opus tracks on every trim (Opus pre-roll reaches back past the cut),
  * so Opus copy isn't required; Opus packets and their OpusHead carry no tags either way. AAC with a program config element and Vorbis must be re-encoded, and H.264 can't go into
- * WebM. Everything else re-encodes the video. Chromium can't encode AAC, so audio that must be
+ * WebM. VP9 trims and cuts into WebM smart-render: whole GOPs are copied and only the GOPs
+ * that touch a cut are re-encoded. Everything else re-encodes the video. Chromium can't encode AAC, so audio that must be
  * encoded for MP4 falls back to WebM.
  */
 const COPY_EXPECT = {
@@ -63,6 +64,8 @@ const COPY_EXPECT = {
   },
   "canary.webm": {
     "trim-copy": /^video copy audio \S+ webm/,
+    "trim-reencode": /^video (copy|mixed \(\d+\/\d+ copied\)) audio \S+ webm/,
+    webm: /^video (copy|mixed \(\d+\/\d+ copied\)) audio \S+ webm,/,
     "webm-copy": /^video copy audio \S+ webm,/,
   },
   "canary-vorbis.webm": {

@@ -13,6 +13,7 @@
     "bench:keyboard": "node bench/keyboard-tasks.mjs",
     "bench:metadata": "node bench/metadata-leak.mjs",
     "bench:size": "node bench/size.mjs",
+    "bench:smart": "node bench/smart-render.mjs",
     "bench:timing": "node bench/export-timing.mjs",
     "bench:upgrade": "node bench/project-upgrade.mjs"
   },
