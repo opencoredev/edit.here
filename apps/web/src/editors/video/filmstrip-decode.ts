@@ -3,12 +3,119 @@
  * thread when workers can't (the same code either way, so tiles look the same).
  */
 import { filmstripTimestamps } from "@edit-here/core";
-import { CanvasSink, type InputVideoTrack } from "mediabunny";
+import { VideoSampleSink, type InputVideoTrack, type VideoSample } from "mediabunny";
 import type { FilmstripRequest } from "./filmstrip-protocol";
 
 export type FilmstripJob = Omit<FilmstripRequest, "kind" | "id" | "file"> & {
   readonly track: InputVideoTrack;
 };
+
+type Rect = {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
+
+function tileContext(
+  width: number,
+  height: number,
+): OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null {
+  if (typeof OffscreenCanvas !== "undefined") {
+    return new OffscreenCanvas(width, height).getContext("2d");
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return canvas.getContext("2d");
+}
+
+/**
+ * The centered part of the frame's visible pixels that covers a `width`×`height` tile, on even
+ * coordinates so every chroma layout can copy it.
+ */
+function coverRect(frame: VideoFrame, width: number, height: number): Rect {
+  const visible = frame.visibleRect ?? {
+    x: 0,
+    y: 0,
+    width: frame.codedWidth,
+    height: frame.codedHeight,
+  };
+  const scale = Math.max(width / frame.displayWidth, height / frame.displayHeight);
+  const even = (value: number) => Math.floor(value / 2) * 2;
+  const cropWidth = Math.max(
+    2,
+    even(Math.min(visible.width, (width / scale) * (visible.width / frame.displayWidth))),
+  );
+  const cropHeight = Math.max(
+    2,
+    even(Math.min(visible.height, (height / scale) * (visible.height / frame.displayHeight))),
+  );
+  return {
+    x: visible.x + even((visible.width - cropWidth) / 2),
+    y: visible.y + even((visible.height - cropHeight) / 2),
+    width: cropWidth,
+    height: cropHeight,
+  };
+}
+
+/**
+ * Scales the covering part of a frame to `width`×`height`. Chrome keeps a full-size RGBA copy
+ * of every frame drawn to a canvas or turned into an image bitmap in its image cache, hundreds
+ * of megabytes over a 4K strip, so the frame's pixels are converted into one reused buffer
+ * instead. Browsers that can't convert in `copyTo` take the bitmap path.
+ */
+async function scaleFrame(
+  frame: VideoFrame,
+  width: number,
+  height: number,
+  pixels: { buffer: Uint8ClampedArray<ArrayBuffer> | null },
+): Promise<ImageBitmap> {
+  const rect = coverRect(frame, width, height);
+  const resize = { resizeWidth: width, resizeHeight: height, resizeQuality: "high" } as const;
+  const size = rect.width * rect.height * 4;
+  if (pixels.buffer === null || pixels.buffer.length !== size) {
+    pixels.buffer = new Uint8ClampedArray(size);
+  }
+  try {
+    await frame.copyTo(pixels.buffer, { rect, format: "RGBA", colorSpace: "srgb" });
+  } catch {
+    pixels.buffer = null;
+    return createImageBitmap(frame, rect.x, rect.y, rect.width, rect.height, resize);
+  }
+  return createImageBitmap(new ImageData(pixels.buffer, rect.width, rect.height), resize);
+}
+
+/** A `width`×`height` tile of the sample, cropped to cover it, with its rotation and flip. */
+async function tileFromSample(
+  sample: VideoSample,
+  width: number,
+  height: number,
+  pixels: { buffer: Uint8ClampedArray<ArrayBuffer> | null },
+): Promise<ImageBitmap> {
+  const turned = sample.rotation % 180 !== 0;
+  const scaledWidth = turned ? height : width;
+  const scaledHeight = turned ? width : height;
+  const frame = sample.toVideoFrame();
+  let scaled: ImageBitmap;
+  try {
+    scaled = await scaleFrame(frame, scaledWidth, scaledHeight, pixels);
+  } finally {
+    frame.close();
+  }
+  if (sample.rotation === 0 && !sample.flip) return scaled;
+  try {
+    const context = tileContext(width, height);
+    if (context === null) throw new Error("No 2D context for a filmstrip tile.");
+    context.translate(width / 2, height / 2);
+    if (sample.flip) context.scale(-1, 1);
+    context.rotate((sample.rotation * Math.PI) / 180);
+    context.drawImage(scaled, -scaledWidth / 2, -scaledHeight / 2);
+    return await createImageBitmap(context.canvas);
+  } finally {
+    scaled.close();
+  }
+}
 
 /**
  * Calls `onTile` with each of `count` evenly spaced thumbnails as it decodes, in order. Stops
@@ -19,20 +126,22 @@ export async function decodeFilmstrip(
   onTile: (index: number, bitmap: ImageBitmap) => void,
   isCancelled: () => boolean,
 ): Promise<void> {
-  const sink = new CanvasSink(job.track, {
-    width: Math.round(job.tileWidth),
-    height: Math.round(job.tileHeight),
-    fit: "cover",
-    poolSize: 2,
-  });
+  const sink = new VideoSampleSink(job.track);
+  const width = Math.round(job.tileWidth);
+  const height = Math.round(job.tileHeight);
   const timestamps = filmstripTimestamps({ duration: job.duration, count: job.count });
+  const pixels: { buffer: Uint8ClampedArray<ArrayBuffer> | null } = { buffer: null };
   let index = 0;
-  for await (const wrapped of sink.canvasesAtTimestamps(timestamps)) {
-    if (isCancelled()) return;
+  for await (const sample of sink.samplesAtTimestamps(timestamps)) {
     const tileIndex = index++;
-    if (wrapped === null) continue;
-    // The sink reuses its canvases, so copy each one out.
-    const bitmap = await createImageBitmap(wrapped.canvas);
+    if (sample === null) continue;
+    let bitmap: ImageBitmap;
+    try {
+      if (isCancelled()) return;
+      bitmap = await tileFromSample(sample, width, height, pixels);
+    } finally {
+      sample.close();
+    }
     if (isCancelled()) {
       bitmap.close();
       return;
