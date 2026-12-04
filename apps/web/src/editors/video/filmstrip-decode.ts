@@ -60,30 +60,37 @@ function coverRect(frame: VideoFrame, width: number, height: number): Rect {
 }
 
 /**
- * Scales the covering part of a frame to `width`×`height`. Chrome keeps a full-size RGBA copy
- * of every frame drawn to a canvas or turned into an image bitmap in its image cache, hundreds
- * of megabytes over a 4K strip, so the frame's pixels are converted into one reused buffer
- * instead. Browsers that can't convert in `copyTo` take the bitmap path.
+ * Scales the covering part of a frame to `width`×`height`, or null where this browser can't
+ * convert it. Chrome keeps a full-size RGBA copy of every frame drawn to a canvas or turned into an
+ * image bitmap in its image cache, hundreds of megabytes over a 4K strip, so the frame's pixels are
+ * converted into one reused buffer instead. A `copyTo` that ignores the format option copies the
+ * native planes, so the result counts only when it lays out one packed RGBA plane.
  */
 async function scaleFrame(
   frame: VideoFrame,
   width: number,
   height: number,
   pixels: { buffer: Uint8ClampedArray<ArrayBuffer> | null },
-): Promise<ImageBitmap> {
+): Promise<ImageBitmap | null> {
+  if (frame.format === "BGRA" || frame.format === "BGRX") return null;
   const rect = coverRect(frame, width, height);
-  const resize = { resizeWidth: width, resizeHeight: height, resizeQuality: "high" } as const;
   const size = rect.width * rect.height * 4;
   if (pixels.buffer === null || pixels.buffer.length !== size) {
     pixels.buffer = new Uint8ClampedArray(size);
   }
+  let layout: PlaneLayout[];
   try {
-    await frame.copyTo(pixels.buffer, { rect, format: "RGBA", colorSpace: "srgb" });
+    layout = await frame.copyTo(pixels.buffer, { rect, format: "RGBA", colorSpace: "srgb" });
   } catch {
-    pixels.buffer = null;
-    return createImageBitmap(frame, rect.x, rect.y, rect.width, rect.height, resize);
+    return null;
   }
-  return createImageBitmap(new ImageData(pixels.buffer, rect.width, rect.height), resize);
+  const [plane] = layout;
+  if (layout.length !== 1 || plane?.offset !== 0 || plane.stride !== rect.width * 4) return null;
+  return createImageBitmap(new ImageData(pixels.buffer, rect.width, rect.height), {
+    resizeWidth: width,
+    resizeHeight: height,
+    resizeQuality: "high",
+  });
 }
 
 /** A `width`×`height` tile of the sample, cropped to cover it, with its rotation and flip. */
@@ -97,16 +104,24 @@ async function tileFromSample(
   const scaledWidth = turned ? height : width;
   const scaledHeight = turned ? width : height;
   const frame = sample.toVideoFrame();
-  let scaled: ImageBitmap;
+  let scaled: ImageBitmap | null;
   try {
     scaled = await scaleFrame(frame, scaledWidth, scaledHeight, pixels);
   } finally {
     frame.close();
   }
-  if (sample.rotation === 0 && !sample.flip) return scaled;
+  if (scaled !== null && sample.rotation === 0 && !sample.flip) return scaled;
+  const context = tileContext(width, height);
+  if (context === null) {
+    scaled?.close();
+    throw new Error("No 2D context for a filmstrip tile.");
+  }
+  if (scaled === null) {
+    // The cover drawing `CanvasSink` uses, which applies the rotation and flip itself.
+    sample.drawWithFit(context, { fit: "cover" });
+    return createImageBitmap(context.canvas);
+  }
   try {
-    const context = tileContext(width, height);
-    if (context === null) throw new Error("No 2D context for a filmstrip tile.");
     context.translate(width / 2, height / 2);
     if (sample.flip) context.scale(-1, 1);
     context.rotate((sample.rotation * Math.PI) / 180);

@@ -846,11 +846,22 @@ function VideoWorkspace({
       for (const warning of result.warnings) window.setTimeout(() => onStatus(warning, "info"), 0);
       return { fileName, format: written, note: result.notice };
     } finally {
+      // The controls stay locked until the preview is back on the playhead, so an early Play
+      // can't start it from zero.
       if (preview !== null && preview.isConnected && url !== null) {
-        preview.addEventListener("loadedmetadata", () => seekExact(playhead.get()), { once: true });
+        let restored = false;
+        const unlock = () => {
+          if (restored) return;
+          restored = true;
+          if (preview.error === null) seekExact(playhead.get());
+          setExportProgress(null);
+        };
+        preview.addEventListener("loadedmetadata", unlock, { once: true });
+        preview.addEventListener("error", unlock, { once: true });
         preview.src = url;
+      } else {
+        setExportProgress(null);
       }
-      setExportProgress(null);
     }
   };
 

@@ -59,15 +59,15 @@ async function decodeLargePhoto(
 /**
  * Whether this browser limits canvases the way phones do (iOS Safari: 16.7 MP each and a few
  * hundred MB in all), so a large photo must export in strips. An iPad asking for desktop sites
- * reports a Mac user agent and is told apart by its touch points. Other browsers decode a large
- * photo whole, as they do a small one, which exports faster.
+ * reports a Mac user agent and is told apart by its touch points. Other browsers, desktops with
+ * little memory included, decode a large photo whole, as they do a small one, which exports
+ * faster.
  */
 function limitsCanvases(): boolean {
+  if (typeof navigator === "undefined") return false;
   const { userAgent, maxTouchPoints } = navigator;
   if (/iPhone|iPad|iPod|Android/.test(userAgent)) return true;
-  if (/Macintosh/.test(userAgent) && maxTouchPoints > 1) return true;
-  const { deviceMemory } = navigator as Navigator & { readonly deviceMemory?: number };
-  return deviceMemory !== undefined && deviceMemory <= 4;
+  return /Macintosh/.test(userAgent) && maxTouchPoints > 1;
 }
 
 /**

@@ -197,5 +197,5 @@ export async function exportImage(
   if (args.state.annotations.some((annotation) => annotation.kind === "text")) {
     await untilAborted(textFontReady(), signal);
   }
-  return untilAborted(exportWithSources(args), signal);
+  return untilAborted(exportWithSources(args, signal), signal);
 }

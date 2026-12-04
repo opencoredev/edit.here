@@ -122,7 +122,10 @@ export type SourceExportArgs = {
  * (`strip-export.ts`) when its format streams; otherwise the base is decoded whole for
  * `exportImageBlob`. Image layers are decoded whole, and everything decoded here is let go.
  */
-export async function exportWithSources(args: SourceExportArgs): Promise<Blob> {
+export async function exportWithSources(
+  args: SourceExportArgs,
+  signal?: AbortSignal,
+): Promise<Blob> {
   const opened: OpenedImage[] = [];
   try {
     const layers = new Map<string, ImageBitmap>();
@@ -134,7 +137,7 @@ export async function exportWithSources(args: SourceExportArgs): Promise<Blob> {
     const { source, sourceSize, state, format } = args;
     if (source.kind === "file" && isStripFormat(format)) {
       const regions = sourceRegions(source);
-      return await exportImageStrips({ regions, sourceSize, state, layers, format });
+      return await exportImageStrips({ regions, sourceSize, state, layers, format, signal });
     }
     const base = await openWhole(source);
     opened.push(base);
