@@ -16,6 +16,7 @@ import {
   type RectHandle,
 } from "@edit-here/core";
 import {
+  useEffect,
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -49,6 +50,8 @@ type RedactionOverlayProps = {
   onDraft: (draft: ImageDocumentState | null) => void;
   onCommit: (next: ImageDocumentState) => void;
   onSelect: (id: string | null) => void;
+  /** A pointer gesture on the image began (true) or ended (false). */
+  onGesture: (active: boolean) => void;
 };
 
 const HANDLE_POSITION: Record<Exclude<RectHandle, "move">, { left: string; top: string }> = {
@@ -86,10 +89,14 @@ export function RedactionOverlay({
   onDraft,
   onCommit,
   onSelect,
+  onGesture,
 }: RedactionOverlayProps) {
   const surfaceRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<Gesture | null>(null);
   const draftRef = useRef<ImageDocumentState | null>(null);
+
+  // Switching tools mid-gesture unmounts the overlay before its pointer-up.
+  useEffect(() => () => onGesture(false), [onGesture]);
 
   const toView = (event: { clientX: number; clientY: number }) =>
     viewPoint(surfaceRef.current, event);
@@ -106,6 +113,7 @@ export function RedactionOverlay({
     surfaceRef.current?.setPointerCapture(event.pointerId);
     gestureRef.current = gesture;
     draftRef.current = null;
+    onGesture(true);
   };
 
   const onSurfaceDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -174,6 +182,7 @@ export function RedactionOverlay({
     const draft = draftRef.current;
     draftRef.current = null;
     onDraft(null);
+    onGesture(false);
     if (draft === null) {
       // A click without a drag: on empty space it clears the selection.
       if (gesture.kind === "draw") onSelect(null);
@@ -213,6 +222,7 @@ export function RedactionOverlay({
     if (gestureRef.current?.pointerId !== event.pointerId) return;
     gestureRef.current = null;
     setDraft(null);
+    onGesture(false);
   };
 
   return (

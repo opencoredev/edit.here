@@ -166,6 +166,8 @@ export type ImageDockProps = {
   onResetCrop: () => void;
   /** False when the target already shows all of itself. */
   cropResettable: boolean;
+  /** A finger or pointer is drawing, moving or resizing a redaction box on the image. */
+  redactGesture: boolean;
 };
 
 export type CropTargetOption = { readonly value: string; readonly label: string };
@@ -594,10 +596,18 @@ function CropOptions({
 }
 
 function RedactOptions(props: ImageDockProps) {
-  const { state, onRedactionStyle, onIntensity, onDeleteSelected, platform } = props;
+  const { state, onRedactionStyle, onIntensity, onDeleteSelected, platform, redactGesture } = props;
+  const narrow = useIsNarrow();
   const selected = state.redactions.find((r) => r.id === state.selectedRedactionId) ?? null;
+  const strengthBox = selected !== null && selected.style !== "blackout" ? selected : null;
+  // On phones Strength takes a row of its own, so showing or hiding it resizes the dock and moves
+  // the image. During a gesture on the image the row keeps the space it had when the gesture
+  // began, and catches up on release.
+  const [rowAtRest, setRowAtRest] = useState(strengthBox !== null);
+  if (!redactGesture && rowAtRest !== (strengthBox !== null)) setRowAtRest(strengthBox !== null);
+  const strengthRow = narrow && redactGesture ? rowAtRest : strengthBox !== null;
   return (
-    <TrayRow>
+    <TrayRow className="max-sm:flex-wrap">
       <TrayGroup label={selected === null ? "Style" : "Box"} className="shrink-0">
         <Segmented
           label="Redaction style"
@@ -609,8 +619,7 @@ function RedactOptions(props: ImageDockProps) {
           options={[
             {
               value: "pixelate",
-              label: "Pixels",
-              title: "Pixelate",
+              label: "Pixelate",
               icon: <Icon icon={GridIcon} className="size-4" />,
             },
             {
@@ -620,22 +629,21 @@ function RedactOptions(props: ImageDockProps) {
             },
             {
               value: "blackout",
-              label: "Black",
-              title: "Blackout",
+              label: "Blackout",
               icon: <Icon icon={SquareIcon} className="size-4" />,
             },
           ]}
         />
       </TrayGroup>
-      {selected !== null && selected.style !== "blackout" ? (
+      {strengthRow ? (
         <InlineSlider
           label="Strength"
-          value={Math.round(selected.intensity * 100)}
+          value={Math.round((strengthBox?.intensity ?? 0) * 100)}
           min={0}
           max={100}
           unit="%"
           labelClassName="max-sm:sr-only"
-          className="w-64 max-sm:w-auto max-sm:flex-1"
+          className={`w-64 max-sm:order-last max-sm:w-full max-sm:basis-full ${strengthBox === null ? "invisible" : ""}`}
           onChange={(v) => onIntensity(v / 100, "live")}
           onCommit={(v) => onIntensity(v / 100, "commit")}
         />

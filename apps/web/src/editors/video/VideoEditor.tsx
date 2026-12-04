@@ -1171,7 +1171,7 @@ function VideoWorkspace({
         value={scope}
         options={[
           { value: "clip", label: clipLabel, title: `${clipLabel}, under the playhead` },
-          { value: "all", label: "All", title: "Every clip" },
+          { value: "all", label: "All", title: "All clips" },
         ]}
         isValue={isAdjustScope}
         onChange={setScopePick}

@@ -158,6 +158,11 @@
     }
   }
 
+  /* The theme's neutral-6 group labels miss WCAG AA contrast on menu surfaces; neutral-7 passes in both modes. */
+  .ui-menu-group-label {
+    color: var(--neutral-7);
+  }
+
   /* The provider's root fills the viewport and owns the canvas color. */
   .app-root {
     height: 100dvh;

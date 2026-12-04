@@ -223,6 +223,7 @@ function ImageWorkspace({
   const [history, setHistory] = useState<ImageHistory>(() => createHistory(restore.state));
   useRestoreNotice(restore.notice, onStatus);
   const [draft, setDraft] = useState<ImageDocumentState | null>(null);
+  const [redactGesture, setRedactGesture] = useState(false);
   // Gestures on the canvas draft outside React state; the editor and its controls follow only
   // the changes the controls show.
   const [canvasDraft] = useState(createCanvasDraftStore);
@@ -939,6 +940,7 @@ function ImageWorkspace({
     onCropTarget,
     onResetCrop: resetCrop,
     cropResettable,
+    redactGesture,
   };
 
   const overlay = (() => {
@@ -951,6 +953,7 @@ function ImageWorkspace({
             onDraft={setDraft}
             onCommit={(next) => update(() => next)}
             onSelect={selectRedaction}
+            onGesture={setRedactGesture}
           />
         );
       case "select":
