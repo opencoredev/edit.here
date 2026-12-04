@@ -48,16 +48,15 @@ async function decodeHeif(file: Blob, signal: AbortSignal | undefined): Promise<
 }
 
 /**
- * Decodes an image file to a bitmap with EXIF orientation applied. The browser decodes it where it
- * can; a HEIC/HEIF photo it can't read (Chrome, Firefox) goes to libheif in a worker, so the
- * decoder and its wasm load only for such a file.
+ * Decodes `file` with libheif in a worker when it is a HEIC/HEIF photo; otherwise rethrows
+ * `cause`, the browser's own decode failure.
  */
-export async function decodeImageFile(file: Blob, signal?: AbortSignal): Promise<ImageBitmap> {
-  try {
-    return await createImageBitmap(file);
-  } catch (cause) {
-    const head = new Uint8Array(await file.slice(0, SNIFF_BYTES).arrayBuffer());
-    if (!isHeifContainer(head)) throw cause;
-    return decodeHeif(file, signal);
-  }
+export async function decodeHeifInstead(args: {
+  readonly file: Blob;
+  readonly cause: unknown;
+  readonly signal: AbortSignal | undefined;
+}): Promise<ImageBitmap> {
+  const head = new Uint8Array(await args.file.slice(0, SNIFF_BYTES).arrayBuffer());
+  if (!isHeifContainer(head)) throw args.cause;
+  return decodeHeif(args.file, args.signal);
 }

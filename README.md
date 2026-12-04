@@ -10,7 +10,7 @@ Use it at [edit.here](https://edit.here/).
 
 ## Features
 
-- **Images** (PNG, JPG, WebP, GIF, AVIF, BMP): crop, rotate and flip, draw (pen, highlighter, arrows, boxes, text), redact with blackout, blur or pixelate, add more pictures to the canvas, and frame the result with padding, rounded corners, a shadow and a background. Export as PNG, JPEG or WebP, or copy to the clipboard.
+- **Images** (PNG, JPG, WebP, GIF, AVIF, BMP, HEIC/HEIF): crop, rotate and flip, draw (pen, highlighter, arrows, boxes, text), redact with blackout, blur or pixelate, add more pictures to the canvas, and frame the result with padding, rounded corners, a shadow and a background. Export as PNG, JPEG or WebP, or copy to the clipboard.
 - **Videos** (MP4, WebM, MOV, MKV, M4V, depending on the codecs your browser supports): trim and split, delete segments, crop, rotate and flip, change speed and volume per clip, add fades in and out, and export.
 - **Works offline**: after the first visit the whole app is cached, so it opens without a connection.
 - **Picks up where you left off**: recent work is kept in your browser's IndexedDB.
@@ -58,3 +58,5 @@ The build is a static site: serve `apps/web/dist` from any static host. `vercel.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+HEIC/HEIF photos the browser can't read are decoded on the device by libheif and libde265 (LGPL-3.0) and dav1d (BSD-2-Clause), loaded as a separate WebAssembly file only when such a photo is opened. Their notices and license texts are in [apps/web/public/licenses/libheif.txt](apps/web/public/licenses/libheif.txt), served at `/licenses/libheif.txt`.

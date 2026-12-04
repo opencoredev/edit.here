@@ -576,6 +576,16 @@ function ImageWorkspace({
           });
         },
   );
+  // The shell makes Home's thumbnail of a newly opened file, but can't draw a photo only libheif
+  // decodes; save one from here once.
+  const savedHeifThumbnail = useRef(false);
+  useEffect(() => {
+    if (image.native || savedHeifThumbnail.current || onPersistState === undefined) return;
+    const thumbnail = thumbnailOf(persisted.state);
+    if (thumbnail === undefined) return;
+    savedHeifThumbnail.current = true;
+    onPersistState({ state: persisted.state, extraFiles: persisted.files, thumbnail });
+  }, [image, onPersistState, persisted, thumbnailOf]);
 
   // --- export and copy ----------------------------------------------------------------------
   // Load the export worker once the editor is up, so the first Copy or Export doesn't wait for it.

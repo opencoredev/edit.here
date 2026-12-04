@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./errors";
 export * from "./file-detect";
+export * from "./heif";
 export * from "./operations";
 export * from "./keybinds";
 export * from "./machine";

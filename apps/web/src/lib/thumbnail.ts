@@ -97,11 +97,7 @@ export function encodeThumbnail(
 }
 
 async function imageThumbnail(file: File): Promise<string | null> {
-  // A HEIC photo the browser can't read loads the decoder chunk; nothing else does.
-  const bitmap = await createImageBitmap(file).catch(async () => {
-    const { decodeImageFile } = await import("./decode-image-file");
-    return decodeImageFile(file);
-  });
+  const bitmap = await createImageBitmap(file);
   try {
     return await encodeThumbnail(bitmap, bitmap.width, bitmap.height);
   } finally {

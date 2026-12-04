@@ -1,6 +1,5 @@
 import { scaleToFitEdge, type ImageSize } from "@edit-here/core";
 import { useEffect, useState } from "react";
-import { decodeImageFile } from "../../lib/decode-image-file";
 
 /** Longest preview edge. Big enough for a sharp stage on a 2× display, small enough to redraw per frame. */
 export const PREVIEW_EDGE = 2560;
@@ -11,6 +10,11 @@ export type DecodedImage = {
   /** Downscaled copy for the live preview (the same bitmap when the image is small). */
   readonly preview: ImageBitmap;
   readonly size: ImageSize;
+  /**
+   * False when libheif decoded it because the browser can't (HEIC in Chrome or Firefox). The
+   * shell couldn't draw Home's thumbnail of such a file, so the editor saves one.
+   */
+  readonly native: boolean;
 };
 
 export type ImageSourceState =
@@ -20,21 +24,27 @@ export type ImageSourceState =
 
 /** Decodes an image file into a full-size bitmap and a preview-sized one. */
 export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<DecodedImage> {
-  // Decoding happens off the main thread; EXIF orientation is applied ("from-image").
-  const full = await decodeImageFile(file, signal);
+  // Decoding happens off the main thread; EXIF orientation is applied ("from-image"). A HEIC/HEIF
+  // photo the browser can't read goes to libheif in a worker, whose code and wasm load only then.
+  let native = true;
+  const full = await createImageBitmap(file).catch(async (cause: unknown) => {
+    native = false;
+    const { decodeHeifInstead } = await import("../../lib/heif-decode");
+    return decodeHeifInstead({ file, cause, signal });
+  });
   if (signal?.aborted === true) {
     full.close();
     throw new DOMException("Aborted", "AbortError");
   }
   const size = { width: full.width, height: full.height };
   const scale = scaleToFitEdge(size, PREVIEW_EDGE);
-  if (scale === 1) return { full, preview: full, size };
+  if (scale === 1) return { full, preview: full, size, native };
   const preview = await createImageBitmap(full, {
     resizeWidth: Math.max(1, Math.round(size.width * scale)),
     resizeHeight: Math.max(1, Math.round(size.height * scale)),
     resizeQuality: "high",
   });
-  return { full, preview, size };
+  return { full, preview, size, native };
 }
 
 /** Frees a decoded image's bitmaps. */

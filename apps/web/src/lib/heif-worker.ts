@@ -1,7 +1,7 @@
 /**
  * Decodes HEIC/HEIF photos with libheif (LGPL-3.0, a separate self-hosted .wasm) for browsers that
  * can't read them. Each decode gets a fresh worker, terminated after, so libheif's memory goes with
- * it. Only `decode-image-file.ts` talks to this worker.
+ * it. Only `heif-decode.ts` talks to this worker.
  */
 import createLibheif, { type HeifImage, type LibHeif } from "libheif-js/libheif-wasm/libheif.js";
 import wasmUrl from "libheif-js/libheif-wasm/libheif.wasm?url";
