@@ -1,4 +1,4 @@
-import { isHeifContainer } from "@edit-here/core";
+import { isHeifContainer, MAX_HEIF_BYTES } from "@edit-here/core";
 import notice from "virtual:libheif-notice";
 import type { HeifRequest, HeifResponse } from "./heif-worker";
 
@@ -18,6 +18,7 @@ function aborted(): DOMException {
 }
 
 async function decodeHeif(file: Blob, signal: AbortSignal | undefined): Promise<ImageBitmap> {
+  if (file.size > MAX_HEIF_BYTES) throw new Error("This HEIF photo is too large to open.");
   const bytes = await file.arrayBuffer();
   if (signal?.aborted === true) throw aborted();
   const worker = new Worker(new URL("./heif-worker.ts", import.meta.url), {

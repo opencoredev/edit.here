@@ -3,6 +3,7 @@
  * can't read them. Each decode gets a fresh worker, terminated after, so libheif's memory goes with
  * it. Only `heif-decode.ts` talks to this worker.
  */
+import { heifSizeFits } from "@edit-here/core";
 import createLibheif, { type HeifImage, type LibHeif } from "libheif-js/libheif-wasm/libheif.js";
 import wasmUrl from "libheif-js/libheif-wasm/libheif.wasm?url";
 
@@ -50,13 +51,16 @@ function unpremultiply(data: Uint8ClampedArray): void {
   }
 }
 
-async function decode(bytes: ArrayBuffer): Promise<ImageBitmap> {
+export async function decode(bytes: ArrayBuffer): Promise<ImageBitmap> {
   const lib = await loadLibheif();
   const images = new lib.HeifDecoder().decode(new Uint8Array(bytes));
   try {
     // The primary item is the photo; bursts and multi-image files list others first.
     const image = images.find((candidate) => candidate.is_primary()) ?? images[0];
     if (image === undefined) throw new Error("This HEIF file holds no image.");
+    if (!heifSizeFits({ width: image.get_width(), height: image.get_height() })) {
+      throw new Error("This HEIF photo is too large to open.");
+    }
     const pixels = await display(image);
     if (image.is_premultiplied_alpha()) unpremultiply(pixels.data);
     return await createImageBitmap(pixels);

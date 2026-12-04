@@ -1,3 +1,6 @@
+import { SAFE_CANVAS_PIXELS } from "./image/layout";
+import type { ImageSize } from "./image/geometry";
+
 /** HEVC-coded HEIF brands (iPhone, Samsung and libheif photos). AVIF's brands are left to the browser. */
 const HEIF_BRANDS: ReadonlySet<string> = new Set([
   "heic",
@@ -29,4 +32,24 @@ export function isHeifContainer(head: Uint8Array): boolean {
     if (HEIF_BRANDS.has(brand(offset))) return true;
   }
   return false;
+}
+
+/**
+ * Largest HEIC/HEIF file handed to libheif, the project store's per-file cap (`MAX_STORED_BYTES`):
+ * a larger photo couldn't be saved in the browser anyway, and libheif needs the whole file in
+ * memory, twice, before it reads a pixel.
+ */
+export const MAX_HEIF_BYTES = 200 * 1024 * 1024;
+
+/**
+ * Largest picture libheif is asked to decode: 8192 × 8192, four times the iOS canvas cap
+ * (`SAFE_CANVAS_PIXELS`), so a 48 MP phone photo (8064 × 6048) still opens. The decoder and the
+ * `ImageData` it fills are sized from the dimensions the file declares, so a small crafted file
+ * claiming a huge picture is refused before anything that large is allocated.
+ */
+export const MAX_HEIF_PIXELS = 4 * SAFE_CANVAS_PIXELS;
+
+/** True when a HEIF picture of the declared `size` is small enough to decode. */
+export function heifSizeFits(size: ImageSize): boolean {
+  return size.width > 0 && size.height > 0 && size.width * size.height <= MAX_HEIF_PIXELS;
 }
