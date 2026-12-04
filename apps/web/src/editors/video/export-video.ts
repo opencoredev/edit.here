@@ -682,19 +682,20 @@ async function trySmartRender(args: {
     return null;
   const track = await input.getPrimaryVideoTrack();
   if (track === null) return null;
-  const [sourceString, sourceConfig, rotation, aspect, transparent, codedWidth, codedHeight] =
+  const [sourceString, sourceConfig, rotation, flip, aspect, transparent, codedWidth, codedHeight] =
     await Promise.all([
       track.getCodecParameterString(),
       track.getDecoderConfig(),
       track.getRotation(),
+      track.getFlip(),
       track.getPixelAspectRatio(),
       track.canBeTransparent(),
       track.getCodedWidth(),
       track.getCodedHeight(),
     ]);
   if (sourceString === null || sourceConfig === null) return null;
-  // The encoder writes square, upright, opaque pictures; copied frames would keep the source's.
-  if (rotation !== 0 || aspect.num !== aspect.den || transparent) return null;
+  // The encoder writes square, upright, unmirrored, opaque pictures; copied frames would keep the source's.
+  if (rotation !== 0 || flip || aspect.num !== aspect.den || transparent) return null;
   const gop = await readGop(track, frames, signal);
   if (gop === null) return null;
 

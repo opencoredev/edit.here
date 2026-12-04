@@ -14,10 +14,10 @@
  *   - every frame decodes without an error, in the order the clips ask for, and no other frame;
  *   - each frame shows at its exact output time (the clip's start on the output timeline plus its
  *     offset in the clip, divided by the clip's speed) and the video lasts exactly the clips;
- *   - at least as many frames decode bit-identical to the source frame (the checksum of the decoded
- *     planes from ffmpeg's showinfo filter, which hashes the frame as decoded; framemd5 converts
- *     first when the output's colour tags differ from the source's) as the export copied packets
- *     byte for byte, so a copied packet never decodes differently;
+ *   - every frame whose packet is byte for byte a source packet decodes bit-identical to the source
+ *     frame it should show (the checksum of the decoded planes from ffmpeg's showinfo filter, which
+ *     hashes the frame as decoded; framemd5 converts first when the output's colour tags differ
+ *     from the source's), so a copied packet never decodes differently;
  *   - every frame, copied or encoded, looks like the source frame it should show more than like
  *     the source frames around it (grey 48x48 thumbnails), so an encoded section can't show a
  *     neighbouring, repeated or swapped picture;
@@ -136,7 +136,9 @@ function withTimeout(promise, ms, what) {
 /**
  * Checksum of every decoded frame of the first video stream in presentation order, read by
  * showinfo straight off the decoder (an encoder's output format would convert frames whose
- * colour tags differ, and hash what it converted instead).
+ * colour tags differ, and hash what it converted instead). Another thread's log line, such as an
+ * Opus parse error, can land inside a frame's line, so each frame takes the first checksum after
+ * its number.
  */
 function frameHashes(file) {
   const result = spawnSync(
@@ -144,9 +146,9 @@ function frameHashes(file) {
     ["-i", file, "-map", "0:v:0", "-fps_mode", "passthrough", "-vf", "showinfo", "-f", "null", "-"],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
-  return [...(result.stderr ?? "").matchAll(/Parsed_showinfo.* n: *\d+ .* checksum:([0-9A-F]+)/g)].map(
-    (match) => match[1],
-  );
+  return [
+    ...(result.stderr ?? "").matchAll(/Parsed_showinfo[^\n]* n: *\d+ [\s\S]*?checksum:([0-9A-F]+)/g),
+  ].map((match) => match[1]);
 }
 
 /**
@@ -211,22 +213,24 @@ function showsAnotherFrame(picture, sourcePictures, frame) {
   return false;
 }
 
-/** Start and duration of every video packet, in presentation order. */
+/** Start, duration and SHA-256 of every video packet, in presentation order. */
 function packetTimes(file) {
-  return execFileSync(
-    "ffprobe",
-    [
-      "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,duration_time",
-      "-of", "csv=p=0", file,
-    ],
-    { encoding: "utf8" },
-  )
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [time, duration] = line.split(",").map(Number);
-      return { time, duration };
-    })
+  const { packets } = JSON.parse(
+    execFileSync(
+      "ffprobe",
+      [
+        "-v", "error", "-select_streams", "v:0", "-show_data_hash", "sha256",
+        "-show_entries", "packet=pts_time,duration_time,data_hash", "-of", "json", file,
+      ],
+      { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+    ),
+  );
+  return packets
+    .map((packet) => ({
+      time: Number(packet.pts_time),
+      duration: Number(packet.duration_time),
+      hash: packet.data_hash,
+    }))
     .toSorted((a, b) => a.time - b.time);
 }
 
@@ -236,7 +240,9 @@ function check({ source, out, clips, ranges, copied, mustCopy }) {
   const errors = decodeErrors(out);
   if (errors !== "") problems.push("decode: " + errors.split("\n")[0]);
   const sourceFrames = frameHashes(source);
-  const sourceTimes = packetTimes(source).map((p) => p.time);
+  const sourcePackets = packetTimes(source);
+  const sourceTimes = sourcePackets.map((p) => p.time);
+  const sourceHashes = new Set(sourcePackets.map((p) => p.hash));
   const expected = [];
   let offset = 0;
   for (const [index, [first, last]] of clips.entries()) {
@@ -252,10 +258,13 @@ function check({ source, out, clips, ranges, copied, mustCopy }) {
       "frames: " + frames.length + " decoded, " + times.length + " packets, expected " + expected.length,
     );
   let identical = 0;
+  let copiedChanged = 0;
   let late = 0;
   for (const [index, want] of expected.entries()) {
-    if (frames[index] === sourceFrames[want.frame]) identical++;
+    const same = frames[index] === sourceFrames[want.frame];
+    if (same) identical++;
     const got = times[index];
+    if (got !== undefined && sourceHashes.has(got.hash) && !same) copiedChanged++;
     if (got === undefined || Math.abs(got.time - times[0].time - want.time) > 0.0015) late++;
   }
   if (late > 0) problems.push(late + " frames off their output time");
@@ -273,8 +282,8 @@ function check({ source, out, clips, ranges, copied, mustCopy }) {
   const duration = last === undefined ? 0 : last.time - times[0].time + last.duration;
   if (Math.abs(duration - offset) > 0.0015)
     problems.push("lasts " + duration.toFixed(4) + " s, expected " + offset.toFixed(4));
-  if (identical < copied)
-    problems.push("only " + identical + " frames bit-identical, " + copied + " packets copied");
+  if (copiedChanged > 0)
+    problems.push(copiedChanged + " copied packets don't decode to the source frame they should show");
   return { problems, identical, frames: expected.length };
 }
 
