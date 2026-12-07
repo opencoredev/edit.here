@@ -19,6 +19,7 @@ Use it at [edit.here](https://edit.here/).
 
 - [Pixelate an image](https://edit.here/pixelate-image)
 - [Trim a video](https://edit.here/trim-video)
+- [Blur an image](https://edit.here/blur-image)
 
 ## Keyboard shortcuts
 
