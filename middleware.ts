@@ -1,5 +1,6 @@
 import { AI_AGENT_USER_AGENT, trackAgents } from "@databuddy/sdk/agents";
 import { next } from "@vercel/functions";
+import vercel from "./vercel.json";
 
 /**
  * Vercel Routing Middleware: counts reads by AI crawlers and agents (GPTBot, ClaudeBot, Claude
@@ -54,7 +55,15 @@ const KNOWN_AGENTS: readonly (readonly [RegExp, string])[] = [
 ];
 
 /** Public paths reported as they are; any other path is reported as "/other". */
-const PUBLIC_PATHS: ReadonlySet<string> = new Set(["/", "/llms.txt", "/robots.txt", "/sitemap.xml"]);
+const PUBLIC_PATHS: ReadonlySet<string> = new Set([
+  "/",
+  "/llms.txt",
+  "/robots.txt",
+  "/sitemap.xml",
+  ...vercel.redirects
+    .filter(({ source, destination }) => source === `${destination}/index.html`)
+    .map(({ destination }) => destination),
+]);
 
 /** The runtime's environment variables (Vercel sets the production client id there). */
 function runtimeEnv(): Readonly<Record<string, string | undefined>> {

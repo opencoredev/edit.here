@@ -1,3 +1,5 @@
+import { readdirSync } from "node:fs";
+import { sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { REPORT_BURST, agentHit, createReportLimiter } from "../../../middleware";
 
@@ -62,6 +64,29 @@ describe("report limiter", () => {
 });
 
 describe("agent middleware", () => {
+  it("reports each published guide by its public path without query data", () => {
+    const guides = readdirSync(new URL("../public/", import.meta.url), {
+      recursive: true,
+      encoding: "utf8",
+    })
+      .map((file) => file.replaceAll(sep, "/"))
+      .filter((file) => file.endsWith("/index.html"))
+      .map((file) => `/${file.slice(0, -"/index.html".length)}`);
+    expect(guides).toEqual(expect.arrayContaining(["/pixelate-image", "/trim-video"]));
+    for (const path of guides) {
+      expect(agentHit(request(`${path}?f=${SECRET}`, { "user-agent": "GPTBot" }))?.url).toBe(path);
+    }
+  });
+
+  it.each([
+    "/pixelate-image/",
+    "/pixelate-image/index.html",
+    `/pixelate-image/${SECRET}`,
+    "/private-image",
+  ])("keeps noncanonical path %s out of reports", (path) => {
+    expect(agentHit(request(path, { "user-agent": "GPTBot" }))?.url).toBe("/other");
+  });
+
   it("passes only fixed values for a known agent", () => {
     const hit = agentHit(
       request(`/llms.txt?f=${SECRET}`, {
