@@ -491,7 +491,12 @@ export function AnnotationOverlay({
       if (drafted !== null) onCommit(drafted);
       return;
     }
-    const drawn = draftAnnotation(gesture, toView(event));
+    const point = toView(event);
+    if (gesture.kind === "stroke") {
+      const last = gesture.points.at(-1);
+      if (last?.x !== point.x || last.y !== point.y) gesture.points.push(point);
+    }
+    const drawn = draftAnnotation(gesture, point);
     if (drawn === null || !isUsableAnnotation(drawn, screenSize())) return;
     onCommit(addImageAnnotation(base, annotationToSource(drawn, base)));
   };
