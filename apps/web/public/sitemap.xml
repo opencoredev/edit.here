@@ -6,10 +6,14 @@
   </url>
   <url>
     <loc>https://edit.here/pixelate-image</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-07</lastmod>
   </url>
   <url>
     <loc>https://edit.here/trim-video</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-07</lastmod>
+  </url>
+  <url>
+    <loc>https://edit.here/blur-image</loc>
+    <lastmod>2026-12-07</lastmod>
   </url>
 </urlset>
