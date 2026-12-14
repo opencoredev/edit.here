@@ -43,6 +43,24 @@
     />
 
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <noscript><link rel="stylesheet" href="/pages.css" /></noscript>
+    <style>
+      #home-intro {
+        min-height: 100vh;
+        display: flow-root;
+      }
+      #home-intro p {
+        margin-bottom: 1em;
+      }
+      #home-intro a {
+        text-decoration: underline;
+      }
+      @media (scripting: enabled) {
+        #home-intro {
+          display: none;
+        }
+      }
+    </style>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -74,7 +92,17 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main id="home-intro">
+        <h1>edit.here</h1>
+        <p>
+          Edit images and videos in your browser. Crop a photo, mark up a screenshot, hide private
+          details or trim a video. Your files stay on your device.
+        </p>
+        <p>Enable JavaScript to open the editor. Once it loads, you can work offline.</p>
+        <a href="/pixelate-image">How to pixelate part of an image</a>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
