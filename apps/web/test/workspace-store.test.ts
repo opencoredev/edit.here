@@ -426,6 +426,48 @@ describe("a write that throws partway", () => {
   });
 });
 
+it("keeps a fresh save queued by another tab during pruning", async () => {
+  const writer = await openTab();
+  const other = await openTab();
+  const options = { activate: false };
+  // Open the second connection before the race. This tab has no tracked revision
+  // of p0, so its first save can commit even if pruning runs first.
+  await inTab(other, (s) => s.listRecentWorkspaces());
+  for (let i = 0; i < 12; i += 1) {
+    expect(await inTab(writer, (s) => s.saveWorkspace(record({ id: `p${i}` }), options))).toBe(
+      true,
+    );
+  }
+
+  // Queue the refresh behind the scan. With separate transactions the stale
+  // delete would then run *after* the refresh and discard a successful save.
+  let refresh: Promise<boolean> | undefined;
+  const getAll = IDBObjectStore.prototype.getAll;
+  const scan = vi.spyOn(IDBObjectStore.prototype, "getAll").mockImplementation(function (
+    this: IDBObjectStore,
+    ...args
+  ) {
+    const request = getAll.apply(this, args);
+    if (this.name === "projects" && !refresh) {
+      refresh = meanwhile(other, writer, (s) =>
+        s.saveWorkspace(record({ id: "p0", state: "refreshed", bytes: 42 }), options),
+      );
+    }
+    return request;
+  });
+  try {
+    expect(await inTab(writer, (s) => s.saveWorkspace(record({ id: "p12" }), options))).toBe(true);
+    expect(await refresh).toBe(true);
+  } finally {
+    scan.mockRestore();
+  }
+
+  const saved = await inTab(await openTab(), (s) => s.loadWorkspaceById("p0"));
+  expect(saved?.state).toBe("refreshed");
+  expect(saved?.file.size).toBe(42);
+  expect(await rawProjectCount()).toBe(12);
+});
+
 describe("running out of quota", () => {
   let quota: ReturnType<typeof limitBlobQuota> | null = null;
   afterEach(() => {
