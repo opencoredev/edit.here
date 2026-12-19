@@ -104,6 +104,7 @@ describe("fix 0b97c22: image export waits for Inter only when it draws text", ()
             sourceSize,
             state: { ...createImageDocument(sourceSize), annotations },
             layers: new Map(),
+            colorSpace: "srgb",
             format: "image/png",
           });
           try {

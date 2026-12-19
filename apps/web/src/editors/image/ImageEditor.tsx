@@ -486,6 +486,7 @@ function ImageWorkspace({
           state,
           layers: previewLayers,
           edge: THUMBNAIL_EDGE,
+          colorSpace: image.colorSpace,
         });
         return encodeThumbnailCanvas(canvas);
       } catch {
@@ -564,7 +565,14 @@ function ImageWorkspace({
         IMAGE_EXPORT_FORMATS.find((f) => f.format === requested)?.format ?? state.exportFormat,
       );
       const blob = await exportImage(
-        { source: image.full, sourceSize: image.size, state, layers: fullLayers, format },
+        {
+          source: image.full,
+          sourceSize: image.size,
+          state,
+          layers: fullLayers,
+          format,
+          colorSpace: image.colorSpace,
+        },
         signal,
       );
       // Named for the bytes it holds, in case an encoder still handed back another format.
@@ -584,6 +592,7 @@ function ImageWorkspace({
         state: presentRef.current,
         layers: fullLayers,
         format: "image/png",
+        colorSpace: image.colorSpace,
       };
       // Hand the clipboard a promise right away so Safari keeps the user gesture.
       const png = exportImage(encode, signal);

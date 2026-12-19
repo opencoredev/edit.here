@@ -1,5 +1,6 @@
-import { scaleToFitEdge, type ImageSize } from "@edit-here/core";
+import { scaleToFitEdge, type ImageSize, type WorkingColorSpace } from "@edit-here/core";
 import { useEffect, useState } from "react";
+import { sourceColor, type SourceColor } from "./source-color";
 
 /** Longest preview edge. Big enough for a sharp stage on a 2× display, small enough to redraw per frame. */
 export const PREVIEW_EDGE = 2560;
@@ -15,6 +16,8 @@ export type DecodedImage = {
    * shell couldn't draw Home's thumbnail of such a file, so the editor saves one.
    */
   readonly native: boolean;
+  /** The canvas color space that holds the file's colors: sRGB, or Display P3 for wider ones. */
+  readonly colorSpace: WorkingColorSpace;
 };
 
 export type ImageSourceState =
@@ -26,25 +29,55 @@ export type ImageSourceState =
 export async function decodeImage(file: Blob, signal?: AbortSignal): Promise<DecodedImage> {
   // Decoding happens off the main thread; EXIF orientation is applied ("from-image"). A HEIC/HEIF
   // photo the browser can't read goes to libheif in a worker, whose code and wasm load only then.
+  // A CMYK JPEG goes to a worker of its own that converts its inks; the browser's decode is the
+  // fallback when that fails.
   let native = true;
-  const full = await createImageBitmap(file).catch(async (cause: unknown) => {
-    native = false;
-    const { decodeHeifInstead } = await import("../../lib/heif-decode");
-    return decodeHeifInstead({ file, cause, signal });
-  });
+  const source = await sourceColor(file).catch((): SourceColor => ({
+    kind: "rgb",
+    colorSpace: "srgb",
+  }));
+  const browserDecode = (): Promise<ImageBitmap> =>
+    createImageBitmap(file).catch(async (cause: unknown) => {
+      native = false;
+      const { decodeHeifInstead } = await import("../../lib/heif-decode");
+      return decodeHeifInstead({ file, cause, signal });
+    });
+  let full: ImageBitmap;
+  let colorSpace: WorkingColorSpace;
+  switch (source.kind) {
+    case "rgb":
+      full = await browserDecode();
+      colorSpace = source.colorSpace;
+      break;
+    case "cmyk": {
+      const converted = await import("../../lib/cmyk-decode")
+        .then(({ decodeCmykJpeg }) => decodeCmykJpeg(file, signal))
+        .catch((cause: unknown) => {
+          if (signal?.aborted === true) throw cause;
+          return null;
+        });
+      full = converted ?? (await browserDecode());
+      colorSpace = converted === null ? "srgb" : "display-p3";
+      break;
+    }
+    default: {
+      const _exhaustive: never = source;
+      return _exhaustive;
+    }
+  }
   if (signal?.aborted === true) {
     full.close();
     throw new DOMException("Aborted", "AbortError");
   }
   const size = { width: full.width, height: full.height };
   const scale = scaleToFitEdge(size, PREVIEW_EDGE);
-  if (scale === 1) return { full, preview: full, size, native };
+  if (scale === 1) return { full, preview: full, size, native, colorSpace };
   const preview = await createImageBitmap(full, {
     resizeWidth: Math.max(1, Math.round(size.width * scale)),
     resizeHeight: Math.max(1, Math.round(size.height * scale)),
     resizeQuality: "high",
   });
-  return { full, preview, size, native };
+  return { full, preview, size, native, colorSpace };
 }
 
 /** Frees a decoded image's bitmaps. */

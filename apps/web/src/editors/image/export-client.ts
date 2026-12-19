@@ -149,6 +149,7 @@ async function exportInWorker(
     state: args.state,
     layers,
     format: args.format,
+    colorSpace: args.colorSpace,
   };
   const response = new Promise<ExportResponse>((resolve) => pending.set(id, resolve));
   worker.postMessage(request, [source, ...layers.map(([, bitmap]) => bitmap)]);

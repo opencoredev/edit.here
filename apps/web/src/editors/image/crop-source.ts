@@ -6,7 +6,10 @@ const pngs = new WeakMap<DecodedImage, Promise<Blob>>();
 
 async function previewPng(image: DecodedImage): Promise<Blob> {
   const canvas = new OffscreenCanvas(image.preview.width, image.preview.height);
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext(
+    "2d",
+    image.colorSpace === "srgb" ? undefined : { colorSpace: image.colorSpace },
+  );
   if (ctx === null) throw new Error("No 2D canvas.");
   ctx.drawImage(image.preview, 0, 0);
   return canvas.convertToBlob({ type: "image/png" });

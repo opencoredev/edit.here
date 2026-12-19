@@ -121,6 +121,7 @@ async function runImage(args: {
     state: createImageDocument(image.size),
     layers: new Map<string, ImageBitmap>(),
     format: args.format,
+    colorSpace: image.colorSpace,
   };
   switch (args.path) {
     case "worker": {
@@ -327,25 +328,31 @@ async function runFrame(args: { readonly name: string }): Promise<CaseResult> {
   }
 }
 
-/** The color profiles this browser writes into a blank canvas's JPEG and WebP, page and worker. */
+/**
+ * The color profiles this browser writes into a blank canvas's JPEG, WebP and PNG, page and
+ * worker, in each color space the editor draws in.
+ */
 async function referenceProfiles(): Promise<readonly CaseOutput[]> {
   const formats = ["image/jpeg", "image/webp", "image/png"] as const;
-  const page = document.createElement("canvas");
-  page.width = 8;
-  page.height = 8;
-  page.getContext("2d")?.fillRect(0, 0, 8, 8);
-  const offscreen = new OffscreenCanvas(8, 8);
-  offscreen.getContext("2d")?.fillRect(0, 0, 8, 8);
+  const spaces = ["srgb", "display-p3"] as const;
   const blobs = await Promise.all(
-    formats.flatMap((type) => [
-      new Promise<Blob>((resolve, reject) =>
-        page.toBlob(
-          (blob) => (blob === null ? reject(new Error(`No ${type}.`)) : resolve(blob)),
-          type,
+    spaces.flatMap((colorSpace) => {
+      const page = document.createElement("canvas");
+      page.width = 8;
+      page.height = 8;
+      page.getContext("2d", { colorSpace })?.fillRect(0, 0, 8, 8);
+      const offscreen = new OffscreenCanvas(8, 8);
+      offscreen.getContext("2d", { colorSpace })?.fillRect(0, 0, 8, 8);
+      return formats.flatMap((type) => [
+        new Promise<Blob>((resolve, reject) =>
+          page.toBlob(
+            (blob) => (blob === null ? reject(new Error(`No ${type}.`)) : resolve(blob)),
+            type,
+          ),
         ),
-      ),
-      offscreen.convertToBlob({ type }),
-    ]),
+        offscreen.convertToBlob({ type }),
+      ]);
+    }),
   );
   return Promise.all(blobs.map((blob, index) => output(`reference ${index}`, blob)));
 }

@@ -3,9 +3,10 @@
  * can't read them. Each decode gets a fresh worker, terminated after, so libheif's memory goes with
  * it. Only `heif-decode.ts` talks to this worker.
  */
-import { heifSizeFits } from "@edit-here/core";
+import { heifSizeFits, readColorDeclaration, workingColorSpace } from "@edit-here/core";
 import createLibheif, { type HeifImage, type LibHeif } from "libheif-js/libheif-wasm/libheif.js";
 import wasmUrl from "libheif-js/libheif-wasm/libheif.wasm?url";
+import { taggedPng, type PngColorTag } from "./tagged-png";
 
 export type HeifRequest = { readonly bytes: ArrayBuffer };
 
@@ -42,6 +43,28 @@ function display(image: HeifImage): Promise<ImageData> {
   });
 }
 
+/**
+ * The color space libheif's pixels are in, when it reaches past sRGB. libheif converts YCbCr to RGB
+ * but leaves the primaries as the photo declares them; untagged, they would show as sRGB.
+ */
+function wideColorTag(bytes: Uint8Array): PngColorTag | null {
+  const declaration = readColorDeclaration(bytes);
+  switch (declaration.kind) {
+    case "icc":
+    case "cicp":
+      return workingColorSpace(declaration) === "srgb" ? null : declaration;
+    case "none":
+    case "srgb":
+    case "chromaticities":
+    case "deflated-icc":
+      return null;
+    default: {
+      const _exhaustive: never = declaration;
+      return _exhaustive;
+    }
+  }
+}
+
 /** Turns premultiplied RGBA into the straight alpha ImageData holds, in place. */
 function unpremultiply(data: Uint8ClampedArray): void {
   for (let i = 0; i < data.length; i += 4) {
@@ -63,7 +86,9 @@ export async function decode(bytes: ArrayBuffer): Promise<ImageBitmap> {
     }
     const pixels = await display(image);
     if (image.is_premultiplied_alpha()) unpremultiply(pixels.data);
-    return await createImageBitmap(pixels);
+    const tag = wideColorTag(new Uint8Array(bytes));
+    if (tag === null) return await createImageBitmap(pixels);
+    return await createImageBitmap(await taggedPng(pixels, tag));
   } finally {
     for (const image of images) image.free();
   }

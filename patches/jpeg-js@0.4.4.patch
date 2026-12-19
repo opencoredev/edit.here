@@ -1,0 +1,12 @@
+diff --git a/lib/decoder.js b/lib/decoder.js
+index 1982481806e5fe29bd38cb008297f35731ade20b..25766a863bd50d31b05876d6bbf4ee316473d3a1 100644
+--- a/lib/decoder.js
++++ b/lib/decoder.js
+@@ -1090,6 +1090,7 @@ var JpegImage = (function jpegImage() {
+ 
+ if (typeof module !== 'undefined') {
+ 	module.exports = decode;
++	module.exports.JpegImage = JpegImage;
+ } else if (typeof window !== 'undefined') {
+ 	window['jpeg-js'] = window['jpeg-js'] || {};
+ 	window['jpeg-js'].decode = decode;

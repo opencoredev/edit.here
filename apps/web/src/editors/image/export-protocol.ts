@@ -2,7 +2,12 @@
  * Messages between the image editor and its export worker (`export-worker.ts`). The worker runs
  * the same `exportImageBlob` as the page, on copies of the editor's bitmaps.
  */
-import type { ImageDocumentState, ImageExportFormat, ImageSize } from "@edit-here/core";
+import type {
+  ImageDocumentState,
+  ImageExportFormat,
+  ImageSize,
+  WorkingColorSpace,
+} from "@edit-here/core";
 
 export type ExportRequest = {
   readonly id: number;
@@ -13,6 +18,8 @@ export type ExportRequest = {
   /** Full-resolution image layers by asset id; closed by the worker too. */
   readonly layers: readonly (readonly [string, ImageBitmap])[];
   readonly format: ImageExportFormat;
+  /** The base image's color space, which the export is drawn and tagged in. */
+  readonly colorSpace: WorkingColorSpace;
 };
 
 export type ExportResponse =

@@ -38,6 +38,7 @@ async function handle(request: ExportRequest): Promise<ExportResponse> {
       state: request.state,
       layers: new Map(request.layers),
       format: request.format,
+      colorSpace: request.colorSpace,
     });
     return { id, kind: "done", blob };
   } catch (cause) {

@@ -34,6 +34,7 @@ import {
 import { HintButton } from "../../components/HintButton";
 import type { Platform } from "../../lib/platform";
 import {
+  canvasColorSpace,
   context2d,
   createCanvas,
   createRedactedCanvasCache,
@@ -293,6 +294,7 @@ export function PreviewStage({
         redactions,
         layout: noFrameLayout,
         drafts,
+        colorSpace: image.colorSpace,
       }),
     [redactionCache, image, crop, rotation, flipX, redactions, noFrameLayout, drafts],
   );
@@ -329,7 +331,11 @@ export function PreviewStage({
     if (layoutChanged || committedAnnotations.length === 0) {
       return { canvas: redactedCanvas, fonts: textFonts };
     }
-    const copy = createCanvas(redactedCanvas.width, redactedCanvas.height);
+    const copy = createCanvas(
+      redactedCanvas.width,
+      redactedCanvas.height,
+      canvasColorSpace(redactedCanvas),
+    );
     const ctx = context2d(copy);
     ctx.drawImage(redactedCanvas, 0, 0);
     drawAnnotations({
@@ -365,7 +371,11 @@ export function PreviewStage({
   const underReplaced = useMemo((): TextRaster | null => {
     if (replacedIndex === null) return null;
     if (replacedIndex === 0) return { canvas: redactedCanvas, fonts: textFonts };
-    const copy = createCanvas(redactedCanvas.width, redactedCanvas.height);
+    const copy = createCanvas(
+      redactedCanvas.width,
+      redactedCanvas.height,
+      canvasColorSpace(redactedCanvas),
+    );
     const ctx = context2d(copy);
     ctx.drawImage(redactedCanvas, 0, 0);
     drawAnnotations({
@@ -401,6 +411,7 @@ export function PreviewStage({
       redactions,
       redactionBoxes,
       fonts: textFonts,
+      colorSpace: image.colorSpace,
     };
     switch (change.kind) {
       case "same":
@@ -562,7 +573,14 @@ export function PreviewStage({
           >
             <FrameShadowShapes layout={layout} k={k} />
             <div className="absolute overflow-hidden" style={contentBox}>
-              <canvas ref={canvasRef} role="img" aria-label={label} className="block size-full" />
+              {/* A canvas keeps its first context's color space, so a picture in another gets a new one. */}
+              <canvas
+                key={image.colorSpace}
+                ref={canvasRef}
+                role="img"
+                aria-label={label}
+                className="block size-full"
+              />
             </div>
             {layout.hairline > 0 ? (
               <div
