@@ -473,9 +473,8 @@ async function readHeaders(db: IDBDatabase): Promise<Header[]> {
  * so they are always evicted and pruned ahead of visible image/video projects.
  */
 async function readStoredEntries(
-  db: IDBDatabase,
+  tx: IDBTransaction,
 ): Promise<{ readonly id: string; readonly updatedAt: number }[]> {
-  const tx = db.transaction(PROJECTS, "readonly");
   const store = tx.objectStore(PROJECTS);
   const [keys, values] = await Promise.all([
     requestValue(store.getAllKeys()),
@@ -696,19 +695,20 @@ function deleteInTransaction(tx: IDBTransaction, id: string, pointer: unknown): 
   if (pointer === id) tx.objectStore(POINTERS).delete(ACTIVE_POINTER);
 }
 
-/** Deletes projects `ids`; resolves to whether that committed. */
-async function deleteProjects(db: IDBDatabase, ids: readonly string[]): Promise<boolean> {
-  if (ids.length === 0) return true;
+/** Choose and delete victims in one transaction so another tab cannot refresh one in between. */
+async function pruneProjects(db: IDBDatabase, keep: string): Promise<void> {
   try {
     const tx = db.transaction([PROJECTS, BLOBS, POINTERS], "readwrite");
     const done = transactionDone(tx);
-    const pointer = await requestValue(tx.objectStore(POINTERS).get(ACTIVE_POINTER));
-    for (const id of ids) deleteInTransaction(tx, id, pointer);
+    const entries = await readStoredEntries(tx);
+    const ids = recentToPrune({ entries, max: MAX_RECENT_PROJECTS, keep });
+    if (ids.length > 0) {
+      const pointer = await requestValue(tx.objectStore(POINTERS).get(ACTIVE_POINTER));
+      for (const id of ids) deleteInTransaction(tx, id, pointer);
+    }
     await done;
-    return true;
   } catch {
-    // Nothing more to do; the next save or delete tries again.
-    return false;
+    // The save already committed. The next save tries pruning again.
   }
 }
 
@@ -1011,7 +1011,10 @@ async function writeQueuedSave({ record, activate, onUnsaved }: QueuedSave): Pro
       // Out of quota: borrow the oldest other project's space and try again. Anything else (a
       // database that stopped taking writes, a state that can't be cloned) gives up at once.
       const oldest = isQuotaError(cause)
-        ? oldestRecent({ entries: await readStoredEntries(db), keep: record.id })
+        ? oldestRecent({
+            entries: await readStoredEntries(db.transaction(PROJECTS, "readonly")),
+            keep: record.id,
+          })
         : null;
       const freed: Eviction = oldest === null ? { kind: "failed" } : await evictProject(db, oldest);
       if (freed.kind === "failed") {
@@ -1025,12 +1028,7 @@ async function writeQueuedSave({ record, activate, onUnsaved }: QueuedSave): Pro
     }
   }
   // The save fit by dropping `evicted` for good; they were the oldest, so pruning agrees.
-  const pruned = recentToPrune({
-    entries: await readStoredEntries(db),
-    max: MAX_RECENT_PROJECTS,
-    keep: record.id,
-  });
-  await deleteProjects(db, pruned);
+  await pruneProjects(db, record.id);
   return true;
 }
 
